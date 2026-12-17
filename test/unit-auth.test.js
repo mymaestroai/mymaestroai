@@ -120,7 +120,7 @@ test('login: success, wrong password, lockout after MAX_FAILURES, 15-minute wind
 test('sessions: create, identify from cookie, expiry, revoke one, revoke all, list, totp flag', () => {
   const { auth, clock } = fresh();
   const u = auth.getUser(auth.createUser({ login: 's@x.com', password: PW }).user.id);
-  const s = auth.createSession(u, { req: req('', { 'x-forwarded-for': '9.9.9.9, 10.0.0.1' }) });
+  const s = auth.createSession(u, { req: req('', { 'tailscale-user-login': 'p@example.com', 'x-forwarded-for': '9.9.9.9, 10.0.0.1' }, '127.0.0.1') });
   assert.strictEqual(s.id, crypto.createHash('sha256').update(s.token).digest('hex'));
   assert.match(s.cookie, /^hub_sid=[A-Za-z0-9_-]+; Path=\/; SameSite=Lax; HttpOnly; Max-Age=2592000$/);
   assert.ok(!s.cookie.includes('Secure'), 'plain http request: no Secure flag');
@@ -131,7 +131,7 @@ test('sessions: create, identify from cookie, expiry, revoke one, revoke all, li
   assert.strictEqual(auth.identify(req('hub_sid=bogus')), null);
   const rows = auth.listSessions(u.id);
   assert.strictEqual(rows.length, 1);
-  assert.strictEqual(rows[0].ip, '9.9.9.9', 'first x-forwarded-for hop recorded');
+  assert.strictEqual(rows[0].ip, '9.9.9.9', 'first x-forwarded-for hop recorded (loopback peer with Tailscale Serve header)');
   assert.strictEqual(rows[0].totp_ok, 0);
   auth.markTotpOk(s.id);
   assert.strictEqual(auth.listSessions(u.id)[0].totp_ok, 1);
@@ -232,6 +232,18 @@ test('invites: create, get, accept, expiry, revoke, listing', () => {
   assert.deepStrictEqual(auth.revokeInvite('r@y.com'), { ok: true, removed: 0 });
 });
 
+test('clientIp: the socket peer; the forwarded address only from Tailscale Serve on loopback; a relay is marked', () => {
+  const { auth } = fresh();
+  assert.strictEqual(auth.clientIp(req('', {}, '198.51.100.20')), '198.51.100.20', 'direct peer');
+  assert.strictEqual(auth.clientIp(req('', { 'x-forwarded-for': '203.0.113.9', 'tailscale-user-login': 'p@example.com' }, '198.51.100.20')), '198.51.100.20', 'non-loopback peer: header ignored, even with the Tailscale header');
+  assert.strictEqual(auth.clientIp(req('', { host: 'localhost', 'tailscale-user-login': 'p@example.com', 'x-forwarded-for': ' 203.0.113.9 , 192.0.2.1' }, '127.0.0.1')), '203.0.113.9', 'loopback + Tailscale Serve: forwarded address');
+  assert.strictEqual(auth.clientIp(req('', { host: 'node.example.ts.net', 'tailscale-user-login': 'p@example.com' }, '::1')), '::1', 'Tailscale header without a forwarded address: the peer');
+  assert.strictEqual(auth.clientIp(req('', { host: '192.0.2.10:8888' }, '127.0.0.1')), '127.0.0.1 (relayed for 192.0.2.10:8888)', 'plain relay with a LAN Host');
+  assert.strictEqual(auth.clientIp(req('', { host: '192.0.2.10:8888', 'x-forwarded-for': '203.0.113.9' }, '127.0.0.1')), '127.0.0.1 (relayed for 192.0.2.10:8888)', 'x-forwarded-for from a loopback relay without the Tailscale header is not trusted');
+  assert.strictEqual(auth.clientIp(req('', { host: '127.0.0.1:3000' }, '127.0.0.1')), '127.0.0.1', 'at the machine: plain');
+  assert.strictEqual(auth.clientIp(req('', { host: 'a b<script>' }, '127.0.0.1')), '127.0.0.1 (relayed for abscript)', 'Host is cleaned before it is recorded');
+});
+
 test('identify: service token only from loopback, legacy fallback, disabled users, cookie helpers', () => {
   const { auth } = fresh();
   const svc = { [A.SERVICE_HEADER]: A.SERVICE_TOKEN };
@@ -250,7 +262,7 @@ test('identify: service token only from loopback, legacy fallback, disabled user
   assert.ok(A.isSecureRequest({ headers: { 'x-forwarded-proto': 'https' }, socket: {} }) && A.isSecureRequest({ headers: {}, socket: { encrypted: true } }) && !A.isSecureRequest(req()));
   assert.strictEqual(A.cookieHeader('n', 'v', { req: { headers: { 'x-forwarded-proto': 'https' }, socket: {} }, maxAgeMs: 5000 }), 'n=v; Path=/; SameSite=Lax; HttpOnly; Secure; Max-Age=5');
   assert.strictEqual(A.cookieHeader('n', '', { req: req(), maxAgeMs: 0 }), 'n=; Path=/; SameSite=Lax; HttpOnly; Max-Age=0');
-  assert.strictEqual(auth.clientIp(req('', { 'x-forwarded-for': ' 8.8.8.8 ,1.1.1.1' })), '8.8.8.8');
+  assert.strictEqual(auth.clientIp(req('', { 'x-forwarded-for': ' 8.8.8.8 ,1.1.1.1' })), '10.0.0.5', 'a forwarded address from a non-loopback peer is not trusted');
   assert.strictEqual(auth.clientIp(req()), '10.0.0.5');
   assert.strictEqual(A.getAuth({ dataDir: auth.usersFile.replace(/users\.json$/, ''), log: () => {} }), A.getAuth(), 'getAuth is a singleton');
 });

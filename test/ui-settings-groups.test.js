@@ -41,7 +41,7 @@ test('eight groups in the designed order, titles, icons and sub-lines as in word
 test('every section openSettings draws is in exactly one group (or its More); nothing is lost', () => {
   const app = read('app.js');
   const drawn = drawnSections(app);
-  assert.strictEqual(drawn.length, 38, 'all 38 sections carry an id (33 + This Maestro in Upkeep + the Users door in People + Expert values + New agent in Agents and teams + Links in Tools and connections)');
+  assert.strictEqual(drawn.length, 39, 'all 39 sections carry an id (33 + This Maestro in Upkeep + the Users door in People + Expert values + New agent in Agents and teams + Links and Mail for agents in Tools and connections)');
   const listed = G.allSectionIds();
   assert.strictEqual(new Set(listed).size, listed.length, 'no section in two groups');
   assert.deepStrictEqual([...listed].sort(), [...drawn].sort(), 'the groups name exactly the sections drawn');
@@ -59,7 +59,7 @@ test('where the sections go (P4-3 mapping)', () => {
   assert.deepStrictEqual(by.money.sections, ['st-subs-section', 'st-plan-section', 'st-spend-section', 'st-local-models-section', 'st-prov-section', 'st-or-section'], 'P4-14: subscriptions and plan usage, spend and caps, then the keys');
   assert.deepStrictEqual(by.money.more, ['st-classifier-section', 'st-tuning-section']);
   assert.deepStrictEqual(by.voice.sections, ['st-voice-section']);
-  assert.deepStrictEqual(by.tools.sections, ['st-ws-section', 'st-comms-section', 'st-cx-section', 'st-modules-section', 'st-links-section']);
+  assert.deepStrictEqual(by.tools.sections, ['st-ws-section', 'st-comms-section', 'st-cx-section', 'st-modules-section', 'st-links-section', 'st-agent-mail-section']);
   assert.deepStrictEqual(by.safety.sections, ['st-users-section', 'st-sb-section', 'st-lb-section', 'st-mp-section', 'st-approvals-section', 'st-security-section', 'st-sec-section']);
   assert.deepStrictEqual(by.upkeep.sections, ['st-maestro-section', 'st-backups-section', 'st-memory-section', 'st-selfcheck-section', 'st-components-section', 'st-updates-section']);
   assert.deepStrictEqual(G.groupOfSection('st-emergency-section'), { group: 'review', more: false }, 'Stop all agents is at the top of For your review');
@@ -71,7 +71,7 @@ test('moved rows: Agent Defaults dissolves; every row keeps an element id that o
   const app = read('app.js'), idx = read('index.html'), src = app;
   const to = (sel) => G.groupOfRow(sel);
   assert.deepStrictEqual([to('#st-maxTokens').group, to('#st-maxTokens').more, to('#st-maxContext').group, to('#st-maxContext').more], ['money', true, 'money', true]);
-  assert.deepStrictEqual([to('#st-reasoning').group, to('#st-reasoning').more], ['you', false]);
+  assert.strictEqual(to('#st-reasoning'), null, 'the Reasoning switch is gone');
   assert.strictEqual(to('#st-model-offers').group, 'money');
   for (const s of ['#st-research-remind', '#st-research-ownwork', '#st-research-thorough']) assert.strictEqual(to(s).group, 'tools', s);
   for (const s of ['#st-sidebar-teams', '#st-notify-agent']) assert.strictEqual(to(s).group, 'agents', s);
@@ -84,7 +84,7 @@ test('moved rows: Agent Defaults dissolves; every row keeps an element id that o
     assert.ok(r.part && r.partTitle, `${r.selector}: names its small section`);
     assert.ok(G.groupOfSection(G.movedId(r)).group === r.to, `${r.selector}: its small section follows the table`);
   }
-  assert.ok(app.includes("id=\"st-research-ownwork\"") && app.includes('id="st-research-thorough"') && app.includes('id="st-reasoning"') && app.includes('id="st-maxTokens"'));
+  assert.ok(app.includes("id=\"st-research-ownwork\"") && app.includes('id="st-research-thorough"') && !app.includes('id="st-reasoning"') && app.includes('id="st-maxTokens"'));
   assert.ok(app.includes('function stPlaceRows()') && app.includes('setTimeout(stPlaceRows, 0)'), 'rows are placed after drawing, and again for the one painted a tick later');
 });
 

@@ -31,7 +31,7 @@ test('gate: allow passes, deny returns policy text, ask waits for the owner and 
   assert.strictEqual((await g.check({ agentName: 'gp', tool: 'Read', input: { file_path: '/x' } })).allowed, true);
   const deny = await g.check({ agentName: 'gp', tool: 'Bash', input: { command: 'rm -rf /tmp/x' } });
   assert.strictEqual(deny.allowed, false);
-  assert.match(deny.text, /^\[DENIED BY POLICY\] a destructive action/);
+  assert.match(deny.text, /^\[DENIED BY POLICY: delete-recursive\] a destructive action/);
   const notes = [];
   const p = g.check({ agentName: 'gp', tool: 'comms_send', input: { channel: 'telegram', to: 'owner', text: 'hi' }, notify: (e) => notes.push(e) });
   await new Promise(r => setImmediate(r));

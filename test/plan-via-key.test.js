@@ -157,7 +157,7 @@ test('sdk-chat pins: the key is added only for a turn the owner allowed, never l
   const fn = sdkChat.slice(f, sdkChat.indexOf('async function streamViaSdkReply', f));
   for (const needle of ['policy().viaKey', 'refusedFor(', "getProviderKey('anthropic')", "require('./spend-gate').refusal(", "provider: 'anthropic'"]) assert.ok(fn.includes(needle), needle);
   assert.ok(sdkChat.includes("viaKey: options.viaKey ? { ...options.viaKey, quiet: true } : null"));
-  assert.ok(sdkChat.includes("if (!auto && !onKey) sendSSE(res, makeChunk('', sdkModel, { type: 'plan_refused' }));"));
+  assert.ok(sdkChat.includes("if (!auto && !onKey) sendSSE(res, makeChunk('', sdkModel, { type: 'plan_refused', resetsAt: ri.resetsAt ? (require('./plan-limit').isoOf(ri.resetsAt) || undefined) : undefined }));"));
 });
 
 test('server pins: the via-key route and the plan-usage answer', () => {

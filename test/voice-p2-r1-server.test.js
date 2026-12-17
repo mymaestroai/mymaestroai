@@ -80,7 +80,8 @@ test('S-a: the wrapper checks the cancel marker right after writing its pid and 
   const w = run[run.indexOf('-c') + 1];
   const id = /hub-exec-([0-9a-f]{12})\.pid/.exec(w)[1];
   const pid = `/tmp/.hub-exec-${id}.pid`, cancel = `/tmp/.hub-exec-${id}.cancel`;
-  assert.ok(w.startsWith(`echo $$ > ${pid}; if [ -e ${cancel} ]; then rm -f ${pid} ${cancel}; exit 130; fi; bash -lc "$0"; rc=$?; rm -f ${pid} ${cancel}; exit $rc`), w);
+  // (no granted scratch folder: the wrapper first unsets SCRATCH so the box's own value never leaks in)
+  assert.ok(w.replace(/^unset SCRATCH; /, '').startsWith(`echo $$ > ${pid}; if [ -e ${cancel} ]; then rm -f ${pid} ${cancel}; exit 130; fi; bash -lc "$0"; rc=$?; rm -f ${pid} ${cancel}; exit $rc`), w);
   assert.ok(w.indexOf(`-e ${cancel}`) < w.indexOf('bash -lc'));
   r.release(); await p;
 });

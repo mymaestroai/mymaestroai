@@ -299,8 +299,9 @@ test('main rows keep one height with or without a second line (fixed height, nam
   w.api.renderTeams();
   const h = w.list.innerHTML;
   assert.doesNotMatch(rowOf(h, 'harbor'), /teams-sub/, 'a team main with nothing to say has no second line');
-  assert.match(h.slice(h.indexOf('data-agent="sam"') - 120, h.indexOf('data-agent="sam"')), /teams-row rank-main has-l2/, 'a row with a second line is marked, with the same fixed height');
-  assert.match(rowOf(h, 'sam'), /teams-sub-build/);
+  // changed: an undecided solo main has no second line any more (no Build team link; the ⋮ menu has it), so it is not marked has-l2
+  assert.doesNotMatch(h.slice(h.indexOf('data-agent="sam"') - 120, h.indexOf('data-agent="sam"')), /has-l2/);
+  assert.doesNotMatch(rowOf(h, 'sam'), /teams-sub/);
 });
 
 // ---- Simple
@@ -336,8 +337,8 @@ test('Build team: the link is on the second line of an undecided main in "Solo a
   w.api.renderTeams();
   const h = w.list.innerHTML;
   const links = [...h.matchAll(/data-build-team="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(links.sort(), ['maple', 'owner', 'sam']);
-  assert.strictEqual((h.match(/Build team</g) || []).length, 3);
+  assert.deepStrictEqual(links, [], 'changed: no Build team link on any Teams row; the ⋮ menu offers it (row-menu.test.js)');
+  assert.strictEqual((h.match(/Build team</g) || []).length, 0);
   assert.doesNotMatch(rowOf(h, 'cedar'), /build-team|teams-sub/, 'a works-alone solo agent: no second line, no Build team prompt and no "Works alone" words');
   assert.doesNotMatch(h, /Works alone|Working alone|No team yet/);
   assert.doesNotMatch(rowOf(h, 'cedar'), /agent-menu-btn|⋯/, 'no ⋯ on the row any more (P4-2); Build team is the card\'s row');
@@ -348,7 +349,7 @@ test('Build team: the link is on the second line of an undecided main in "Solo a
   assert.doesNotMatch(m.list.innerHTML, /build-team|agent-menu-btn/, 'members never see Build team');
   assert.match(m.list.innerHTML, /Solo agents · 4</, 'and for a member nothing is recorded as working alone');
 });
-test('second line priority on a main: replying (orange), else the blue background line (clickable), else Build team, else nothing', () => {
+test('second line priority on a main: replying (orange), else the blue background line (clickable), else nothing (Build team lives in the ⋮ menu)', () => {
   const w = world();
   w.ctx.AGENTS = [MAIN('sam'), MAIN('maple'), MAIN('cedar'), MAIN('pine')];
   w.ctx.agentStatus = { sam: { busy: true, busySince: 'x', activity: 'working', background: 2 }, maple: { busy: false, background: 2 } };
@@ -359,7 +360,7 @@ test('second line priority on a main: replying (orange), else the blue backgroun
   assert.doesNotMatch(rowOf(h, 'sam'), /bg-work|teams-bg-line|build-team/);
   assert.match(rowOf(h, 'maple'), /teams-bg-line/);
   assert.doesNotMatch(rowOf(h, 'maple'), /build-team/);
-  assert.match(rowOf(h, 'cedar'), /teams-sub-build/);
+  assert.doesNotMatch(rowOf(h, 'cedar'), /teams-sub|build-team/, 'changed: no Build team link; nothing to say means no second line');
   assert.doesNotMatch(rowOf(h, 'pine'), /teams-sub/, 'nothing to say: no second line, the name is centred');
 });
 test('status dot stays at the left of the row with its three meanings', () => {

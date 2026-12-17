@@ -614,13 +614,14 @@ test('reopen: leadMay false entries are the owner\'s alone (ownerRefusal applies
 });
 test('manifest: research-own-work has the short title; every other field stays', () => {
   const e = bc.manifest(path.join(REAL, 'templates', 'behaviour-changes.json')).find((x) => x.id === 'research-own-work');
-  assert.strictEqual(e.title, "Quick research for an agent's own work");
+  assert.strictEqual(e.title, 'Agents may start a quick research run for their own work, within a daily limit');
   assert.strictEqual(e.leadMay, false);
   assert.match(e.on, /^Agents may start quick research for their own work/);
 });
-test('manifest: lead-follow-through shows the first sentence of "on" and of "costs" on the card', () => {
+test('manifest: lead-follow-through shows its plain summary and its costs in full on the card', () => {
   const e = bc.manifest(path.join(REAL, 'templates', 'behaviour-changes.json')).find((x) => x.id === 'lead-follow-through');
   assert.strictEqual(e.leadMay, true);
-  assert.strictEqual(card.firstSentence(e.on), 'You hear about finished work the moment it is done, and free agents get the next waiting task at once.');
-  assert.strictEqual(card.firstSentence(e.costs), "About 220 words more in the lead's instructions.");
+  assert.match(e.summary, /^Your lead tells you the moment a piece of work is finished/);
+  assert.strictEqual(card.firstSentence(e.on), 'You hear about finished work the moment it is done, and free agents get the next waiting job at once.');
+  assert.match(e.costs, /^Your lead reads about 220 more words each turn\./);
 });

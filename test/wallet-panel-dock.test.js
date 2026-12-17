@@ -52,7 +52,8 @@ test('recovery: reveal, import and backup are owner panel actions and routes, ne
   const panel = app.slice(start, end);
   assert.match(panel, /walletAct\('reveal', '\$\{esc\(w\.name\)\}'\)/, 'Reveal key per wallet');
   assert.match(panel, /id="w-reveal-pass"[^>]*autocomplete="new-password"/, 'reveal takes the passphrase from its own field');
-  assert.match(panel, /id="w-import-secret"/); assert.match(panel, /walletApi\('import', \{ name: v\('w-import-name'\), secret, index: v\('w-import-index'\), tier, fundingCapUsd: tier === 'open' \? v\('w-cap'\) : undefined \}\)/);
+  assert.match(panel, /id="w-import-secret"/); // changed on purpose (confirm callers capture their target first): the fields are read before the confirm card opens
+  assert.match(panel, /impName = v\('w-import-name'\), impIndex = v\('w-import-index'\), impCap = v\('w-cap'\)/); assert.match(panel, /walletApi\('import', \{ name: impName, secret, index: impIndex, tier, fundingCapUsd: tier === 'open' \? impCap : undefined \}\)/);
   assert.match(panel, /if \(el\) el\.value = '';\s*if \(!secret\.trim\(\)\)/, 'the pasted secret is cleared from the field at once');
   assert.match(panel, /walletApi\('backup', \{\}\)/); assert.match(panel, /wallet-recover\.js/, 'the panel tells the owner about the offline script');
   const server = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');

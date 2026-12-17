@@ -420,7 +420,7 @@ test('link limits and agent limits are separate checks', () => {
   assert.strictEqual(b.reserve(req({ agent: 'agent-b' })).code, 'concurrent');
   // an agent limit above the link's never lifts the link's
   const c = make({ getLimits: () => ({ link: { ...BIG, costPerDay: 1 }, agent: { costPerDay: 50 } }) });
-  assert.strictEqual(c.b.reserve(req({ estCost: 2, paid: true })).code, 'cost-per-day');
+  assert.strictEqual(c.b.reserve(req({ estCost: 2, paid: true })).code, 'estimate-over-limit');   // one request above the whole day: not "used up"
   assert.ok(c.b.reserve(req({ estCost: 0.5, paid: true })).ok);
   // the agent's own daily limit counts the agent's bookings only
   const d = make({ getLimits: (l, agent) => ({ link: { ...BIG }, agent: agent === 'agent-a' ? { tokensPerDay: 150 } : {} }) });
@@ -533,6 +533,57 @@ test('closeLink books every open request of the link at its reservation and free
   assert.strictEqual(u.open, 0); assert.strictEqual(u.tokens, 300); assert.strictEqual(u.cost, 0.3);
   assert.strictEqual(b.usage('link-b').open, 1);
   assert.strictEqual(make({ isOn: () => false }).b.closeLink('link-a'), 0);
+});
+
+test('one request estimated above the whole daily cost limit: estimate-over-limit with both amounts, not "used up"', () => {
+  const { overLimitReason, parseOverLimit, overLimitWords } = require(path.join(inst.lib, 'net', 'budget'));
+  const e = estimate({ model: 'openai/model-without-a-price', inputTokens: 30001, maxOutputTokens: 16000 });
+  assert.ok(e.estCost > 1, 'the premise: ' + e.estCost);
+  const a = make({ getLimits: () => ({ ...BIG, costPerDay: 1 }) });
+  const r = a.b.reserve(req({ model: 'openai/model-without-a-price', estTokens: e.estTokens, estCost: e.estCost, paid: e.paid }));
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'estimate-over-limit');
+  assert.strictEqual(r.estimate, e.estCost);
+  assert.strictEqual(r.limit, 1);
+  assert.ok(REFUSALS['estimate-over-limit'] && REFUSALS['estimate-over-limit'] !== REFUSALS['cost-per-day']);
+  assert.strictEqual(a.b.usage('link-a').requests, 0, 'nothing booked');
+  // the same request under a limit that holds it
+  const b = make({ getLimits: () => ({ ...BIG, costPerDay: 5 }) });
+  assert.strictEqual(b.b.reserve(req({ model: 'openai/model-without-a-price', estTokens: e.estTokens, estCost: e.estCost, paid: e.paid })).ok, true);
+  // a priced cheap model passes the default limit
+  const cheap = estimate({ model: 'openai/gpt-5-mini', inputTokens: 30001, maxOutputTokens: 16000 });
+  const c = make({ getLimits: () => ({ ...BIG, costPerDay: DEFAULT_LIMITS.costPerDay }) });
+  assert.strictEqual(c.b.reserve(req({ model: 'openai/gpt-5-mini', estTokens: cheap.estTokens, estCost: cheap.estCost, paid: cheap.paid })).ok, cheap.estCost <= DEFAULT_LIMITS.costPerDay);
+  assert.ok(cheap.estCost <= DEFAULT_LIMITS.costPerDay, 'a priced cheap model fits the default day: ' + cheap.estCost);
+  // spent near the limit, small estimate: still the day that is used up
+  const d = make({ getLimits: () => ({ ...BIG, costPerDay: 1 }) });
+  const s = d.b.reserve(req({ estCost: 0.9, paid: true }));
+  d.b.settle(s.handle, { inputTokens: 1, outputTokens: 1, costUsd: 0.9 });
+  assert.strictEqual(d.b.reserve(req({ estCost: 0.2, paid: true })).code, 'cost-per-day');
+  // the reason that travels, and the words of both sides
+  assert.strictEqual(overLimitReason(e.estCost, 1), `budget_estimate-over-limit_${Math.round(e.estCost * 100)}_100`);
+  assert.strictEqual(overLimitReason(1.001, 1), 'budget_estimate-over-limit_101_100', 'never reads as equal to the limit');
+  assert.deepStrictEqual(parseOverLimit('budget_estimate-over-limit_188_100'), { estimate: 1.88, limit: 1, model: false });
+  assert.deepStrictEqual(parseOverLimit('budget_estimate-over-limit_188_100_model'), { estimate: 1.88, limit: 1, model: true });
+  assert.strictEqual(parseOverLimit('budget_cost-per-day'), null);
+  assert.ok(overLimitReason(1e9, 1).length <= 64);
+  assert.strictEqual(overLimitWords({ estimate: 1.88, limit: 1 }), "One request to this agent is estimated at $1.88, more than this link's daily limit of $1.00; the other install's owner can raise the limit.");
+  assert.match(overLimitWords({ estimate: 1.88, limit: 1, model: true }), /^One request to this model is/);
+});
+
+test('gemini 4 and 3.8 prices: each row matched by its own prefix, the worst-case price unchanged, the default day fits a neon reserve', () => {
+  const { priceFor, WORST_PRICE: WP } = require(path.join(inst.lib, 'ledger'));
+  for (const [id, p] of [['gemini-4-argon', [4, 20]], ['gemini-4-carbon', [4, 20]], ['gemini-4-hydrogen', [1.5, 7.5]], ['gemini-4-neon', [3, 15]], ['gemini-3.8-flash', [1.5, 7.5]]]) {
+    assert.deepStrictEqual(priceFor('google/' + id), p, id);
+  }
+  assert.deepStrictEqual(priceFor('google/gemini-2.5-flash'), [0.3, 2.5], 'the older rows are untouched');
+  assert.deepStrictEqual(WP, [20, 80], 'the worst-case price is still the table max (o3-pro)');
+  assert.deepStrictEqual(WORST_PRICE, WP);
+  const e = estimate({ model: 'google/gemini-4-neon', inputTokens: 30000, maxOutputTokens: 16000 });
+  assert.ok(Math.abs(e.estCost - (30000 * 3 / 1e6 + 16000 * 15 / 1e6)) < 1e-9, 'estimate ' + e.estCost);
+  assert.ok(e.estCost <= DEFAULT_LIMITS.costPerDay, 'fits the default day: ' + e.estCost);
+  const c = make({ getLimits: () => ({ ...BIG, costPerDay: DEFAULT_LIMITS.costPerDay }) });
+  assert.strictEqual(c.b.reserve(req({ model: 'google/gemini-4-neon', estTokens: e.estTokens, estCost: e.estCost, paid: e.paid })).ok, true);
 });
 
 test('release books nothing for a request that never started and leaves the rate alone; settle with zeros still books the reservation', () => {

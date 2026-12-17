@@ -820,6 +820,10 @@
     /* The Build team question (app.js buildTeamAsk): a small modal in the page's dialog look */
     .bt-ask { margin: auto; inset: 0; padding: 18px; width: min(360px, calc(100vw - 32px)); box-sizing: border-box; border: 1px solid var(--dialog-border); border-radius: 12px; background: var(--dialog-bg); color: var(--dialog-text); }
     .bt-ask::backdrop { background: var(--overlay-bg-dim); }
+    /* The Clear space confirm (app.js csConfirm): a centred modal. The page's "* { margin: 0 }" reset kills the dialog's default
+       centring (it left it at the top-left), so margin:auto puts it back in the middle; ::backdrop dims everything behind it. */
+    .cs-confirm { margin: auto; }
+    .cs-confirm::backdrop { background: var(--overlay-bg-dim); }
     .bt-ask .bt-ask-text { margin: 0 0 14px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
     .bt-ask .bt-ask-btns { display: flex; gap: 8px; justify-content: flex-end; }
     .bt-ask .bt-ask-btns button { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 8px; cursor: pointer; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); }
@@ -2105,6 +2109,7 @@
       background: var(--reason-stream-bg);
     }
     .reason-stream { position: relative; }
+    .reason-hidden { margin: 0 26px 8px 0; font-size: 0.78rem; color: var(--text-dim); font-style: italic; }   /* the quiet "reasoned but not shared" line (also in Simple) */
     /* "Newest ↓": over the bottom-right corner of the reasoning body (the panel's and the enlarged view's), only while the
        reasoning is live and the reader has scrolled up (app.js rsnNewestSync). */
     .reason-stream .rs-newest, .rsn-full-box .rsn-full-newest {
@@ -4213,9 +4218,12 @@
   <script src="/ui-restart-wait.js"></script>
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-card-header.js"></script>
+  <script src="/ui-recommend.js"></script>
+  <script src="/ui-confirm.js"></script>
   <script src="/ui-refusals.js"></script>
   <script src="/ui-step-up-card.js"></script>
   <script src="/ui-net-links.js"></script>
+  <script src="/ui-agent-mail.js"></script>
   <script src="/ui-settings-groups.js"></script>
   <script src="/ui-review.js"></script>
   <script src="/ui-settings-expert.js"></script>
@@ -4225,6 +4233,8 @@
   <script src="/ui-agent-card-access.js"></script>
   <script defer src="/ui-model-offer-groups.js"></script>
   <script src="/ui-teams.js"></script>
+  <script src="/ui-reports-to.js"></script>
+  <script src="/ui-row-menu.js"></script>
   <script src="/password-eye.js"></script>
   <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
   <script src="app.js"></script>

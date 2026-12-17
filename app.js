@@ -1388,8 +1388,15 @@
         el.textContent = n === null ? 'Signed in on this browser.' : `${n} active session${n === 1 ? '' : 's'}.`;
       } catch (e) { el.textContent = ''; }
     }
+    // The in-page question with the recommendation (lib/ui-confirm.js; the words are hubRecommend.DEFAULTS[key] = { choice, why }):
+    // the drop-in for window.confirm. rec = 'yes' | 'no' names the recommended button (the table's choice, checked by the tests);
+    // opts = { yes, no, danger, title, details }. Resolves true for yes.
+    function confirmCard(question, key, rec, opts) {
+      const w = (hubRecommend.DEFAULTS && hubRecommend.DEFAULTS[key]) || {};
+      return hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: w.why || '' }, opts || {}));
+    }
     async function signOutEverywhere() {
-      if (!confirm('Sign out on every device, including this browser?')) return;
+      if (!await confirmCard('Sign out on every device, including this browser?', 'signOutAll', 'no', { yes: 'Sign out everywhere', no: 'Stay signed in' })) return;
       try { voiceDraftForgetAll(); } catch { /* blocked storage */ }   // kept spoken words leave with the person
       try { await authPost('/api/auth/sessions/revoke'); } catch (e) { /* session may already be gone */ }
       location.href = '/login';
@@ -1597,11 +1604,12 @@
     }
     async function bkFinishRotation(secrets, body, go, msg) {
       const action = (body.querySelector('input[name="bk-rot-act"]:checked') || {}).value || 'reencrypt';
-      if (action === 'delete' && !confirm('Delete every backup that uses the old key, on this computer and in your backup folders?')) return;
+      const rotOld = secrets.old, rotNewPw = secrets.newBackupPassword, rotAuth = secrets.auth || {};   // read before the card opens
+      if (action === 'delete' && !await confirmCard('Delete every backup that uses the old key, on this computer and in your backup folders?', 'backupDeleteOld', 'no', { yes: 'Delete them', no: 'Keep them', danger: true })) return;
       go.disabled = true; msg.textContent = action === 'delete' ? 'Deleting…' : 'Re-encrypting… each new copy is checked before the old file goes.';
       try {
-        const a = secrets.auth || {};
-        const r = await bkApi('/api/backups/rotate/finish', { ...secrets.old, newBackupPassword: secrets.newBackupPassword, action, ...(a.ticket ? { ticket: a.ticket } : { password: a.password, code: a.code }) });
+        const a = rotAuth;
+        const r = await bkApi('/api/backups/rotate/finish', { ...rotOld, newBackupPassword: rotNewPw, action, ...(a.ticket ? { ticket: a.ticket } : { password: a.password, code: a.code }) });
         body.innerHTML = `<h3>${r.retired.length ? '✓ The old backup key is retired' : 'Not finished yet'}</h3><p class="bk-p">${r.reencrypted ? `${r.reencrypted} re-encrypted. ` : ''}${r.deleted ? `${r.deleted} deleted. ` : ''}${r.retired.length ? 'Copies kept anywhere else still open with the old password and the old recovery key: delete them.' : 'Some backups could not be reached or changed. Finish from Settings → Backups when they are back.'}</p>${bkProblems(r)}
           <div class="bk-info">If someone may actually have opened a backup, it held everything: also reset account passwords and two-factor (Security), replace provider keys (Settings → AI models), sign in to Claude and ChatGPT again, and reconnect data connectors.</div>
           <div class="bk-actions"><button class="st-btn" onclick="dialogRequestClose(this)">Done</button></div>`;
@@ -1674,7 +1682,7 @@
         clearInterval(poll);
         if (r.waiting) {
           btn.disabled = false;
-          if (confirm(`Agents are working right now: ${r.working.join(', ')}.\n\nA backup made now may catch their files halfway (the backup names them). Back up anyway?`)) return backUpNow(btn, true);
+          if (await confirmCard(`Agents are working right now: ${r.working.join(', ')}.\n\nA backup made now may catch their files halfway (the backup names them). Back up anyway?`, 'backupBusy', 'no', { yes: 'Back up anyway', no: 'Wait' })) return backUpNow(btn, true);
           return;
         }
       } catch (e) { clearInterval(poll); alert('The backup did not finish: ' + e.message); }
@@ -1704,9 +1712,10 @@
     }
     async function bkDecide(i, action, btn) {
       const h = bkState.recovery.held[i];
-      if (action === 'run' && !confirm(`Run this now?\n\n${h.agent ? h.agent + ': ' : ''}${h.label || BK_KINDS[h.kind] || h.kind}\n\nIt may already have happened before the backup was restored.`)) return;
+      const heldId = h.id;   // the entry this press is about, fixed before the card opens
+      if (action === 'run' && !await confirmCard(`Run this now?\n\n${h.agent ? h.agent + ': ' : ''}${h.label || BK_KINDS[h.kind] || h.kind}\n\nIt may already have happened before the backup was restored.`, 'backupRunHistory', 'no', { yes: 'Run it now', no: 'Cancel' })) return;
       btn.disabled = true;
-      try { await bkApi('/api/backups/recovery/decide', { id: h.id, action }); } catch (e) { alert(e.message); }
+      try { await bkApi('/api/backups/recovery/decide', { id: heldId, action }); } catch (e) { alert(e.message); }
       loadBackups();
     }
     // Step-up: the account password and two-factor code, asked again before anything that replaces or exports everything.
@@ -1850,6 +1859,7 @@
       try {
         await bkApi('/api/backups/restore/confirm', { id, confirm: document.getElementById('bk-c-word').value.trim(), password: document.getElementById('bk-c-pw').value, code: (document.getElementById('bk-c-code') || {}).value || '' });
       } catch (e) { msg.textContent = e.message; go.disabled = false; return; }
+      hubPageRestartAt = Date.now();   // the restore was accepted: the restart that follows is this page's own
       bkRestarting('Restoring the backup… My Maestro restarts and comes back in a minute or two.', before);
     }
     async function bkBootId() { try { return (await (await fetch('/api/health', { credentials: 'include' })).json()).bootId || null; } catch { return null; } }
@@ -1880,10 +1890,12 @@
       let d = await r.json().catch(() => null);
       // The confirmation names the jobs this question showed: a job that started since gets a fresh question (a few rounds at most).
       for (let round = 0; round < 3 && r.status === 409 && d && d.needsConfirm; round++) {
-        if (!confirm(d.message)) return { r, d, cancelled: true };
-        r = await fetch('/api/restart', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: (d.jobs || []).map((j) => j.id) }) });
+        const jobIds = (d.jobs || []).map((j) => j.id);   // the jobs the card names, fixed before it opens
+        if (!await confirmCard(d.message, 'restartBusyJobs', 'no', { yes: 'Restart anyway', no: 'Cancel' })) return { r, d, cancelled: true };
+        r = await fetch('/api/restart', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true, jobs: jobIds }) });
         d = await r.json().catch(() => null);
       }
+      if (r.ok) hubPageRestartAt = Date.now();   // this page asked for it and the hub said yes: a lost connection after this is the restart
       return { r, d };
     }
     // ── Restart Hub Button ──
@@ -1899,8 +1911,8 @@
     }
     async function restartHub(btnArg) {
       const walletNote = (await walletIsSetUp()) ? '\n• ' + WALLET_RESTART_LINE : '';
-      const confirm = (m) => globalThis.confirm(m + walletNote);   // the one question below, with the wallet line when a wallet is set up
-      if (!confirm('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
+      const askRestart = (m) => confirmCard(m + walletNote, 'restartNow', 'no', { yes: 'Restart', no: 'Cancel' });   // the one question below, with the wallet line when a wallet is set up
+      if (!await askRestart('Restart My Maestro AI?\n\n• Conversation history is auto-saved (safe)\n• Memory & session notes are saved instantly (safe)\n• Active streaming responses will be flushed to disk\n• Agents mid-response will lose their last ~3 seconds of output\n• Work your agents are doing right now is interrupted')) return;
       const btn = (btnArg && btnArg.nodeType === 1 ? btnArg : null) || document.getElementById('restart-hub-btn') || document.createElement('button');   // the button lives in Settings → Upkeep (or is the one pressed at the top of Settings)
       btn.classList.add('restarting');
       btn.title = 'Restarting...';
@@ -2277,9 +2289,12 @@
     }
     async function filesDelete(i) {
       const e = filesState.entries[i]; if (!e) return;
-      const msg = e.type === 'dir' ? `Delete the folder "${e.name}" and everything inside it? This cannot be undone.` : `Delete "${e.name}"? This cannot be undone.`;
-      if (!confirm(msg)) return;
-      try { await filesApi(filesUrl('', { path: filesJoin(filesState.path, e.name) }), { method: 'DELETE' }); filesStatus(`Deleted "${e.name}"`, 'ok'); await filesRefresh(); }
+      // The target is fixed before the card opens: what happens after the answer uses only these values, never the panel's state then.
+      const name = e.name, isDir = e.type === 'dir';
+      const targetUrl = filesUrl('', { path: filesJoin(filesState.path, name) });
+      const msg = isDir ? `Delete the folder "${name}" and everything inside it? This cannot be undone.` : `Delete "${name}"? This cannot be undone.`;
+      if (!await confirmCard(msg, 'fileDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
+      try { await filesApi(targetUrl, { method: 'DELETE' }); filesStatus(`Deleted "${name}"`, 'ok'); await filesRefresh(); }
       catch (err) { filesStatus(err.message, 'error'); }
     }
     // ── share links (begin): a short link to one file (server: /api/share-links*); this block is the same in app.js and mobile.js ──
@@ -2365,8 +2380,17 @@
           <button type="button" class="sec-btn" data-sl-revoke data-id="${escapeHtml(l.id)}">Revoke</button></div>`;
       }).join('');
     }
-    // First press arms the button for 3 s ("Revoke?"); a second press inside that time calls revoke(id).
+    // With the in-page question (hubConfirm) the press asks "Revoke this link?" and calls revoke(id) on Yes; without it, the first press
+    // arms the button for 3 s ("Revoke?") and a second press inside that time calls revoke(id).
     function shareRevokeClick(btn, revoke) {
+      if (typeof hubConfirm !== 'undefined') {
+        const w = (typeof hubRecommend !== 'undefined' && hubRecommend.DEFAULTS && hubRecommend.DEFAULTS.shareLinkRevoke) || {};
+        const linkId = btn.dataset.id;   // the link this press is about, read before the card opens
+        return (async () => {
+          if (!await hubConfirm.yesNo('Revoke this link?', { yes: 'Revoke', no: 'Keep it', danger: true, recommend: 'no', why: w.why || '' })) return;
+          btn.disabled = true; return revoke(linkId);
+        })();
+      }
       if (btn.dataset.armed === '1') { clearTimeout(btn._slTimer); btn.dataset.armed = ''; btn.disabled = true; return revoke(btn.dataset.id); }
       btn.dataset.armed = '1'; btn.textContent = 'Revoke?';
       btn._slTimer = setTimeout(() => { btn.dataset.armed = ''; btn.textContent = 'Revoke'; }, 3000);
@@ -2495,7 +2519,7 @@
       for (const file of files) {
         if (filesState.maxUploadBytes && file.size > filesState.maxUploadBytes) { filesStatus(`${file.name}: too large (limit ${humanSize(filesState.maxUploadBytes)})`, 'error'); failed++; continue; }
         let overwrite = false;
-        if (existing.has(file.name)) { if (!confirm(`"${file.name}" already exists here. Replace it?`)) continue; overwrite = true; }
+        if (existing.has(file.name)) { if (!await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) continue; overwrite = true; }
         const row = document.createElement('div');
         row.innerHTML = `<div>${esc(file.name)} <span class="pct">0%</span></div><div class="bar"><i></i></div>`;
         if (box) box.appendChild(row);
@@ -2505,7 +2529,7 @@
           pct.textContent = 'done'; bar.style.width = '100%'; done++;
           setTimeout(() => row.remove(), 1500);
         } catch (e) {
-          if (e.status === 409 && !overwrite && confirm(`"${file.name}" already exists here. Replace it?`)) {
+          if (e.status === 409 && !overwrite && await confirmCard(`"${file.name}" already exists here. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) {
             try { await uploadFileToHub(file, dir, { overwrite: true, onProgress: (f) => { pct.textContent = `${Math.round(f * 100)}%`; bar.style.width = `${f * 100}%`; } }); pct.textContent = 'done'; done++; setTimeout(() => row.remove(), 1500); continue; }
             catch (e2) { e = e2; }
           }
@@ -2539,7 +2563,7 @@
         if (document.getElementById('files-list')) filesRefresh();
       } catch (e) {
         if (e.status === 409) {
-          if (confirm(`"${file.name}" is already in your files. Replace it?`)) {
+          if (await confirmCard(`"${file.name}" is already in your files. Replace it?`, 'fileReplace', 'no', { yes: 'Replace', no: 'Keep the old one' })) {
             try {
               const out = await uploadFileToHub(file, '', { overwrite: true, agent });
               const abs = out.absPath || filesServerPath(out.path || file.name);
@@ -2898,7 +2922,7 @@
         if (action === 'keep') { await jobsApi('/keep', { id, keep: flag === true }); return refreshJobsSection(); }
         if (action === 'log') { jobsPanelLog = id; return refreshJobsSection(); }
         if (action === 'hidelog') { jobsPanelLog = null; return refreshJobsSection(); }
-        if (action === 'cancel') { if (!confirm('Stop this job? The owner will be told it was cancelled.')) return; const j = await jobsApi('/cancel', { id }); refreshScheduleBadge(); return openSchedulePanel(`Job ${j.id} "${j.name}": ${j.status}.`); }
+        if (action === 'cancel') { if (!await confirmCard('Stop this job? The owner will be told it was cancelled.', 'jobStop', 'no', { yes: 'Stop it', no: 'Keep it running', danger: true })) return; const j = await jobsApi('/cancel', { id }); refreshScheduleBadge(); return openSchedulePanel(`Job ${j.id} "${j.name}": ${j.status}.`); }
       } catch (e) { openSchedulePanel('Error: ' + e.message); }
     }
     // ── Task scheduler: one-off / recurring tasks that wake an agent later (schedule_task + TASKS.md) ──
@@ -3061,6 +3085,28 @@
       window.addEventListener('resize', size);   // a narrower window or a wider sidebar: dock or lie over again
       tasksDockWatch = { mo, ro, size };
     }
+    // Go to the question: the asker's chat opens, then the question is found in it (TasksView.showQuestion: the turn's own card, else the first reply at or after the time).
+    function tasksOpenChatAt(name, req) {
+      const a = AGENTS.find((x) => x.name === name);
+      if (!a) return;
+      const id = startSoloChat(name, a.model || '');
+      const want = req && typeof req === 'object' ? req : null;
+      const chat = chats[id];
+      if (want && chat) Promise.resolve(chat.historyLoaded).then(() => setTimeout(() => soloShowAsked(id, want), 150));   // after the history's own scroll to the bottom
+    }
+    // Send from a waiting item: the chat opens, the words go into its box and out through the chat's own send, as the person.
+    function tasksAnswer(name, text) {
+      const a = AGENTS.find((x) => x.name === name);
+      if (!a || !text) return;
+      const id = startSoloChat(name, a.model || '');
+      Promise.resolve(chats[id] && chats[id].historyLoaded).then(() => {
+        const input = document.getElementById(`input-${id}`);
+        if (!input) return;
+        input.value = text;
+        try { autoGrowTextarea(input); } catch { /* sizing only */ }
+        sendSoloMessage(id);
+      });
+    }
     // focus: a hand-off id (Simple's run line and working line): the panel opens at that task, or moves to it when it is already open.
     function openTasksPanel(focus) {
       if (typeof TasksView === 'undefined') return;
@@ -3074,6 +3120,7 @@
       // "Answer →", "Open chat →" and "Open chat with …" open that agent's chat beside the panel; "All scheduled tasks →" opens the scheduler
       const openChat = (name) => { const a = AGENTS.find((x) => x.name === name); if (a) startSoloChat(name, a.model || ''); };
       if (box) TasksView.open(box, { heading: false, viewerKey: viewer, openChat, openSchedule: () => openSchedulePanel(), restart: () => restartHub(), isAdmin: () => isHubAdmin(), ...(focusId ? { focus: focusId } : {}) });
+      if (box && typeof TasksView.host === 'function') TasksView.host({ openChat: tasksOpenChatAt, answer: tasksAnswer });
       tasksDock(overlay);
       // every way out of the panel (Esc, Close, the backdrop) goes through dialogGuard, which calls this: the view stops at once
       overlay.__dialogClose = () => { try { TasksView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
@@ -3153,10 +3200,10 @@
       try {
         if (action === 'edit') { schedEditId = id; return openSchedulePanel(); }
         if (action === 'canceledit') { schedEditId = null; return openSchedulePanel(); }
-        if (action === 'delete' && !confirm('Delete this task and its run history?')) return;
-        if (action === 'cancel' && !confirm('Cancel this task? It will not run again.')) return;
-        if (action === 'run_now' && !confirm('Wake the agent with this task now?')) return;
-        if (action === 'adopt' && !confirm('Is this task yours? It was saved before an update as "owner", which an agent could also be named. Once you confirm, the agent it wakes treats it as your request.')) return;
+        if (action === 'delete' && !await confirmCard('Delete this task and its run history?', 'taskDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
+        if (action === 'cancel' && !await confirmCard('Cancel this task? It will not run again.', 'taskCancel', 'no', { yes: 'Cancel the task', no: 'Keep it' })) return;
+        if (action === 'run_now' && !await confirmCard('Wake the agent with this task now?', 'taskRunNow', 'yes', { yes: 'Wake the agent', no: 'Not now' })) return;
+        if (action === 'adopt' && !await confirmCard('Is this task yours? It was saved before an update as "owner", which an agent could also be named. Once you confirm, the agent it wakes treats it as your request.', 'taskAdopt', 'no', { yes: 'Yes, it is mine', no: 'Not mine' })) return;
         const t = await schedApi('/action', { id, action });
         return openSchedulePanel(t.deleted ? `Deleted ${t.id}.` : `${t.id} "${t.label}": ${action.replace('_', ' ')} → ${t.status}${t.queued ? ' (delivering)' : ''}.`);
       } catch (e) { openSchedulePanel('Error: ' + e.message); }
@@ -3343,7 +3390,7 @@
       if (pkRun) return;   // one run at a time: this click or Enter is ignored
       if (action === 'pkremove') {
         const known = walletPkList.find(p => p.id === id), label = known ? known.label : 'this passkey';
-        if (!confirm(`Remove "${label}"? It will stop unlocking this wallet. Copies of the wallet file made before now still accept it, protected by that passkey's own Face ID, fingerprint or screen lock.`)) return;
+        if (!await confirmCard(`Remove "${label}"? It will stop unlocking this wallet. Copies of the wallet file made before now still accept it, protected by that passkey's own Face ID, fingerprint or screen lock.`, 'passkeyRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return;
       }
       const passEl = action === 'unlock' ? document.getElementById('w-pass') : action === 'pkadd' ? document.getElementById('pk-pass') : null;
       const run = pkRunStart(document.getElementById('pk-confirm-row'), passEl ? [passEl] : []);
@@ -3422,7 +3469,7 @@
             const agentAddress = v('h-ext-addr').trim(), agentName = v('h-ext-name').trim();
             if (!/^0x[0-9a-fA-F]{40}$/.test(agentAddress)) return alert('Enter the external agent address (0x followed by 40 hex characters).');
             if (!agentName) return alert('Give the external agent a name.');
-            if (!confirm(`Authorize ${agentAddress} ("${agentName}") to TRADE this Hyperliquid account on ${v('h-env')}? It cannot withdraw. This is signed with the main wallet's key.`)) return;
+            if (!await confirmCard(`Authorize ${agentAddress} ("${agentName}") to TRADE this Hyperliquid account on ${v('h-env')}? It cannot withdraw. This is signed with the main wallet's key.`, 'tradeAuthorize', 'no', { yes: 'Authorize it', no: 'Do not authorize', danger: true })) return;
             const r = await walletApi('hl/approve-agent', { passphrase, agentAddress, agentName });
             return openWalletPanel(`External agent "${r.agent.name}" ${r.agent.address} approved on ${r.agent.env}${r.agent.verified === true ? ' and listed by the exchange' : r.agent.verified === false ? ' (not yet in the exchange listing; check again in a minute)' : ''}.`);
           }
@@ -3444,17 +3491,17 @@
           const r = await walletApi('executor/token', { passphrase }); return openWalletPanel('New token generated.', { token: r.token });
         }
         if (action === 'create') {
-          const tier = v('w-tier') || 'guarded';
-          if (tier === 'open' && !confirm(`Create an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`)) return;
-          const r = await walletApi('create', { name: v('w-name'), tier, fundingCapUsd: tier === 'open' ? v('w-cap') : undefined });
+          const tier = v('w-tier') || 'guarded', newName = v('w-name'), newCap = v('w-cap');   // read before the card opens
+          if (tier === 'open' && !await confirmCard(`Create an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${newCap || '?'}.`, 'walletOpen', 'no', { yes: 'Create the open wallet', no: 'Cancel', danger: true })) return;
+          const r = await walletApi('create', { name: newName, tier, fundingCapUsd: tier === 'open' ? newCap : undefined });
           return openWalletPanel(`Created "${r.created.name}" (${r.created.tier === 'open' ? 'OPEN, no signing firewall, cap $' + r.created.fundingCapUsd : 'guarded'}) with a fresh seed phrase. Send ETH on Base to ${r.created.address}. Use "Reveal key" to back up its seed phrase now.`);
         }
         if (action === 'import') {
           const el = document.getElementById('w-import-secret'); const secret = el ? el.value : ''; if (el) el.value = '';
           if (!secret.trim()) return alert('Paste the private key or seed phrase first.');
-          const tier = v('w-tier') || 'guarded';
-          if (tier === 'open' && !confirm(`Import as an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${v('w-cap') || '?'}.`)) return;
-          const r = await walletApi('import', { name: v('w-import-name'), secret, index: v('w-import-index'), tier, fundingCapUsd: tier === 'open' ? v('w-cap') : undefined });
+          const tier = v('w-tier') || 'guarded', impName = v('w-import-name'), impIndex = v('w-import-index'), impCap = v('w-cap');   // read before the card opens
+          if (tier === 'open' && !await confirmCard(`Import as an OPEN wallet? Its transactions are not checked against the address book. Funding cap: $${impCap || '?'}.`, 'walletOpen', 'no', { yes: 'Import as an open wallet', no: 'Cancel', danger: true })) return;
+          const r = await walletApi('import', { name: impName, secret, index: impIndex, tier, fundingCapUsd: tier === 'open' ? impCap : undefined });
           return openWalletPanel(`Imported "${r.imported.name}" (${r.imported.source.replace('-', ' ')}${r.imported.tier === 'open' ? ', OPEN, cap $' + r.imported.fundingCapUsd : ''}): ${r.imported.address}`);
         }
         if (action === 'reveal') {
@@ -3510,19 +3557,19 @@
       const ch = s.channels || { current: s.channel || null, channels: [] };
       const channelHtml = ch.channels.length ? `<div class="gs-box" id="gs-channels"><h4>Which channel?</h4>${ch.channels.map(c => {
         const note = !c.available ? (c.error || 'not on GitHub')
-          : c.current ? (s.behind > 0 ? `${s.behind} new commit${s.behind === 1 ? '' : 's'} available` : 'up to date')
-          : `${c.adds ? `adds ${c.adds} commit${c.adds === 1 ? '' : 's'}` : 'adds nothing'}${c.drops ? `, leaves ${c.drops} of the current commit${c.drops === 1 ? '' : 's'} behind` : ''}`;
+          : c.current ? (s.behind > 0 ? `${s.behind} new change${s.behind === 1 ? '' : 's'} available` : 'up to date')
+          : (() => { const n = (k) => `${k} newer change${k === 1 ? '' : 's'}`; return c.adds && c.drops ? `${n(c.adds)}, but switching would drop ${c.drops} change${c.drops === 1 ? '' : 's'} you have now` : c.adds ? n(c.adds) : c.drops ? `older than what you run now; switching would drop ${n(c.drops)}` : 'same as now'; })();
         return `<label class="gs-sub" style="display:block;margin:4px 0;cursor:pointer"><input type="radio" data-no-dirty name="gs-channel" value="${esc(c.id)}" ${c.current ? 'checked' : ''} ${c.available ? '' : 'disabled'} onchange="gsChannelChanged()"> <strong>${esc(c.label)}</strong> (${esc(c.branch)})${c.current ? ' — current' : ''}: ${esc(c.blurb)}; ${esc(note)}</label>`;
       }).join('')}</div>` : '';
 
       let html = `<h3>⬇\uFE0F Check for an update</h3>
-        <p class="gs-sub">Branch <strong>${esc(s.branch)}</strong>${s.upToDate ? '' : ` — ${s.behind} new commit${s.behind === 1 ? '' : 's'} available`}</p>${channelHtml}`;
+        <p class="gs-sub">Branch <strong>${esc(s.branch)}</strong>${s.upToDate ? '' : ` — ${s.behind} new change${s.behind === 1 ? '' : 's'} available`}</p>${channelHtml}`;
       if (s.upToDate) html += `<div class="gs-ok">✓ Already up to date on this channel</div>`;
 
       if (s.rewritten) {
-        html += `<div class="gs-box"><h4>GitHub's history was rewritten</h4><p class="gs-sub">The ${s.ahead} commit${s.ahead === 1 ? '' : 's'} this copy has that GitHub does not are the same changes under new ids (GitHub's history was rewritten, for example to remove personal details). Updating moves this copy to GitHub's history. Your data, agents and workspaces are not touched; the old position is kept as a backup branch${s.canRewriteUpdate ? '.' : '. Put the changed files below aside first.'}</p></div>`;
+        html += `<div class="gs-box"><h4>GitHub's history was rewritten</h4><p class="gs-sub">The ${s.ahead} change${s.ahead === 1 ? '' : 's'} this copy has that aren't on GitHub ${s.ahead === 1 ? 'is' : 'are'} already on GitHub under a new name (GitHub's history was rewritten, for example to remove personal details). Updating moves this copy to GitHub's history. Your data, agents and workspaces are not touched; the old position is kept as a backup branch${s.canRewriteUpdate ? '.' : '. Put the changed files below aside first.'}</p></div>`;
         if (s.localOnlyCount > 0) {
-          html += `<div class="gs-blocker"><strong>${s.localOnlyCount} commit${s.localOnlyCount === 1 ? ' has' : 's have'} no copy on GitHub</strong><p class="gs-sub">A rewrite can drop a commit whose only change was removed by it. If one of these is your own work, push it first. Otherwise it stays on the backup branch.</p>${
+          html += `<div class="gs-blocker"><strong>${s.localOnlyCount} change${s.localOnlyCount === 1 ? ' has' : 's have'} no copy on GitHub</strong><p class="gs-sub">A rewrite can drop a change whose content it removed. If one of these is your own work, ask your Maestro to put it on GitHub first. Otherwise it stays on the backup branch.</p>${
             s.localOnly.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
           }<label class="gs-sub" style="display:block;margin-top:6px"><input type="checkbox" id="gs-rewrite-ok" onchange="const b=document.getElementById('gs-rewrite'); if (b) b.disabled=!this.checked"> Move on; keep these on the backup branch</label></div>`;
         }
@@ -3532,15 +3579,21 @@
         html += `<div class="gs-blocker"><strong>Update blocked</strong><ul>${
           s.blockers.map(b => `<li>${esc(b)}</li>`).join('')
         }</ul></div>`;
+        const ownBlock = s.behind > 0 && s.ahead > 0 && !s.rewritten;   // the blocker is this copy's own changes (not only changed files)
         if (s.canPutAside) {
           // the changed files and the two choices are in the box below
         } else if (s.localOnly && s.localOnly.length) {
-          html += `<div class="gs-box"><h4>Local commits not on GitHub</h4>${
+          html += `<div class="gs-box"><h4>Changes of its own, not on GitHub</h4>${
             s.localOnly.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
-          }</div><p class="gs-sub">These look like your own work: push or save them first — nothing was changed.</p>`;
+          }</div><p class="gs-sub">${ownBlock ? 'Nothing was changed. Ask your Maestro to sort this out before updating.' : 'These look like your own work. Nothing was changed. Ask your Maestro to put them on GitHub before updating.'}</p>`;
+        } else if (ownBlock) {
+          html += `<p class="gs-sub">Nothing was changed. Ask your Maestro to sort this out before updating.</p>`;
         } else {
-          html += `<p class="gs-sub">Commit or save these first — nothing was changed.</p>`;
+          html += `<p class="gs-sub">Nothing was changed. Ask your Maestro to sort out these changed files first.</p>`;
         }
+      }
+      if (s.upToDate && s.ownChanges > 0) {
+        html += `<p class="gs-sub gs-own">This copy has ${s.ownChanges === 1 ? '1 change' : `${s.ownChanges} changes`} of its own that aren't on GitHub yet. Nothing new to get.</p>`;
       }
       // Changed files of the code itself: nothing moves the code over them. Put them aside (git stash) or cancel.
       const gsLocal = s.localChanges || [];
@@ -3551,7 +3604,7 @@
       }
 
       if (s.commits.length > 0) {
-        html += `<div class="gs-box"><h4>Incoming commits</h4>${
+        html += `<div class="gs-box"><h4>New changes</h4>${
           s.commits.map(c => `<div class="gs-commit">${esc(c)}</div>`).join('')
         }</div>`;
       }
@@ -3608,12 +3661,12 @@
 
     async function runGitSync(force) {
       const asideOnly = force === 'aside';
+      const channel = force === 'rewrite' || asideOnly ? null : gsChosenChannel();   // the chosen channel is read before the card opens
       if (force === true || asideOnly) {
         const n = ((gsStatus && gsStatus.localChanges) || []).length;
-        if (!confirm(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back; you can find them with git stash list.`)) return;
+        if (!await confirmCard(`Put these ${n} change${n === 1 ? '' : 's'} aside? Your Maestro won't put them back by itself; ask your Maestro if you need them again.`, 'gitAside', 'yes', { yes: 'Put them aside', no: 'Cancel' })) return;
       }
       const btnId = force === 'rewrite' ? 'gs-rewrite' : asideOnly ? 'gs-force' : force ? 'gs-force' : 'gs-go';
-      const channel = force === 'rewrite' || asideOnly ? null : gsChosenChannel();
       for (const id of ['gs-go', 'gs-force', 'gs-rewrite']) {
         const b = document.getElementById(id);
         if (!b) continue;
@@ -4375,6 +4428,7 @@
       if (f.kind === 'claude-signin') return `<span class="rv-signin" data-pid="${esc(p.id)}"></span>`;
       if (f.kind === 'chatgpt-signin') return `<span class="rv-gsignin" data-pid="${esc(p.id)}"></span>`;
       if (f.kind === 'restart') return ` <button type="button" class="st-test-btn" data-rv="restart">${esc(f.label)}</button>`;   // restartHub: Settings' restart, it asks first
+      if (f.kind === 'clear-space') return ` ${csButtonHtml()}`;   // the Clear space panel (the page's click handler on [data-clear-space])
       const a = { label: f.label, href: f.href, api: f.api, method: f.method };
       return p.id.startsWith('sec:') ? securityActionHtml(a) : readinessActionHtml(a);
     }
@@ -4405,7 +4459,7 @@
         h += `<div class="rv-block rv-block-suggest" data-tier="suggest"><button type="button" class="rv-fold" data-rv="fold" aria-expanded="${reviewFoldOpen ? 'true' : 'false'}">${reviewFoldOpen ? '▾' : '▸'} Suggestions (${r.suggestions.length})</button>`
           + `<div class="rv-fold-body"${reviewFoldOpen ? '' : ' hidden'}>${r.suggestions.map((p) => rowOf(p, 'suggest')).join('')}${r.snoozedSuggestions.map((p) => rowOf(p, 'suggest')).join('')}</div></div>`;
       }
-      const shown = r.features.map((f) => ({ id: f.id, title: f.title, text: f.text, cost: f.cost, snoozedUntil: f.snoozedUntil }));
+      const shown = r.features.map((f) => ({ id: f.id, title: f.title, text: f.text, cost: f.cost, snoozedUntil: f.snoozedUntil, recommendation: f.recommendation }));
       for (const id of Object.keys(reviewDecided)) if (!shown.some((f) => f.id === id)) shown.push({ id, title: reviewDecided[id].title, text: '' });
       if (shown.length) {
         h += `<h4>New features</h4>` + shown.map((f) => {
@@ -4413,11 +4467,23 @@
           return `<div class="rv-row rv-feature" data-fid="${esc(f.id)}">
             <div class="rv-main"><div class="rv-title">${esc(f.title)}</div>${f.text ? `<div class="rv-text">${esc(f.text)}</div>` : ''}${f.cost ? `<div class="rv-text rv-cost">${esc('Cost: ' + f.cost)}</div>` : ''}${f.snoozedUntil && !d ? `<div class="rv-text">${esc(RV.askedAgainLine(f.snoozedUntil))}</div>` : ''}
             <div class="rv-result" role="status" aria-live="polite">${d ? esc(d.line) : ''}</div></div>
-            ${d && d.decision !== 'snooze' ? '' : `<div class="rv-acts">${[['on', 'Turn on'], ['off', 'Leave off'], ...(d || f.snoozedUntil ? [] : [['snooze', 'Ask me in a week']])].map(([k, l]) => `<button type="button" class="st-test-btn" data-rv="decide" data-id="${esc(f.id)}" data-decision="${k}">${l}</button>`).join('')}</div>`}</div>`;
+            ${d && d.decision !== 'snooze' ? '' : `<div class="rv-acts">${[['on', 'Turn on'], ['off', 'Leave off'], ...(d || f.snoozedUntil ? [] : [['snooze', 'Ask me in a week']])].map(([k, l]) => `<button type="button" class="st-test-btn" data-choice="${k}" data-rv="decide" data-id="${esc(f.id)}" data-decision="${k}">${l}</button>`).join('')}</div>`}</div>`;
         }).join('');
       }
       if (!r.problems.length && !shown.length && !r.notes.length) h += `<div class="rv-calm">Nothing needs your review.</div>`;
       top.innerHTML = h;
+      // The recommendation on each new-feature row (lib/ui-recommend.js): its line above the result, and the matching button marked
+      if (typeof hubRecommend !== 'undefined') {
+        for (const f of shown) {
+          const row = [...top.querySelectorAll('.rv-feature')].find((e) => e.dataset.fid === f.id);
+          if (!row || reviewDecided[f.id]) continue;
+          const rd = f.recommendation;
+          const rec = rd && (rd.decision === 'on' || rd.decision === 'off') ? { choice: rd.decision, label: rd.decision === 'on' ? 'Turn on' : 'Leave off', why: rd.why || '' } : null;
+          const main = row.querySelector('.rv-main'), res = row.querySelector('.rv-result');
+          if (main) main.insertBefore(hubRecommend.el(rec, document), res);
+          hubRecommend.mark([...row.querySelectorAll('button[data-decision]')], rec);
+        }
+      }
       for (const s of top.querySelectorAll('.rv-signin')) {
         const b = typeof ClaudeSignin !== 'undefined' ? ClaudeSignin.healthButton({ action: 'claude-signin' }) : null;
         if (b) s.appendChild(b);
@@ -4587,6 +4653,13 @@
       host.textContent = '';
       const focusChange = netLinksChange; netLinksChange = '';   // a notice's change: used once
       Promise.resolve(N.mount(host, { doc: document, fetch: (u, o) => fetch(u, o), ...(focusChange ? { focusChange } : {}) })).catch(() => {});
+    }
+    // Settings → Tools and connections → Mail for agents (lib/ui-agent-mail.js): the Google client and each agent's own mailbox.
+    function stAgentMailLoad() {
+      const M = window.hubAgentMail, host = document.getElementById('st-agent-mail-body');
+      if (!M || !host) return;
+      host.textContent = '';
+      Promise.resolve(M.mount(host, { doc: document, fetch: (u, o) => fetch(u, o) })).catch(() => {});
     }
     // A sharing notice opens /links#<change id>: the server sends it on as /?links=1#<id> (a phone moves to /mobile, whose Settings
     // frame gets ?netchange=<id>). Settings opens at the Links record and the Links screen opens at that change.
@@ -4862,6 +4935,14 @@
       </div>`;
         setTimeout(stLinksLoad, 0);
       }
+      // Mail for agents (lib/ui-agent-mail.js): one Gmail mailbox per agent, read and draft; admins only.
+      if (isHubAdmin()) {
+        html += `<div class="st-section" id="st-agent-mail-section"><h4>Mail for agents</h4>
+        <div class="st-hint">Give an agent its own Gmail mailbox. It reads mail from people you approve. In Draft only mode you send its drafts from Gmail; in Send mode it sends to approved people itself, and anyone new waits for your OK.</div>
+        <div id="st-agent-mail-body" style="margin-left:0">Loading…</div>
+      </div>`;
+        setTimeout(stAgentMailLoad, 0);
+      }
       setTimeout(loadReadiness, 0);
 
       // Local models (lib/local-models): one proxy (llama-swap) for every local engine, configured on its own page.
@@ -4927,12 +5008,6 @@
           <input type="text" id="st-maxContext" value="${data.maxContextMessages || 40}"
             placeholder="40" style="max-width:120px">
         </div>
-        <div class="st-row">
-          <label>Reasoning</label>
-          <label class="toggle-switch"><input type="checkbox" id="st-reasoning" ${data.showReasoning !== false ? 'checked' : ''} onchange="saveReasoningToggle(this.checked)"><span class="toggle-slider"></span></label>
-          <span id="st-reasoning-state" style="font-size:0.8rem;color:var(--text-dim)">${data.showReasoning !== false ? 'Shown above each reply.' : 'Not shown.'}</span>
-        </div>
-        <div class="st-hint">Models that reason before they answer (Claude, Codex, DeepSeek, Grok, Qwen…) show it in a panel above the reply: open or close it, drag its bottom edge to any height, ⤢ for the full window. Starts with the next reply.</div>
         ${isHubAdmin() ? `<div class="st-row">
           <label>Model suggestions</label>
           <label class="toggle-switch"><input type="checkbox" id="st-model-offers" ${data.modelOffers !== false ? 'checked' : ''} onchange="saveModelOffersToggle(this.checked)"><span class="toggle-slider"></span></label>
@@ -5796,6 +5871,7 @@
           if (b) row.appendChild(b);
         });
       }
+      if (typeof csAttach === 'function') csAttach(el, items);   // "Clear space" in the disk item's row (admins)
       const unknown = items.filter(i => i.level === 'unknown').length;   // a check that couldn't run is never "all fine"
       stSum('status', 'health', !run ? 'Health: not checked yet' : v.critical ? 'Health: problem found' : v.warnings ? 'Health: warnings' : unknown ? "Health: some checks couldn't run" : 'Health: all fine', !!v.critical);
     }
@@ -5888,6 +5964,196 @@
       } catch (e) { say(`Not saved: ${e.message}`); return e.message; }
     }
     // ── health page (end) ──
+// ── clear space (begin) ──
+// "Clear space" on the disk health item (admins only): a panel that lists what lib/disk-space.js found safe to remove, asks once more with
+// every path named, then removes. Same words on the computer and the phone (test/ui-clear-space.test.js compares this block in app.js and mobile.js).
+const CS_URL = '/api/system-health/disk-space';
+let csOpenNow = false;
+function csBytes(n) {
+  n = Number(n) || 0;
+  return n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 1048576))} MB`;
+}
+function csAge(days) {
+  const d = Math.round(Number(days));
+  return !(d >= 0) ? '' : d < 1 ? 'less than a day old' : d === 1 ? '1 day old' : `${d} days old`;
+}
+function csShort(p) {   // the last 3 parts; the full path is in the title
+  const parts = String(p || '').split('/').filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-3).join('/')}` : String(p || '');
+}
+function csAttr(s) { return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+function csIsDiskItem(i) { return !!i && i.check === 'disk' && i.level !== 'unknown' && /^health-disk-(?!error)/.test(String(i.id || '')); }
+function csButtonHtml() { return '<button type="button" class="st-test-btn" data-clear-space="1">Clear space</button>'; }
+// Rows of the health list (hlRender): the button goes into the disk item's row, for an admin.
+function csAttach(el, items) {
+  if (!csIsAdmin() || !el || !el.querySelectorAll) return;
+  Array.from(el.querySelectorAll(':scope > .sc-row')).forEach((row, idx) => {
+    if (!csIsDiskItem(items[idx])) return;
+    const holder = document.createElement('div');
+    holder.innerHTML = csButtonHtml();
+    row.appendChild(holder.firstChild);
+  });
+}
+async function csCall(method, path, body) {
+  const r = await fetch(path, { method, credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}) });
+  let b = {};
+  try { b = await r.json(); } catch { b = {}; }
+  return { ok: r.ok, status: r.status, body: b || {} };
+}
+function csWhy(r) { return r.status === 403 ? 'Only an admin can clear space.' : String((r.body && (r.body.error || r.body.message)) || `HTTP ${r.status}`); }
+function csShellHtml() {
+  return '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border)"><b>Clear space</b><button type="button" class="st-test-btn" data-cs="close">Close</button></div>'
+    + '<div data-cs-body style="flex:1 1 auto;min-height:0;overflow:auto;padding:10px 14px"></div>'
+    + '<div data-cs-foot style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border-top:1px solid var(--border)"><button type="button" class="st-test-btn cs-btn" data-cs="remove" disabled>Remove selected</button><span data-cs-total></span><span data-cs-msg role="status" style="flex-basis:100%"></span></div>';
+}
+function csPanelHtml(scan, picked) {
+  const cats = (Array.isArray(scan.categories) ? scan.categories : []).filter((c) => c && Array.isArray(c.items) && c.items.length);
+  let html = '';
+  if (!cats.length) html += '<p>Nothing found that is safe to remove automatically.</p>';
+  for (const c of cats) {
+    html += `<div style="margin-top:12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(c.label)}</b> <span>${esc(csBytes(c.bytes))}</span>`
+      + (c.category === 'models-removed' ? ' <button type="button" class="st-test-btn cs-btn" data-cs="empty">Empty it now</button>' : '') + '</div>';
+    for (const it of c.items) {
+      html += `<label style="display:flex;align-items:center;gap:8px;padding:4px 0;min-height:32px"><input type="checkbox" data-cs-id="${csAttr(it.id)}"${picked.has(it.id) ? ' checked' : ''}> <span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(it.path)}">${esc(csShort(it.path))}</span> <span>${esc(csBytes(it.bytes))}</span> <span>${esc(csAge(it.ageDays))}</span></label>`;
+    }
+  }
+  const nsAll = Array.isArray(scan.notSafe) ? scan.notSafe : [];
+  const ns = [...nsAll.filter((n) => !(n && n.recovery)).slice(0, 10), ...nsAll.filter((n) => n && n.recovery)];
+  if (ns.length) {
+    html += '<div style="margin-top:18px"><b>Large, not safe to remove automatically</b></div><p>These are listed so you can see where the space went; nothing here is removed.</p>';
+    for (const n of ns) html += `<div style="display:flex;gap:8px;padding:2px 0"><span style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere" title="${csAttr(n.path)}">${esc(csShort(n.path))}${n.recovery ? ' <i>kept aside after a refused removal; look before deleting by hand</i>' : ''}</span> <span>${esc(csBytes(n.bytes))}</span></div>`;
+  }
+  return html;
+}
+function csConfirmHtml(items, totalBytes) {
+  return '<p><b>Remove these for good?</b> They cannot be brought back.</p><ul style="max-height:45vh;overflow:auto;padding-left:18px;margin:8px 0">'
+    + (items || []).map((i) => `<li style="overflow-wrap:anywhere">${esc(i.path)} (${esc(csBytes(i.bytes))})</li>`).join('')
+    + `</ul><p><b>Total: ${esc(csBytes(totalBytes))}</b></p><div style="display:flex;gap:10px;justify-content:flex-end"><button type="button" class="st-test-btn cs-btn" data-cs-yes="1">Remove for good</button><button type="button" class="st-test-btn cs-btn" data-cs-no="1">Cancel</button></div>`;
+}
+// The confirm: a centred modal dialog that lists EVERY path with its size and the total; true only for "Remove for good".
+// showModal gives it a dimmed backdrop (.cs-confirm::backdrop on both pages); margin:auto re-centres it (the computer page's
+// "* { margin: 0 }" reset would otherwise leave it at the top-left); the keyboard starts on Cancel, and Escape (the dialog's
+// 'cancel' event) resolves as Cancel so nothing is removed.
+function csConfirm(items, totalBytes) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.setAttribute('aria-label', 'Remove for good');
+    d.setAttribute('class', 'cs-confirm');
+    d.style.cssText = 'max-width:640px;width:92vw;margin:auto;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:16px';
+    d.innerHTML = csConfirmHtml(items, totalBytes);
+    const csNo = typeof hubRecommend !== 'undefined' && d.querySelector ? d.querySelector('[data-cs-no]') : null;   // the recommendation (lib/ui-recommend.js): Cancel, the list goes for good
+    if (csNo && csNo.parentNode && csNo.parentNode.parentNode) {
+      const rec = { choice: 'Cancel', label: 'Cancel', why: (hubRecommend.DEFAULTS.clearSpace || {}).why };
+      csNo.parentNode.parentNode.insertBefore(hubRecommend.el(rec, document), csNo.parentNode);
+      hubRecommend.mark(Array.from(csNo.parentNode.querySelectorAll('button')), rec);
+    }
+    let done = false;
+    const end = (yes) => { if (done) return; done = true; try { d.close(); } catch { /* closed */ } d.remove(); resolve(yes); };
+    d.addEventListener('click', (e) => {
+      const t = e.target && e.target.closest ? e.target.closest('button') : null;
+      if (!t) return;
+      if (t.dataset.csYes) end(true); else if (t.dataset.csNo) end(false);
+    });
+    d.addEventListener('cancel', (e) => { if (e.preventDefault) e.preventDefault(); end(false); });
+    document.body.appendChild(d);
+    try {
+      if (typeof d.showModal === 'function') d.showModal(); else d.show();
+      const cancelBtn = typeof d.querySelector === 'function' ? d.querySelector('[data-cs-no]') : null;
+      if (cancelBtn && cancelBtn.focus) { try { cancelBtn.focus(); } catch { /* focus is best-effort */ } }
+    } catch { end(false); }
+  });
+}
+async function csOpen() {
+  if (csOpenNow || !csIsAdmin()) return;
+  csOpenNow = true;
+  const sh = csMakeShell();
+  const root = sh.root;
+  const st = { scan: null, picked: new Set(), busy: false };
+  const body = root.querySelector('[data-cs-body]'), removeBtn = root.querySelector('[data-cs="remove"]'), totalEl = root.querySelector('[data-cs-total]'), msgEl = root.querySelector('[data-cs-msg]');
+  const say = (t) => { msgEl.textContent = t || ''; };
+  const sizeOf = (id) => { for (const c of (st.scan && st.scan.categories) || []) for (const it of c.items || []) if (it.id === id) return it; return null; };
+  const paintTotal = () => {
+    let sum = 0;
+    for (const id of st.picked) { const it = sizeOf(id); if (it) sum += Number(it.bytes) || 0; }
+    removeBtn.disabled = st.busy || !st.picked.size;
+    totalEl.textContent = st.picked.size ? `${csBytes(sum)} selected` : '';
+  };
+  const load = async () => {
+    body.innerHTML = '<p>Looking for files that are safe to remove...</p>';
+    const r = await csCall('GET', CS_URL).catch((e) => ({ ok: false, status: 0, body: { error: e && e.message ? e.message : 'no answer' } }));
+    if (!r.ok) { body.innerHTML = `<p>${esc(csWhy(r))}</p>`; st.scan = null; paintTotal(); return; }
+    st.scan = r.body;
+    const keep = new Set();
+    for (const c of st.scan.categories || []) for (const it of c.items || []) if (st.picked.has(it.id)) keep.add(it.id);
+    st.picked = keep;
+    body.innerHTML = csPanelHtml(st.scan, st.picked);
+    paintTotal();
+  };
+  // preview -> confirm (every path, the total) -> remove -> result line, failures, and the list and the health refresh
+  const run = async (empty) => {
+    if (st.busy) return;
+    st.busy = true; paintTotal(); say('');
+    try {
+      const base = empty ? `${CS_URL}/empty-removed` : CS_URL;
+      const pv = await csCall('POST', `${base}/preview`, empty ? {} : { ids: Array.from(st.picked) });
+      if (!pv.ok) { say(`Not removed: ${csWhy(pv)}`); return; }
+      const items = Array.isArray(pv.body.items) ? pv.body.items : [];
+      if (!items.length) { say('Nothing to remove.'); return; }
+      if (!(await csConfirm(items, pv.body.totalBytes))) return;
+      const rm = await csCall('POST', `${base}/remove`, { token: pv.body.token });
+      if (!rm.ok) { say(`Not removed: ${csWhy(rm)}`); return; }
+      const lines = [`Freed ${csBytes(rm.body.freedBytes)}.`];
+      for (const f of Array.isArray(rm.body.failed) ? rm.body.failed : []) lines.push(`Not removed: ${f.path || (items.find((x) => x.id === f.id) || {}).path || f.id}: ${f.why}`);
+      st.picked = new Set();
+      await load();
+      msgEl.innerHTML = lines.map((l) => `<div>${esc(l)}</div>`).join('');
+      csRefreshHealth();
+    } catch (e) { say(`Not removed: ${e && e.message ? e.message : 'no answer'}`); } finally { st.busy = false; paintTotal(); }
+  };
+  root.addEventListener('change', (e) => {
+    const c = e.target && e.target.closest ? e.target.closest('input[data-cs-id]') : null;
+    if (!c) return;
+    const id = c.getAttribute('data-cs-id');
+    if (c.checked) st.picked.add(id); else st.picked.delete(id);
+    paintTotal();
+  });
+  root.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-cs]') : null;
+    if (!b) return;
+    if (b.dataset.cs === 'close') { sh.close(); csOpenNow = false; }
+    else if (b.dataset.cs === 'remove') run(false);
+    else if (b.dataset.cs === 'empty') run(true);
+  });
+  sh.onClose = () => { csOpenNow = false; };
+  await load();
+}
+// ── clear space (end) ──
+// The computer's panel: a modal <dialog> in the page's dialog style. The mobile page has its own shell (a full-screen sheet).
+function csIsAdmin() { return !!window.hubMe && window.hubMe.isAdmin === true; }
+function csMakeShell() {
+  const d = document.createElement('dialog');
+  d.id = 'clear-space-panel';
+  d.setAttribute('aria-label', 'Clear space');
+  d.style.cssText = 'width:min(720px,92vw);max-height:88vh;padding:0;background:var(--bg-card);color:var(--text);border:1px solid var(--border);border-radius:12px;flex-direction:column';
+  d.innerHTML = csShellHtml();
+  document.body.appendChild(d);
+  const sh = { root: d, onClose: null, close: () => { if (d.open) d.close(); else d.remove(); } };
+  d.addEventListener('close', () => { d.remove(); if (sh.onClose) sh.onClose(); });
+  d.showModal();
+  d.style.display = 'flex';
+  return sh;
+}
+function csRefreshHealth() {
+  try { if (document.getElementById('st-hl-list') && typeof loadHealth === 'function') loadHealth(); } catch { /* the next health read catches up */ }
+  try { if (typeof reviewRefresh === 'function') reviewRefresh(); } catch { /* the review count catches up */ }
+}
+function csHealthButtonClick(e) {
+  const b = e.target && e.target.closest ? e.target.closest('[data-clear-space]') : null;
+  if (!b) return;
+  if (e.preventDefault) e.preventDefault();
+  csOpen();
+}
+document.addEventListener('click', csHealthButtonClick);
     function securityActionHtml(a) {
       if (!a) return '';
       if (a.href) return ` <a href="${esc(a.href)}" class="st-test-btn" style="text-decoration:none;display:inline-block;margin-top:3px">${esc(a.label)}</a>`;
@@ -5956,7 +6222,7 @@
       const notes = (s.titles || []).map(t => `<li>${esc(t)}</li>`).join('') + (s.more ? `<li class="uc-more">and ${s.more} more</li>` : '');
       const have = s.latestVersion && s.latestVersion !== s.currentVersion && s.currentVersion ? `You have ${esc(s.currentVersion)}.` : `You're on ${esc(s.channel || s.branch || 'this channel')}.`;
       const warn = s.blocked
-        ? `<div class="uc-warn">Your Maestro has ${s.ahead ? `${s.ahead} commit${s.ahead === 1 ? '' : 's'} of its own that GitHub doesn't have` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} committed`}, so it can't update by itself. Open Details to choose what to do.</div>`
+        ? `<div class="uc-warn">Your Maestro has ${s.ahead ? `${s.ahead} change${s.ahead === 1 ? '' : 's'} of its own that ${s.ahead === 1 ? "isn't" : "aren't"} on GitHub` : `${s.dirty} changed file${s.dirty === 1 ? '' : 's'} that ${s.dirty === 1 ? "isn't" : "aren't"} saved yet`}, so it can't update by itself. Open Details to choose what to do.</div>`
         : busy.length ? `<div class="uc-warn">${busy.length === 1 ? `${esc(agentDisplayName(busy[0]))} is` : `${busy.length} agents are`} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short.</div>` : '';
       card.innerHTML = `<div class="uc-head">⬇️ ${esc(s.headline || 'An update is ready')}</div>
         <div class="uc-sub">${have}${s.security ? ' <span class="uc-sec">Includes a security fix.</span>' : ''} <a href="#" class="uc-details" id="uc-settings" onclick="openSettingsAt('st-updates-section'); return false">Update settings</a></div>
@@ -5965,6 +6231,17 @@
         <div class="uc-actions">${s.blocked
           ? `<button class="uc-btn" id="uc-later" onclick="updateLater()">Later</button><button class="uc-btn uc-primary" onclick="openGitSync()">Details</button>`
           : `<a href="#" class="uc-details" onclick="openGitSync(); return false">Details…</a><button class="uc-btn" id="uc-later" onclick="updateLater()">Later</button><button class="uc-btn uc-primary" id="uc-now" onclick="updateNow()">Update now</button>`}</div>`;
+      // The recommendation line above the buttons, from what this page knows: blocked -> Details; a security fix -> Update now;
+      // agents working -> Later; otherwise Update now. Words: hubRecommend.DEFAULTS.updateCard*.
+      try {
+        const key = s.blocked ? 'updateCardBlocked' : s.security ? 'updateCardSecurity' : busy.length ? 'updateCardBusy' : 'updateCardQuiet';
+        const w = hubRecommend.DEFAULTS[key];
+        const rec = { choice: w.choice, label: { now: 'Update now', later: 'Later', details: 'Details' }[w.choice], why: w.why };
+        const btns = [...card.querySelectorAll('.uc-actions button')];
+        for (const b of btns) b.setAttribute('data-label', { 'Later': 'later', 'Update now': 'now', 'Details': 'details' }[b.textContent.trim()] || b.textContent.trim());
+        card.querySelector('.uc-actions').before(hubRecommend.el(rec, document));
+        hubRecommend.mark(btns, rec);
+      } catch (e) { /* the card works without the line */ }
     }
     async function updateLater() {
       const shown = document.getElementById('hub-update-card')?.dataset.remote || '';
@@ -5976,7 +6253,7 @@
       const now = document.getElementById('uc-now'), later = document.getElementById('uc-later'), msg = document.getElementById('uc-msg');
       // Who is working now, not when the card was drawn: the restart cuts their replies short.
       const busy = busyAgentNames();
-      if (busy.length && !confirm(`${busy.map(agentDisplayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`)) return;
+      if (busy.length && !await confirmCard(`${busy.map(agentDisplayName).join(', ')} ${busy.length === 1 ? 'is' : 'are'} working. Updating restarts your Maestro and cuts ${busy.length === 1 ? 'that reply' : 'those replies'} short. Update now anyway?`, 'updateBusy', 'no', { yes: 'Update now anyway', no: 'Wait' })) return;
       if (now) { now.disabled = true; now.textContent = 'Updating…'; }
       if (later) later.disabled = true;
       let r;
@@ -6429,8 +6706,8 @@
       if (!c) return;
       return cxAction(`${enabled ? 'Enabling' : 'Disabling'} ${id}`, () => cxApi('/api/connectors', 'POST', { id, enabled: !!enabled }));
     }
-    function cxDelete(id) {
-      if (!confirm(`Delete connector "${id}"? Its secrets go with it; files in its data folder stay.`)) return;
+    async function cxDelete(id) {
+      if (!await confirmCard(`Delete connector "${id}"? Its secrets go with it; files in its data folder stay.`, 'connectorDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
       if (cxState.form && cxState.form.id === id) cxState.form = null;
       return cxAction(`Deleting ${id}`, () => cxApi(`/api/connectors/${encodeURIComponent(id)}`, 'DELETE'));
     }
@@ -6455,10 +6732,10 @@
       return cxAction(`Unlocking group ${id}`, () => cxApi(`/api/connector-groups/${encodeURIComponent(id)}/unlock`, 'POST', { passphrase }));
     }
     function cxGroupLock(id) { return cxAction(`Locking group ${id}`, () => cxApi(`/api/connector-groups/${encodeURIComponent(id)}/lock`, 'POST', {})); }
-    function cxGroupDelete(id) {
+    async function cxGroupDelete(id) {
       const passphrase = cxTakePass(`st-cx-gdel-${id}`);
       if (!passphrase) { cxStatus('Deleting a group needs its passphrase.', true); return; }
-      if (!confirm(`Delete group "${id}"? Connectors in it keep their settings but lose the group lock.`)) return;
+      if (!await confirmCard(`Delete group "${id}"? Connectors in it keep their settings but lose the group lock.`, 'groupDelete', 'no', { yes: 'Delete', no: 'Keep it', danger: true })) return;
       return cxAction(`Deleting group ${id}`, () => cxApi(`/api/connector-groups/${encodeURIComponent(id)}`, 'DELETE', { passphrase }));
     }
     function cxGroupNewForm() {
@@ -6723,16 +7000,6 @@
       }, 250);
     }
 
-    // Reasoning panel on/off (settings.showReasoning, on unless turned off): saved at once, from the next reply.
-    async function saveReasoningToggle(on) {
-      const state = document.getElementById('st-reasoning-state');
-      try {
-        const r = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ showReasoning: !!on }) });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        if (state) state.textContent = on ? 'Shown above each reply.' : 'Not shown.';
-      } catch (e) { alert('Could not save: ' + e.message); }
-    }
-
     // Model suggestions on/off (settings.modelOffers, on unless turned off): saved at once.
     async function saveModelOffersToggle(on) {
       const state = document.getElementById('st-model-offers-state');
@@ -6922,7 +7189,7 @@
           const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 8000);
           try { const r = await fetch('/api/settings', { credentials: 'include', signal: ac.signal }); return r.ok ? await r.json() : null; } finally { clearTimeout(timer); }
         },
-        confirm: (t) => confirm(t),
+        confirm: (t) => confirmCard(t, 'settingDestination', 'no', { yes: 'Change it', no: 'Keep it as it is' }),   // a promise: ui-settings-groups awaits it
         toast: (t) => hubToast(t),
         paint: p5cPaint,
       });
@@ -8926,6 +9193,19 @@
       }
       return rows;
     }
+    // The card's recommendation (the hub's ev.recommend, lib/approval-advice): "Recommended by <name>: Approve|Deny" + why when the agent advised,
+    // else "Recommended: Approve only if you asked for this." + "It ...". The matching button (Approve or Deny, never the 1-hour one) is marked.
+    function approvalRecommendDraw(card, ev) {
+      try {
+        const H = window.hubRecommend; const CH = window.hubCardHeader;
+        const v = H && CH && typeof CH.approvalRecommend === 'function' ? CH.approvalRecommend(ev && ev.recommend) : null;
+        if (!v) return;
+        const summary = card.querySelector('.approval-summary');
+        const line = H.el(v.line, document);
+        if (line) { if (summary) summary.after(line); else card.appendChild(line); }
+        H.mark(card.querySelectorAll('.approve, .deny'), v.mark);
+      } catch { /* the card works without the line */ }
+    }
     function approvalStack() {
       let stack = document.getElementById('approval-stack');
       if (!stack) {
@@ -8964,6 +9244,7 @@
         <div class="approval-later-row"><button class="approval-later" type="button">Decide later</button></div>
         <div class="approval-folded"><span>${esc(ev.agentDisplay || agentDisplayName(ev.agent))} needs your approval</span><button class="approval-open" type="button">Open</button></div>`;
       if (typeof approvalHeaderMount === 'function') approvalHeaderMount(card, ev);   // who is asking and why (lib/ui-card-header.js)
+      approvalRecommendDraw(card, ev);   // the recommendation under the description; Approve or Deny marked (nothing pre-selected)
       card.querySelector('.approve').onclick = () => answerApproval(ev.id, 'allow', null);
       const always = card.querySelector('.allow-1h');   // a module's question is asked once: no "remember" choice
       if (always) always.onclick = () => answerApproval(ev.id, 'allow', '1h');
@@ -9874,11 +10155,19 @@
 
       buttons.appendChild(noBtn);
       buttons.appendChild(yesBtn);
+      // The recommendation: resume when there is an agent here to pick the work up, else dismiss (nothing to resume). Words: hubRecommend.DEFAULTS.
+      noBtn.setAttribute('data-label', 'dismiss'); yesBtn.setAttribute('data-label', 'resume');
+      const resumable = !!pending.agent && pending.agent !== 'unknown' && !!AGENTS.find(a => a.name === pending.agent);
+      const resumeRec = resumable
+        ? { choice: 'resume', label: 'Resume', why: hubRecommend.DEFAULTS.resumeAfterRestart.why }
+        : { choice: 'dismiss', label: 'Dismiss', why: hubRecommend.DEFAULTS.resumeNothing.why };
       popup.appendChild(icon);
       popup.appendChild(title);
       popup.appendChild(reason);
       popup.appendChild(message);
+      popup.appendChild(hubRecommend.el(resumeRec, document));
       popup.appendChild(buttons);
+      hubRecommend.mark([noBtn, yesBtn], resumeRec);
       overlay.appendChild(popup);
       document.body.appendChild(overlay);
     }
@@ -10340,6 +10629,8 @@
     function teamsClick(e) {
       const t = e.target && e.target.closest ? e.target : null;
       if (!t) return;
+      const rowMenuBtn = t.closest('[data-row-menu]');
+      if (rowMenuBtn && typeof teamsRowMenuOpen === 'function') { e.stopPropagation(); teamsRowMenuOpen(rowMenuBtn); return; }   // the row's ⋮: its menu (never the chat)
       const fold = t.closest('[data-fold]');
       if (fold) {
         e.stopPropagation();
@@ -10386,12 +10677,12 @@
       // The fold pill: a main agent with a team (open = its team shows) or a leader (open = its workers show; same store, key '@fold:<name>', open at start).
       const foldable = (isMain || leader) && n.children.length > 0;
       const pill = foldable ? teamsPillHtml(leader ? hubEsc('@fold:' + a.name) : name, n.size, open, label) : '';
-      // Second line, main rows only, in this order: replying (orange), the blue background work line, Build team (the Solo agents section, an undecided main, admins). Else none: the name is centred.
+      // Second line, main rows only, in this order: replying (orange), the blue background work line, (Build team is in the row's ⋮ menu). Else none: the name is centred.
       let l2 = '';
       if (isMain) {
         if (busyLine) l2 = `<span class="teams-sub busy">${hubEsc(busyLine)}</span>`;
         else if (bgState === 'background') l2 = `<span class="teams-sub teams-bg-line" title="${hubEsc(dotTip)}">${hubEsc(AgentDot.bgLine(bgN))}</span>`;   // the same words as the phone and Simple (AgentDot.bgLine); the full sentence is the tooltip
-        else if (sec === 'solo' && !n.children.length && agentCanBuildTeam(a, true) && !agentWorksAlone(a.name)) l2 = `<span class="teams-sub teams-sub-build">${buildTeamCtlHtml(a, 'link', 'span')}</span>`;
+        // no Build team link on a Solo row: the ⋮ menu offers Build team
       }
       const live = !isMain && busyLine ? `<span class="teams-live" title="${hubEsc(busyLine)}">· ${hubEsc(busyLine)}</span>` : '';
       const kids = foldable && open;
@@ -10402,8 +10693,61 @@
       return `<div class="teams-line rank-${rank}${deep ? ' deep' : ''}${kids ? ' has-kids' : ''}${spec ? ' is-spec' : ''}"><div class="teams-row rank-${rank}${deep ? ' deep' : ''}${spec ? ' is-spec' : ''}${l2 ? ' has-l2' : ''}" role="button" tabindex="0" data-agent="${name}" data-model="${hubEsc(a.model || '')}" data-depth="${n.depth}"${rowTip}>
         <span class="teams-dot ${dot}" title="${hubEsc(dotTip)}">${hubEsc(st.text)}</span>
         <span class="agent-icon">${hubEsc(a.icon || '🤖')}</span>
-        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>
+        <span class="teams-info"><span class="name"><span class="name-text"${agentRowNameAttrs(a)}>${label}</span>${typeof refusalsMarkHtml === 'function' ? refusalsMarkHtml(a, true) : ''}${a.lead ? '<span class="lead-badge" title="Lead agent">👑</span>' : ''}${pill}${live}</span>${l2}</span>${typeof teamsRowMenuHtml === 'function' ? teamsRowMenuHtml(a) : ''}
       </div></div>`;
+    }
+    // The ⋮ at the end of a Teams row (lib/ui-row-menu.js): one menu with Change who it reports to, Add an agent to this team and Build team (admins only; the hub refuses the change for anyone else).
+    // The picker, its rules and its save live in lib/ui-reports-to.js (the phone page uses the same files).
+    function teamsRowMenuCtx(a) {
+      const admin = isHubAdmin();
+      return { isAdmin: admin, canBuild: admin && agentCanBuildTeam(a, true) && !agentWorksAlone(a.name), building: teamBuilding(a.name) };
+    }
+    function teamsRowMenuHtml(a) {
+      try {
+        if (!window.hubRowMenu || !window.hubReportsTo) return '';
+        window.hubRowMenu.ensureStyle(document);
+        window.hubReportsTo.ensureStyle(document);   // the picker's look, before the first one
+        return window.hubRowMenu.buttonFor(a, AGENTS, teamsRowMenuCtx(a));
+      } catch { return ''; }
+    }
+    function teamsRowMenuOpen(btn) {
+      const agent = (AGENTS || []).find(x => x && x.name === btn.dataset.rowMenu);
+      if (!agent || !window.hubRowMenu) return;
+      window.hubRowMenu.open({
+        doc: document, win: window, anchor: btn, agent, agents: AGENTS, ctx: teamsRowMenuCtx(agent),
+        host: btn.closest ? btn.closest('dialog[open]') : null,   // inside an open modal dialog the menu must be its child
+        run: {
+          change: (a) => teamsReportsToOpen(a, 'boss'),
+          add: (a) => teamsReportsToOpen(a, 'member'),
+          build: (a) => buildTeamStart(agent.name, { stopPropagation() {}, preventDefault() {}, currentTarget: a }),
+        },
+      });
+    }
+    function teamsReportsToOpen(btn, mode) {
+      const name = btn.dataset.rowMenu || (mode === 'member' ? btn.dataset.rtAdd : btn.dataset.rtChange);
+      const agent = (AGENTS || []).find(x => x && x.name === name);
+      if (!agent || !window.hubReportsTo) return;
+      const me = window.hubMe;
+      window.hubReportsTo.open({
+        doc: document, win: window, mode, agent, agents: AGENTS, anchor: btn, host: btn.closest ? btn.closest('dialog[open]') : null,
+        adminIds: window.hubReportsTo.adminIdsFor(AGENTS, me),
+        fetch: (u, i) => fetch(u, i),
+        onSaved: async (r, moved) => { await loadAgents(); teamsRevealUnder(moved && moved.boss); renderTeams(); },   // read the agents again, open the team the agent now sits in, then draw the tree at once (the picker then focuses the moved agent's Change button)
+      });
+    }
+    // A moved agent's new team must be open or its row (and Change button) is not drawn: unfold the new boss and the boss's own boss chain.
+    function teamsRevealUnder(boss) {
+      try {
+        if (!boss) return;
+        const o = teamsOpenGet(); let name = boss, steps = 0;
+        while (name && steps++ < 6) {
+          const a = (AGENTS || []).find(x => x && x.name === name);
+          if (a && hubTeams.isMain(a)) o[name] = true;
+          delete o['@fold:' + name];
+          name = window.hubReportsTo ? window.hubReportsTo.currentBossOf(name, AGENTS) : null;
+        }
+        localStorage.setItem(TEAMS_OPEN_KEY, JSON.stringify(o));
+      } catch { /* the tree is drawn as it was */ }
     }
     // One leader (or worker, or deeper node) = ONE block: its row, then only its own people in a wrapper with the connector line.
     // Under a main agent the blocks sit in .teams-leaders; under a leader or worker they sit in .teams-kids. A leader's workers show unless its pill was folded.
@@ -10624,7 +10968,7 @@
       return `<button type="button" class="team-offer-fold" data-team-offer-expand aria-expanded="${open ? 'true' : 'false'}"><b>${lead} has a suggestion</b><span class="team-offer-more">Click to open</span></button>`
         + `<div class="question-modal team-offer-card" role="group" aria-label="${lead} has a suggestion"><h3>${lead} has a suggestion</h3>`
         + `<div class="question-header">Teams</div>`
-        + `<p class="question-text">${lead} can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.</p>`
+        + `<p class="question-text">${lead} can propose who reports to whom among your existing agents, for the Teams tab. This creates no new agents, and nothing changes in how your agents work unless you approve it.</p>`
         + `<div class="question-options">${btn('show', 'Show me the proposal')}${btn('not_now', 'Not now')}${btn('never', "Don't ask again")}</div></div>`;
     }
     // Setups recorded this session (the lead's confirmation just came), or within the last half hour on a fresh page: "Undo this team".
@@ -10664,6 +11008,23 @@
       }
       return html;
     }
+    // The hub's suggestion on the two "has a suggestion" cards (Teams offer, search service): one plain line under the text and the yes button marked.
+    // The card is built as a string; this runs on the inserted element. Nothing about what a button does changes.
+    function teamSetupRecommendPaint(slot) {
+      if (typeof hubRecommend === 'undefined' || !slot || !slot.querySelector) return;
+      const card = slot.querySelector('.team-offer-card');
+      if (!card) return;
+      const btns = card.querySelectorAll('[data-team-offer], [data-search-open]');
+      if (!btns.length) return;
+      const teams = !!card.querySelector('[data-team-offer]');
+      const rec = teams
+        ? { choice: 'Show me the proposal', label: 'Show me the proposal', why: hubRecommend.DEFAULTS.teamOffer.why }
+        : { choice: 'Add a search service', label: 'Add a search service', why: hubRecommend.DEFAULTS.searchOffer.why };
+      const line = hubRecommend.el(rec, document);
+      const text = card.querySelector('.question-text');
+      if (line && text && text.parentNode) text.parentNode.insertBefore(line, text.nextSibling);
+      hubRecommend.mark(btns, rec);
+    }
     function teamSetupChatPaint(chat) {
       const slot = chat && document.getElementById(`team-offer-slot-${chat.id}`);
       if (!slot) return;
@@ -10679,6 +11040,7 @@
       if (!html.includes('data-team-offer-expand')) delete slot.dataset.offerOpen;   // the card went: a later card starts folded-or-full by the room again
       slot.dataset.shown = html;
       slot.innerHTML = html;
+      if (typeof teamSetupRecommendPaint === 'function') teamSetupRecommendPaint(slot);   // (the tests run the paint on its own)
       slot.hidden = !html;
       if (typeof teamOfferSlotFit === 'function') { teamOfferSlotWatch(slot, chat.id); teamOfferSlotFit(chat.id); }   // the card fits above the message box (scrolls inside when taller)
     }
@@ -10813,15 +11175,16 @@
       const all = !!(which && which.all);
       const ids = which && Array.isArray(which.ids) ? which.ids.map(String) : null;   // "Undo all" in the chat's list: these setups, newest first
       const picked = ids ? teamSetup.setups.filter(s => ids.includes(String(s.id))) : null;
-      const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter(s => s.id === (which && which.id)));
+      const whichId = which && which.id;   // the team this press is about, fixed before the card opens
+      const n = all ? teamSetupLines(teamSetup.setups) : picked ? teamSetupLines(picked) : teamSetupLines(teamSetup.setups.filter(s => s.id === whichId));
       if (picked && !picked.length) return;
-      if (!confirm(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`)) return;
+      if (!await confirmCard(picked ? `Remove all ${n} reporting lines from these ${picked.length} teams?` : `Remove these ${n} reporting lines?`, 'teamLinesRemove', 'no', { yes: 'Remove them', no: 'Keep them' })) return;
       try {
         let kept = 0, problem = '';
         // "Undo all" in the chat's list is ONE request { ids } (the server undoes them newest first, so a failure protects the older lines); a server that answers 400 (does not know ids) gets the one-by-one loop
         const have = picked ? ids.filter(id => picked.some(s => String(s.id) === id)) : null;   // the listed setups still on this page, in the order given (newest first)
     const one = have ? have.map(id => ({ id })) : null;
-        const queue = ids ? (have.length <= 50 ? [{ ids: have }] : one) : [all ? { all: true } : { id: which.id }];
+        const queue = ids ? (have.length <= 50 ? [{ ids: have }] : one) : [all ? { all: true } : { id: whichId }];
         while (queue.length) {
           const body = queue.shift();
           const r = await fetch('/api/team-setup/undo', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -11682,13 +12045,13 @@
         // A request the browser cut off (a TypeError: "NetworkError…", "Failed to fetch") is asked once more: the hub
         // joins the test still running or answers the one it just finished. An abort the page made itself is not.
         try { r = await readTest(); } catch (e) { if (!(e && e.name === 'TypeError')) throw e; r = await readTest(); }
-      } catch (e) { hideHubToast(); return confirm(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`); }
+      } catch (e) { hideHubToast(); return confirmCard(`Couldn't test ${name}: ${e.message}\n\nSwitch anyway?`, 'modelSwitchError', 'no', { yes: 'Switch anyway', no: 'Keep the current model' }); }
       __modelListCache = null;   // the pickers pick up the new mark (or its absence) when they next open
       document.querySelectorAll('select.model-pick[data-filled]').forEach(s => { delete s.dataset.filled; });
       const passed = r.ok !== undefined ? r.ok : r.success;   // r.success: the answer of a hub not yet restarted
       if (passed && r.toolCall !== false) { hubToast(`✓ ${name} works here${r.ms != null ? ` (${(r.ms / 1000).toFixed(1)} s)` : ''}`); return true; }
       hideHubToast();
-      return confirm(`${r.title || `${name} may not work here.`} ${r.what || r.error || ''}\n\nWhat to do: ${r.fix || 'pick another model.'}\n\nSwitch anyway?`);
+      return confirmCard(`${r.title || `${name} may not work here.`} ${r.what || r.error || ''}\n\nWhat to do: ${r.fix || 'pick another model.'}\n\nSwitch anyway?`, 'modelSwitchFailed', 'no', { yes: 'Switch anyway', no: 'Keep the current model' });
     }
 
     // ── OpenRouter: every model, from the chat header's picker ──
@@ -11928,6 +12291,23 @@
       return chatId;
     }
 
+    // The question a waiting item points at, found in the drawn chat (shared with the phone: TasksView.showQuestion).
+    function soloShowAsked(chatId, req) {
+      const panel = document.getElementById(`messages-${chatId}`);
+      if (!panel || typeof TasksView === 'undefined' || typeof TasksView.showQuestion !== 'function') return null;
+      return TasksView.showQuestion(panel, req, { unfold: (head, body) => foldToggle(head, body, true), note: (text) => appendSystemNotice(chatId, text) });
+    }
+    // What "Go to the question" looks for: every drawn message carries its time and role; a hub-started turn's prompt (and its card) its turn id.
+    function askTag(el, msg, into) {
+      if (!el || !msg) return;
+      const t = typeof msg.ts === 'number' ? msg.ts : Date.parse(msg.ts);
+      if (Number.isFinite(t)) el.setAttribute('data-ts', String(t));
+      el.setAttribute('data-role', msg.role === 'assistant' ? 'assistant' : 'user');
+      if (!msg.turn_id) return;
+      el.setAttribute('data-turn-id', String(msg.turn_id));
+      const w = into && into.parentNode;
+      if (w && w.classList && w.classList.contains('auto-card') && !w.getAttribute('data-turn-id')) w.setAttribute('data-turn-id', String(msg.turn_id));
+    }
     // ── Main chat view: the person's own conversation (the hub-started turns are the "Agent work" view) ──
     // The newest page of the chat's history in the chosen view; the cursor of the page before it is kept for "Load earlier".
     async function soloHistoryFetch(agentName, view, before) {
@@ -12060,7 +12440,9 @@
               }
               if (msg.role === 'assistant' && Array.isArray(msg.activity) && msg.activity.length) paintSavedActivity(hid, msg);
               if (msg.role === 'assistant' && typeof msg.reasoning === 'string' && msg.reasoning) setReasoning(hid, msg.reasoning, { total: Number(msg.reasoningChars) });
+              else if (msg.role === 'assistant' && Number(msg.reasoningHidden) > 0) setReasoningHidden(hid, msg.reasoningHidden);
               setMessageTime(document.getElementById(hid), times[i]);
+              if (typeof askTag === 'function') askTag(document.getElementById(hid), msg, into);
               if (heldView) document.getElementById(hid)?.classList.add('message-outside');   // an outside message is not drawn as the person's own
               if (msg.role === 'assistant' && msg.claudeSignin === true) {   // "Claude is signed out": the same notice as the live one; "Send my message again" only on the chat's newest reply
                 let again = null;
@@ -12956,7 +13338,7 @@
       const known = Array.isArray(activeJobList) && activeJobList.length ? activeJobList : (Array.isArray(stLastKeptJobs) ? stLastKeptJobs : []);
       const keptJobs = known.filter((j) => j && j.status === 'running' && j.keep === true);
       const keptLine = '\n\nJobs marked Keep running' + (keptJobs.length ? ` (${keptJobs.length}: ${keptJobs.map((j) => j.name || j.id).join(', ')})` : '') + ' stay running; everything else stops.';
-      if (!confirm('Stop ALL agents?\n\nEvery running turn, worker and research run is stopped and nothing new starts until you press Resume. Scheduled tasks that come due wait and run, one at a time, after Resume.' + keptLine)) return;
+      if (!await confirmCard('Stop ALL agents?\n\nEvery running turn, worker and research run is stopped and nothing new starts until you press Resume. Scheduled tasks that come due wait and run, one at a time, after Resume.' + keptLine, 'stopAll', 'no', { yes: 'Stop all agents', no: 'Keep them running', danger: true })) return;
       try {
         const r = await fetch('/api/hub/halt', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'stopped from the Settings page' }) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -12968,7 +13350,7 @@
     async function resumeHub() {
       let held = 0;
       try { const s = await (await fetch('/api/hub/stop-status', { credentials: 'include' })).json(); held = ((s.waiting && s.waiting.scheduled) || []).length; } catch {}
-      if (!confirm(`Resume all agents?\n\n${held ? `${held} scheduled task${held === 1 ? '' : 's'} that came due while stopped will run now, one at a time, at least 30 seconds apart.` : 'Agents can work again.'}`)) return;
+      if (!await confirmCard(`Resume all agents?\n\n${held ? `${held} scheduled task${held === 1 ? '' : 's'} that came due while stopped will run now, one at a time, at least 30 seconds apart.` : 'Agents can work again.'}`, 'resumeAll', 'yes', { yes: 'Resume all agents', no: 'Not yet' })) return;
       try {
         const r = await fetch('/api/hub/resume', { method: 'POST', credentials: 'include' });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -14300,6 +14682,7 @@
       if (card) {
         card.msgId = msgId;
         hubTurnCards[ev.turnId] = card;
+        if (card && card.wrap && card.wrap.setAttribute) card.wrap.setAttribute('data-turn-id', String(ev.turnId));   // Go to the question finds this card by its turn
         const ids = Object.keys(hubTurnCards);
         for (const id of ids.slice(0, Math.max(0, ids.length - 50))) delete hubTurnCards[id];
         // A for_owner that arrived while the history loaded: apply it now that the card exists.
@@ -14597,7 +14980,7 @@
       for (const w of turn.workers || []) if (w && w.id) turnWorkerUpsert(chatId, t, w);
       if (typeof turn.reasoning === 'string' && turn.reasoning) {
         setReasoning(ra ? ra.msgId : t.msgId, turn.reasoning, { live: !turn.ended, total: Number(turn.reasoningChars), onlyIfLonger: true });
-      }
+      } else if (Number(turn.reasoningHidden) > 0) setReasoningHidden(ra ? ra.msgId : t.msgId, turn.reasoningHidden);
       if (!turn.ended) applyTurnProgress(chatId, ra ? ra.msgId : t.msgId, turn);
       if (turn.question && turn.question.request_id && !turn.ended) showQuestionModal(turn.question, chatId).catch(() => {});
       if (ra) {
@@ -14886,7 +15269,7 @@
     // ── The update bar: the hub updates a client by itself ("hub_update" on the event stream) ──
     // One slim line at the top, the same words on every page. After "restarting" it stays until the server answers again
     // with a NEW boot id (GET /api/health); then it goes and the existing reconnect (the hello event) carries on.
-    const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.' };
+    const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.', unreachable: "Can't reach your Maestro. Check this device's connection (Wi-Fi, mobile data or Tailscale). Trying again…" };
     let hubUpdateBarEl = null, hubUpdatePoll = null, hubUpdateHideTimer = null;
     function hubUpdateShow(text) {
       if (hubUpdateHideTimer) { clearTimeout(hubUpdateHideTimer); hubUpdateHideTimer = null; }
@@ -15011,7 +15394,7 @@
     function hubUpdateOnEvent(ev) {
       if (!ev) return;
       if (ev.phase === 'updating') { hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude); }
-      else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
+      else if (ev.phase === 'restarting') { hubAnnouncedAt = Date.now(); hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubRestarting = true; hubUpdateWaitForBoot(); }
       else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }   // a Codex update ended: the bar goes (a restart wait keeps it)
     }
     // The page loaded (or its event stream broke) while My Maestro is away: the same bar says "Restarting… this takes a few seconds."
@@ -15020,11 +15403,27 @@
     // changed on purpose (restart pick-up review): only the page-start check (reloadWhenBack) that FOUND My Maestro away reloads; a later stream break never does
     // (a healthy, fully loaded page keeps its unsaved Settings edits and its running turn; the hello/boot-id reload handles a real restart). Same busy test as that reload.
     let hubAwayWatcher = null;
+    // Restarting, or just out of reach? Same function as lib/ui-restart-wait.js (hubAwayKind): 'restarting' only when this page started a restart or update
+    // (hubPageRestartAt), the hub announced one on the stream (hubAnnouncedAt, 2 minutes), or the health probe got a 502/503/504; otherwise the unreachable words.
+    function hubAwayKind(s) {
+      s = s || {};
+      const now = Number.isFinite(s.now) ? s.now : Date.now();
+      const p = s.lastProbe || {};
+      if (s.online === false) return 'unreachable';
+      const st = Number(p.status);
+      if (st === 502 || st === 503 || st === 504) return 'restarting';
+      if (p.error && Number.isFinite(s.errorSince) && now - s.errorSince > 60000) return 'unreachable';
+      if (s.pageStarted === true) return 'restarting';
+      if (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000) return 'restarting';
+      return 'unreachable';
+    }
+    let hubAnnouncedAt = 0, hubPageRestartAt = 0;
+    function hubAwayState() { const t = Date.now(); return { pageStarted: hubPageRestartAt > 0 && t - hubPageRestartAt < 180000, announcedAt: hubAnnouncedAt }; }
     function hubAwayBusy() { return Object.values(chats).some(c => c && c.controller) || dialogGuard.hasChanges() || hubDraftExists(); }
     function hubAwayWatch(reloadWhenBack) {
       const RW = window.HubRestartWait;
       if (!RW) return;
-      if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); } });
+      if (!hubAwayWatcher) hubAwayWatcher = RW.awayWatcher({ show: hubUpdateShow, hide: () => { hubUpdateHide(); hubResendKept(); }, kindOf: hubAwayKind, state: hubAwayState });
       hubAwayWatcher.check().then((wasAway) => {
         if (!wasAway || !reloadWhenBack) return;
         // the page loaded while away: it loads again by itself once back, but never while a reply streams, a dialog holds changes or a draft exists
@@ -15573,11 +15972,12 @@
     async function newSession(chatId) {
       const chat = chats[chatId];
       if (!chat || chat.isGroup) return;
-      if (!confirm(`Start a new session for ${chat.agent}? This clears the agent's conversation history.`)) return;
+      const sessionAgent = chat.agent;   // the agent the card names, fixed before it opens
+      if (!await confirmCard(`Start a new session for ${sessionAgent}? This clears the agent's conversation history.`, 'newSession', 'no', { yes: 'Start a new session', no: 'Keep the conversation', danger: true })) return;
       // Clear server-side session mapping
       let refused = null;   // the hub said no (a reply is still being recorded): nothing is cleared here either
       try {
-        const r = await fetch(`/api/session/${encodeURIComponent(chat.agent)}`, { method: 'DELETE', credentials: 'include' });
+        const r = await fetch(`/api/session/${encodeURIComponent(sessionAgent)}`, { method: 'DELETE', credentials: 'include' });
         if (r && r.status === 409) { let j = null; try { j = await r.json(); } catch { /* the words below */ } refused = (j && typeof j.error === 'string' && j.error) || 'New Session did not go through. Try again in a few seconds.'; }
       } catch (e) {
         console.log('Failed to clear session:', e.message);
@@ -15590,7 +15990,7 @@
       chat.status = 'idle'; // Reset status to unblock input
       delete chat.lastMsgId; // Clear any stale message IDs
       setStatus(chatId, 'idle');
-      setAgentStatus(chat.agent, '');
+      setAgentStatus(sessionAgent, '');
       document.getElementById(`messages-${chatId}`).innerHTML = '';
       const indicator = document.getElementById(`session-indicator-${chatId}`);
       if (indicator) { indicator.textContent = ''; indicator.title = ''; }
@@ -16678,6 +17078,7 @@
         }
         if (reply) {
           if (typeof reply.reasoning === 'string' && reply.reasoning) setReasoning(ra.msgId, reply.reasoning, { total: Number(reply.reasoningChars), onlyIfLonger: true });
+          else if (Number(reply.reasoningHidden) > 0) setReasoningHidden(ra.msgId, reply.reasoningHidden);
           finishReattach(chatId, reply.content);
           return;
         }
@@ -17211,13 +17612,22 @@
     async function sendSoloMessage(chatId, retryCount = 0, sendOpts = null) {
       if (!retryCount) tzSentAt = Date.now();   // the person's own send: its request carries this device's zone (zoneHeader)
       const chat = chats[chatId];
+      // A typed message to the CALL'S agent began: no own turn is taken for the call's pending voice send any more (voiceCallOwnTurn). One to another agent changes nothing.
+      // (Typed sends in flight are counted per agent by the wrapper after voiceCallTypedBusy, which also keeps a voice ticket made while one runs from the fallback binding.)
+      if (!retryCount && !(sendOpts && sendOpts.voice) && chat && typeof voiceCallS !== 'undefined' && voiceCallS.vtok && voiceCallS.agent === chat.agent) voiceCallS.vtok.typed = true;
       // A message that came from a hands-free call goes with voice: true (retries keep it). Read from this send's own copy: a voice send
       // made while a typed message waits for its pictures must not turn that message into a voice send.
       const voiceSend = retryCount ? !!chat.voiceSend : !!(sendOpts && sendOpts.voice);
       if (!retryCount) chat.voiceSend = voiceSend;
       // A hands-free call asks to hear whether the hub took the message: notify(null) once it did, notify(error) when it did not.
       let notified = false;
-      const notify = (err) => { if (notified || !sendOpts || !sendOpts.onSendResult) return; notified = true; try { sendOpts.onSendResult(err); } catch { /* the caller's problem */ } };
+      const notify = (err, info) => { if (notified || !sendOpts || !sendOpts.onSendResult) return; notified = true; try { sendOpts.onSendResult(err, info); } catch { /* the caller's problem */ } };
+      // The turn id the hub gave this message, from its answer's X-Turn-Id header (URL-encoded); '' when it sent none (an older hub, a held message).
+      const answerTurnId = (r) => { try { const v = r && r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Turn-Id') : ''; return v ? decodeURIComponent(v) : ''; } catch { return ''; } };
+      // True when the hub marked its successful answer as one that starts no turn (X-Turn-None: an interjection, already_sent, a message held for a restart).
+      const answerNoTurn = (r) => { try { return !!(r && r.headers && typeof r.headers.get === 'function' && r.headers.get('X-Turn-None')); } catch { return false; } };
+      // True when the hub marked its answer as one that is about to wait (X-Turn-Queued: held behind a consultation; its turn id comes later as a turn_id event).
+      const answerQueued = (r) => { try { return !!(r && r.headers && typeof r.headers.get === 'function' && r.headers.get('X-Turn-Queued')); } catch { return false; } };
       const input = document.getElementById(`input-${chatId}`);
       // A voice send while a model change for this agent is pending: only its words are taken now, before any await (no pictures:
       // every picture in the composer stays there untouched, as with a voice send while a typed message waits); then it waits like a
@@ -17266,7 +17676,7 @@
       // The message waits as its own request instead (queue_behind_consult) and runs next; Answer me now pauses the consultation.
       if (!fallback && !retryCount && !isVoice && (content || pendingImages.length > 0) && typeof qomOnConsult === 'function' && qomOnConsult(chat.agent, chat)) return qomSendNew(chatId, content, [...pendingImages]);
       if ((content || pendingImages.length > 0) && agentWorking && !skipInterjectOnce.delete(chatId)) {
-        notify(null);   // a voice message into a working agent goes as an interjection
+        notify(null, { noTurn: true });   // a voice message into a working agent goes as an interjection: it starts no turn
         return sendInterjection(chatId, sendOpts);
       }
       skipInterjectOnce.delete(chatId);   // a fallback send has used its pass (the check above stepped aside for it, or the agent was not busy)
@@ -17345,7 +17755,7 @@
         setAgentStatus(chat.agent, '');
         delete chat.lastMsgId;
         chat.controller = null;
-        notify(null);
+        notify(null, { noTurn: true });   // held: its own turn comes after the restart
       };
       const canHold = () => hubRestarting && !qomTurn && !voiceSend;   // (a call never resends)
 
@@ -17424,16 +17834,18 @@
           setAgentStatus(chat.agent, '');
           delete chat.lastMsgId;
           chat.controller = null;
-          notify(null);
+          notify(null, { noTurn: true });   // held (or already sent): no turn id now, never a binding
           return;
         }
         if (!response.ok && [502, 503, 504].includes(response.status) && canHold()) { holdForRestart(); return; }
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);   // not the hub's busy refusal (409, handled above): a proxy's 502/503/504 or a restarting hub may still have taken the message, so delivery is uncertain and a call never resends it
         }
-        notify(null);
+        { const tid = answerTurnId(response); notify(null, { turnId: tid, noTurn: !tid && answerNoTurn(response), ...(!tid && answerQueued(response) ? { queued: true } : {}) }); }   // the hub took it: its answer names the turn it gave the message, or says it starts none (X-Turn-None)
 
-        const { text: fullResponse, images: responseImages, toolActivity, partial, steps: responseSteps } = await streamResponseSolo(response, msgId, chatId, chat.agent);
+        // A waiting message (released later) gets its turn id as a turn_id event in this very stream: handed to this send's own ticket (sendOpts.onTurnId), never to another request's.
+        // A 'queued' event (held behind a consultation) marks the ticket as waiting for its id (sendOpts.onQueued); the request ending without one releases it (sendOpts.onStreamEnd).
+        const { text: fullResponse, images: responseImages, toolActivity, partial, steps: responseSteps } = await streamResponseSolo(response, msgId, chatId, chat.agent, (id) => { if (sendOpts && typeof sendOpts.onTurnId === 'function') { try { sendOpts.onTurnId(id); } catch { /* the caller's problem */ } } }, () => { if (sendOpts && typeof sendOpts.onQueued === 'function') { try { sendOpts.onQueued(); } catch { /* the caller's problem */ } } }).finally(() => { if (sendOpts && typeof sendOpts.onStreamEnd === 'function') { try { sendOpts.onStreamEnd(); } catch { /* the caller's problem */ } } });
         if (typeof simpleThinkClear === 'function') simpleThinkClear(chatId);   // Simple: nothing of the Thinking box stays after the turn
         if (!partial) setMessageTime(document.getElementById(msgId), msgTimeLine(Date.now(), chat.sentAtMs));
         if (!partial) attachFileCards(document.getElementById(msgId));   // the turn ended: download cards
@@ -18103,6 +18515,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
+          if (typeof questionRecommend === 'function') { overlay.querySelector('#question-cancel').setAttribute('data-label', 'Cancel'); overlay.querySelector('#question-submit').setAttribute('data-label', 'Confirm'); questionRecommend(overlay, data, overlay.querySelectorAll('#question-cancel, #question-submit')); }   // data-label = the values the buttons send (their words are the hub's yes / no labels); // the recommendation under the question, the recommended button marked (lib/ui-recommend.js)
           const suLib = typeof window !== 'undefined' ? window.hubStepUpCard : null;
           if (suLib && suLib.needsCheck(data, fixedBtn('Confirm'))) {
             // the yes button gives access (a share): the account check opens in place first, then the same button sends with it (lib/ui-step-up-card.js)
@@ -18124,6 +18537,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             + '</div></div>';
           overlay.innerHTML = html;
           if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);
+          if (typeof questionRecommend === 'function') questionRecommend(overlay, data, overlay.querySelectorAll('.question-option'));   // the recommendation under the question, the recommended button marked (lib/ui-recommend.js)
           overlay.querySelectorAll('.question-option').forEach((btn) => btn.addEventListener('click', () => submitAnswers({ '0': btn.dataset.label })));
           document.body.appendChild(overlay);
           // focus starts on the safe answer ("leave it": the first choice, now listed first; a card with no yesLabel is an older one
@@ -18133,6 +18547,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         overlay.innerHTML = html;
         if (typeof questionHeaderMount === 'function') questionHeaderMount(overlay.querySelector('.question-modal'), data, chatId);   // who is asking and why (lib/ui-card-header.js)
+        if (typeof questionRecommend === 'function') questionRecommend(overlay, data, overlay.querySelectorAll('.question-option'));   // the recommendation under the question (also a checklist card), the recommended button marked (lib/ui-recommend.js)
 
         function submitAnswers(answers) {
           fetch('/api/ask_response', {
@@ -18251,8 +18666,23 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The header's fields of an ask_user event (the rest of the event is not the card's).
     function cardHeaderFields(ev) {
       const out = {};
-      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp']) if (ev && ev[k] !== undefined) out[k] = ev[k];
+      for (const k of ['agentDisplay', 'agentIcon', 'kind', 'reason', 'reasonFrom', 'turnId', 'askedAt', 'waitSeconds', 'onNoAnswer', 'about', 'choicesOnly', 'yesLabel', 'stepUp', 'recommend']) if (ev && ev[k] !== undefined) out[k] = ev[k];
       return out;
+    }
+    // The recommendation line under the card's question (or at the top of the scrolling part when there is no question text) and the mark
+    // on the recommended button (lib/ui-recommend.js). The buttons' values are their data-label (the option text).
+    function questionRecommend(overlay, data, buttons) {
+      const R = typeof window !== 'undefined' ? window.hubRecommend : null;
+      const modal = overlay && overlay.querySelector ? overlay.querySelector('.question-modal') : null;
+      if (!R || !modal) return;
+      const rec = data && data.recommend ? data.recommend : null;
+      const list = Array.prototype.slice.call(buttons || []);
+      for (const b of list) { if (b.getAttribute('data-label') == null) { const s = b.querySelector('strong'); b.setAttribute('data-label', ((s ? s.textContent : b.textContent) || '').trim()); } }
+      const line = R.el(rec, document);
+      const title = modal.querySelector('.question-text');
+      const host = modal.querySelector('.question-scroll') || modal;
+      if (line) { if (title && title.parentNode) title.parentNode.insertBefore(line, title.nextSibling); else host.insertBefore(line, host.firstChild); }
+      R.mark(list, rec);
     }
     // The page's timers for the wait line's minute tick (one interval per card; it stops itself once the card is gone).
     function cardHeaderTimers() {
@@ -18396,6 +18826,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
                 appendReasoning(msgId, chatId, oc);
                 continue;
               }
+              if (oc.type === 'reasoning_hidden') {
+                setReasoningHidden(msgId, oc.tokens);
+                continue;
+              }
               if (oc.type === 'tool_start') {
                 displayContent += `\n⚡ ${oc.tool}`;
                 if (isSynthesis) {
@@ -18476,7 +18910,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       return fullResponse;
     }
 
-    async function streamResponseSolo(response, msgId, chatId, agentName) {
+    async function streamResponseSolo(response, msgId, chatId, agentName, onTurnId, onQueued) {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let fullResponse = '';
@@ -18547,6 +18981,11 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               if (parsed.images) images.push(...parsed.images);
               continue;
             }
+
+            // The turn id of a released waiting message (its headers went long before): told to this request's own caller only
+            if (parsed.type === 'turn_id') { if (typeof onTurnId === 'function' && typeof parsed.turnId === 'string' && parsed.turnId) onTurnId(parsed.turnId); continue; }
+            // This request waits behind a consultation (its turn_id comes later): told to this request's own caller only, so its ticket stops guessing
+            if (parsed.type === 'queued') { if (typeof onQueued === 'function') onQueued(); continue; }
 
             // Context size info
             if (parsed.context_size) {
@@ -18644,6 +19083,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               // Live reasoning stream
               if (oc2.type === 'reasoning') {
                 appendReasoning(msgId, chatId, oc2);
+                continue;
+              }
+              if (oc2.type === 'reasoning_hidden') {
+                setReasoningHidden(msgId, oc2.tokens);
                 continue;
               }
               if (oc2.type === 'tool_start') {
@@ -18861,6 +19304,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               if (oc3.type === 'reasoning') {
                 appendReasoning(msgId, chatId, oc3);
+                continue;
+              }
+              if (oc3.type === 'reasoning_hidden') {
+                setReasoningHidden(msgId, oc3.tokens);
                 continue;
               }
               if (oc3.type === 'tool_start') {
@@ -19976,6 +20423,9 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const VOICE_PRIME_MAX_MS = 1000, VOICE_PRIME_IDLE_MS = 20000;
     const VOICE_CALL_HEARTBEAT_MS = 15000, VOICE_CALL_STATUS_GAP_MS = 10000, VOICE_CALL_PAUSE_MS = 1500, VOICE_CALL_ANSWER_MS = 20000;
     const VOICE_CALL_JOIN_MS = 2000, VOICE_CALL_STILL_MS = 20000, VOICE_CALL_THINK_MS = 1000, VOICE_CALL_CONTINUE_MS = 3000, VOICE_CALL_HOLD_MS = 5000, VOICE_CALL_WAIT_HOLD_MS = 20000;
+    // A piece that sounds unfinished waits twice the 'Wait for me to go on' time (a pause to think), at most VOICE_CALL_UNFINISHED_MAX_MS. The last text sent as a new turn
+    // is remembered for VOICE_CALL_FRAGMENT_MS: a next piece that completes it (while no reply was spoken for it) is sent with it as ONE message (route).
+    const VOICE_CALL_UNFINISHED_MAX_MS = 16000, VOICE_CALL_FRAGMENT_MS = 60000;
     // After 20 s with no reply speech, ONE of these is spoken (never the same one twice in a wait).
     const VOICE_THINKING_LINES = ['I\'m considering what you just said.', 'Still thinking about that.', 'Give me a moment, I\'m working through it.'];
     // A turn the hub started (a scheduled task, a consultation, a job report) is never read aloud on a call. When one needs the person (the page tells the
@@ -20335,6 +20785,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         lines.push('speech-to-text: ' + (has(m.stt) ? names(m.stt) : 'unknown'));
         lines.push('text-to-speech: ' + (has(m.tts) ? names(m.tts) : 'unknown'));
         lines.push('origin: ' + (has(m.origin) ? (VOICE_LOG_ORIGIN_RE.test(String(m.origin).trim()) ? String(m.origin).trim() : VOICE_LOG_REMOVED) : 'unknown'));
+        if (has(m.keyboard)) lines.push('Keyboard: ' + (/^[A-Za-z0-9 ,.-]{1,120}$/.test(String(m.keyboard).trim()) ? String(m.keyboard).trim() : VOICE_LOG_REMOVED));   // the phone page's screen numbers (voiceCallLogMeta)
         lines.push('events: ' + events.length + (dropped ? ' (the ' + dropped + ' earliest dropped)' : ''));
         for (const e of events) lines.push('+' + e.t.toFixed(1) + 's ' + e.kind + e.fields.map(f => ' ' + f[0] + '=' + String(f[1])).join(''));
         return lines.join('\n');
@@ -20373,6 +20824,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // said since, which lines this wait has used. The thinking sound: its 1 s timer and whether it is playing.
       let lastSpokenAt = null, turnAt = null, stillSaid = false, stillTimer = null, stillUsed = [];
       let thinkTimer = null, thinkingOn = false, thinkStep = 0, thinkT0 = 0, thinkDueAt = 0, thinkSeed = 0;
+      // The last text sent as a NEW turn { text, at, unfinished } until a reply text of it comes (or 60 s): a next piece may complete it (route). merging: that turn is being stopped
+      // to be sent again with the next piece: reply text that still comes in meanwhile belongs to the dropped turn and is ignored.
+      // ownTurnId: the latest own turn id the page reported (onOwnTurn); fragment.turnId: the turn its send started. mergeBuf: turn A's latest text / done while its stop is pending.
+      let lastFragment = null, merging = false, ownTurnId = null, mergeBuf = null, mergeTurnId = null, sendN = 0;
       let replyEnded = false;   // the whole reply of this turn was reported once (ui.reply('end'))
       // Hub-started turns (see VOICE_BACKGROUND_LINE): bgWords = what the person said while one runs (kept in order, sent as one message when it is over; d.backgroundBusy()
       // says whether a hub-started turn runs and none of his own), bgTimer = the repeat of the spoken line; cuePending = the cue that waits for the speaking to be over.
@@ -20420,6 +20875,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const prefs = () => { const p = quiet(() => d.prefs && d.prefs()); return p && typeof p === 'object' ? p : {}; };
       // 'Wait for me to go on': how long a sentence that sounds unfinished waits for the next piece.
       const continueWait = () => { const n = Number(prefs().continueWait); return Number.isFinite(n) && n >= 0 ? n : VOICE_CALL_CONTINUE_MS; };
+      // A piece that sounds unfinished waits twice as long (the person stopped to think), at most 16 s, never less than the setting itself; 0 stays 0.
+      const unfinishedWait = (base) => base > 0 ? Math.max(base, Math.min(base * 2, VOICE_CALL_UNFINISHED_MAX_MS)) : 0;
+      // Two pieces of one message: the earlier one's trailing '...' (what the recognizer writes for a pause) is dropped, one space between.
+      const joinPieces = (a, b) => String(a || '').replace(/\s*(?:\.{3}|…)\s*$/, '').trimEnd() + ' ' + b;
 
       // The thinking clock: ONE scheduler for what is heard and what is shown. When the person's turn was sent (and nothing is being
       // transcribed or asked) it starts: a small silent pulse at once (strength 0.35, visual only), the first full pulse VOICE_CALL_THINK_MS
@@ -20777,8 +21236,13 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         });
       }
       // Reply text so far (markdown) and whether the turn is over: speaks the complete sentences that are new.
-      function onReplyText(full, done) {
+      // turnId: the turn this text belongs to (the page knows it from the event / stream; undefined when it does not).
+      function onReplyText(full, done, turnId) {
         if (ended) return;
+        // merging: turn A (the fragment) may be replaced by a merged message: ITS latest text waits (replayed when the stop is refused, dropped when it is confirmed). Text of another
+        // turn is handled normally; text whose turn is unknown counts as A's (A's late text is never spoken).
+        if (merging && (turnId == null || turnId === '' || String(turnId) === mergeTurnId)) { mergeBuf = { full, done, turnId }; return; }
+        if (lastFragment && (done || String(full == null ? '' : full).trim())) lastFragment = null;   // the agent began to answer it (or its turn is over): it is no fragment to complete any more
         lastText = String(full == null ? '' : full); lastDone = !!done;
         if (!done) replyRecorded = false;   // a reply is being written: its text is saved once, when complete
         if (!done && !awaitingReply && !cutSkip) { awaitingReply = true; replyEnded = false; }
@@ -21132,7 +21596,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             const own = nonSpeech || echoed ? '' : raw, n = voiceCallNorm(own);
             const ownOk = !failed && !(n.length < 2 || n.split(' ').every(w => VOICE_CALL_FILLERS.has(w)));
             let t = ownOk ? own : '';
-            if (mine.carry) t = ownOk ? (voiceIsStopCommand(own) || (wakeMode && voiceIsSleepCommand(own)) ? own : mine.carry + ' ' + own) : mine.carry;   // a stop or sleep command in this piece wins over the earlier one
+            if (mine.carry) t = ownOk ? (voiceIsStopCommand(own) || (wakeMode && voiceIsSleepCommand(own)) ? own : joinPieces(mine.carry, own)) : mine.carry;   // a stop or sleep command in this piece wins over the earlier one
             // A real stretch of sound (1 s or more) that the recognizer answered with no words at all: say so, nothing is spoken. A filler ('um'), a failed
             // recognizer (it has its own line), standby, and text carried from an earlier piece stay as they were.
             if (!t && !failed && !dropLong && !echoed && !emptyOver && !mustMatch() && !mine.carry && n === '' && audio && audio.length >= 16000) quiet(() => ui.toast(VOICE_EMPTY_LINE));
@@ -21166,6 +21630,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
             if (!mine.hold && !ended && !atMute && !mutedSince() && !voiceIsStopCommand(t) && !sleepy && !pendingAsk && mine.ann == null && !pendingAnnounce) {
               ms = continueWait();
               if (ms > 0 && await soundsUnfinished(t, audio) && !mutedSince()) {
+                if (voiceSoundsUnfinished(t)) ms = unfinishedWait(ms);   // the words themselves are cut off: a pause to think is longer than a breath (only the end-of-turn model in doubt: the setting)
                 waited = true; waitStart = now();
                 await waitMore(ms);
                 if (ended) return;
@@ -21176,7 +21641,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               // At most 5 s (20 s after a wait for more, which a long next piece may need): a later piece whose end never comes
               // (audio interrupted) must not block this text and every one after it.
               let holdTimer = null, timedOut = false;
-              const next = await Promise.race([mine.hold.promise, new Promise((r) => { holdTimer = d.setTimer(() => { timedOut = true; r(null); }, waited ? VOICE_CALL_WAIT_HOLD_MS : VOICE_CALL_HOLD_MS); })]);
+              const next = await Promise.race([mine.hold.promise, new Promise((r) => { holdTimer = d.setTimer(() => { timedOut = true; r(null); }, Math.max(waited ? VOICE_CALL_WAIT_HOLD_MS : VOICE_CALL_HOLD_MS, ms)); })]);   // never shorter than the wait itself
               if (holdTimer !== null) quiet(() => d.clearTimer(holdTimer));
               if (ended) return;
               if (next) { next.carry = t; if (next.ann == null) next.ann = mine.ann; return; }
@@ -21225,24 +21690,73 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         }
         // A turn the hub started runs and none of his own: his words are kept and sent as his own message when it is over (not interjected into it).
         if (bgWords.length || (!awaitingReply && bgBusy())) { bgKeep(t); return; }
+        // The last text sent as a new turn sounded unfinished (a pause to think) and the agent has not begun to answer it: this piece completes it. While that turn
+        // still runs it is stopped (d.stopTurn, the page's Stop) and ONE message, the fragment and this piece, is sent instead; the fragment gets no reply of its own.
+        // Without a d.stopTurn, or when the stop fails, nothing changes: the piece is interjected as before (and when that finds the turn over, it is merged too).
+        const fragment = () => lastFragment && lastFragment.unfinished && now() - lastFragment.at <= VOICE_CALL_FRAGMENT_MS ? lastFragment : null;
         try {
+          const frag = fragment();
+          // The automatic Stop is only for the turn the fragment's own send started: its id is known and it is the latest own turn (a later turn B is never stopped).
+          if (frag && frag.turnId && frag.turnId === ownTurnId && typeof d.stopTurn === 'function' && quiet(() => d.isTurnRunning())) {
+            merging = true; mergeBuf = null; mergeTurnId = frag.turnId;
+            let stopped = false;
+            try { const r = await d.stopTurn(frag.turnId); stopped = r === true || !!(r && r.stopped === true); } catch { stopped = false; }
+            if (ended) { merging = false; mergeBuf = null; quiet(() => d.keepWords && d.keepWords(joinPieces(frag.text, t))); return; }
+            if (stopped) {
+              mergeBuf = null;
+              cancelSpeaking();   // whatever of the dropped turn was queued (a status line) is not said
+              const joined = joinPieces(frag.text, t);
+              try { await sendOwn(joined); }
+              catch { merging = false; sendFailed(); quiet(() => d.keepWords && d.keepWords(joined, 'That did not go through. What you said is in the message box.')); }   // an editable draft, never resent
+              return;
+            }
+            merging = false;
+            const buf = mergeBuf; mergeBuf = null;
+            if (buf) onReplyText(buf.full, buf.done, buf.turnId);   // the stop was refused: what turn A said meanwhile is heard now, and the fragment counts as answered
+          }
           if (quiet(() => d.isTurnRunning())) {
             if (cutSkip) { cutSkip = false; spokenCount = completeCount(); }
             doneSeen = false; noteSpoken = false; readFull = false;   // what follows an interjection is a new reply: its done is processed afresh and it says its own note once
             awaitingReply = true; replyEnded = false; replyRecorded = false; turnAt = now(); stillSaid = false; quiet(() => ui.reply('start')); setState('thinking'); armStill(); armThinking();
-            await d.interject(t);
-          } else {
-            beginOwnTurn();
-            try { await d.send(t); }
-            catch (e) {
-              // The hub refused it as busy (a turn it started had just begun and the page had not seen it yet): his words are kept and sent
-              // when that work is over, as if he had spoken during it; never dropped.
-              if (ended) { quiet(() => d.keepWords && d.keepWords(t)); return; }   // hung up while it was being sent: never dropped, never resent; the message box keeps them
-              if (e && e.refused === true) { awaitingReply = false; clearStill(); stopThinking(); quiet(() => ui.activity('')); quiet(() => ui.reply('drop')); bgKeepRefused(t); return; }
-              throw e;
+            const res = await d.interject(t);
+            // The turn had just ended ({ notRunning: true }: the page left the words unsent): they go as a new message, joined to an unfinished fragment that got no answer.
+            if (res && res.notRunning === true) {
+              const f2 = fragment(), words = f2 ? joinPieces(f2.text, t) : t;
+              if (ended) { quiet(() => d.keepWords && d.keepWords(words)); return; }   // hung up meanwhile: never sent; the message box keeps them
+              await sendOwn(words);
             }
-          }
-        } catch { sendFailed(); }
+          } else await sendOwn(t);
+        } catch { merging = false; sendFailed(); }
+      }
+      // Sends text as a new turn of the person's own. The text is remembered as the last fragment (route may join the next piece to it).
+      async function sendOwn(text) {
+        beginOwnTurn(); merging = false; mergeBuf = null;
+        // The fragment candidate exists BEFORE the send: a reply callback that runs before the send settles invalidates it (lastFragment = null), and it is only kept then.
+        const cand = { text, at: now(), unfinished: voiceSoundsUnfinished(text), turnId: null, token: 'send-' + (++sendN), superseded: false };
+        lastFragment = cand;
+        try { await d.send(text, { token: cand.token }); }   // the page reports onOwnTurn(turnId, token) for the turn this very send started, and only for it
+        catch (e) {
+          if (lastFragment === cand) lastFragment = null;
+          // The hub refused it as busy (a turn it started had just begun and the page had not seen it yet): his words are kept and sent
+          // when that work is over, as if he had spoken during it; never dropped.
+          if (ended) { quiet(() => d.keepWords && d.keepWords(text)); return; }   // hung up while it was being sent: never dropped, never resent; the message box keeps them
+          if (e && e.refused === true) { awaitingReply = false; clearStill(); stopThinking(); quiet(() => ui.activity('')); quiet(() => ui.reply('drop')); bgKeepRefused(text); return; }
+          throw e;
+        }
+        if (lastFragment === cand) cand.at = now();
+      }
+      // The page reports the id of an own turn it learned (the hub's turn_start of the person's own message). token: the one d.send was given, passed back ONLY for the turn
+      // that exact send started; typed turns and the turns of other sends come without it. Only a turn with the fragment's own token binds to the fragment (so only that turn is
+      // ever stopped for a merge); any own turn is the latest one (ownTurnId), so a fragment whose turn is no longer the latest is over.
+      function onOwnTurn(turnId, token) {
+        const id = turnId ? String(turnId) : null;
+        if (!id) return;
+        ownTurnId = id;
+        const f = lastFragment;
+        if (!f) return;
+        if (token && f.token === token && !f.turnId && !f.superseded) f.turnId = id;
+        else if (f.turnId) { if (f.turnId !== id) lastFragment = null; }
+        else if (!token || f.token !== token) f.superseded = true;   // another turn began first: this fragment's own turn, when it comes, is not the latest
       }
       // Words the hub refused as busy: kept like words spoken during background work (the line, the state, the 30 s check), whatever the page
       // knows about the agent yet; the check or the idle hook sends them.
@@ -21638,7 +22152,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }
       return {
         get pressing() { return pressing; },
-        start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, micError: () => micError, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
+        start, hangUp, release, wakeChanged, isStandby: () => standby, setMuted, isMuted: () => muted, talk, interrupt, stopReply, pageHidden, pageBack, setPrefs, retryMic, micError: () => micError, setLinkLost, onSpeechBegin, onSpeechStart, onMisfire, onSpeechEnd, onReplyText, onOwnTurn, onReadFull, resetReadFull, onActivity, onAsk, onAskDone, onHeld, onHeldDone, decide, setMode, onHubOwner, backgroundDone,
         get background() { return bgWords.length > 0; },
         get press() { return press; },
         get state() { return state; }, get callId() { return callId; }, get mode() { return mode; }, get held() { return heldList.map(h => Object.assign({}, h)); },
@@ -24080,6 +24594,20 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (voiceRec.chatId) voiceMicStop(true);
     });
 
+    // Typed sends (not a call's own, not a retry) in flight per agent: counted from the moment one begins (even while it still waits for its pictures or a model change, before
+    // any request or ticket exists) until it settles. The call's voice ticket made or answered meanwhile for that agent is never bound by the token + 5 s fallback (voiceCallSend).
+    // The wrapper sits here, outside sendSoloMessage itself, so that function keeps its single body.
+    const typedSendsInFlight = new Map();
+    function voiceCallTypedBusy(agent) { return !!agent && (typedSendsInFlight.get(agent) || 0) > 0; }
+    const sendSoloMessageBody = typeof sendSoloMessage === 'function' ? sendSoloMessage : null;   // a test that loads only part of this file has no sendSoloMessage
+    if (sendSoloMessageBody) sendSoloMessage = async (chatId, retryCount = 0, sendOpts = null) => {
+      const a = !retryCount && !(sendOpts && sendOpts.voice) && chats[chatId] ? chats[chatId].agent : '';
+      if (!a) return sendSoloMessageBody(chatId, retryCount, sendOpts);
+      typedSendsInFlight.set(a, (typedSendsInFlight.get(a) || 0) + 1);
+      try { return await sendSoloMessageBody(chatId, retryCount, sendOpts); }
+      finally { const n = (typedSendsInFlight.get(a) || 1) - 1; if (n > 0) typedSendsInFlight.set(a, n); else typedSendsInFlight.delete(a); }
+    };
+
     // ── Hands-free call (voice phase 2): the controller (voice call block above) wired to this page ──
     // One call at a time. voiceCallS holds it; the call bar sits above the message box of the call's chat.
     const voiceCallS = { call: null, vad: null, active: false, starting: false, chatId: null, agent: null, own: new Map(), hub: new Map(), owner: new Set(), hubEnded: new Map(), asks: new Map(), wake: null, sendSeq: 0, expecting: false, thinking: null, leftChat: null, link: null, linkLost: false, rec: null };   // rec: the recorded call's page side (voiceCreateRecordingSession), only when the agent keeps recordings
@@ -24372,27 +24900,31 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // Returns a promise: it rejects when the hub did not take the message (a non-2xx answer or a network error), so the
     // controller can say "That did not go through." and listen again. It does not wait for the reply: the next
     // utterance must not wait for it. A turn_end that never arrives is released 2.5 s after the stream has ended.
-    function voiceCallSend(chatId, text) {
+    function voiceCallSend(chatId, text, token) {
       const input = document.getElementById(`input-${chatId}`);
       if (!input || !chats[chatId]) throw new Error('chat closed');
       const S = voiceCallS, seq = ++S.sendSeq, linkOwner = S.call;
+      const tk = token ? { token, seq, call: linkOwner, accepted: false, rejected: false, typed: false, used: false, pend: [], id: '', at: 0 } : null;
+      const typedBusy = () => typeof voiceCallTypedBusy === 'function' && voiceCallTypedBusy(chats[chatId] && chats[chatId].agent);   // a typed message to this agent is in flight (begun, not settled)
+      if (tk && typedBusy()) tk.typed = true;   // its turn may come first: the token + 5 s fallback must not bind a turn (an id in the hub's answer still binds)
+      S.vtok = tk;
       voiceDisplayHook('reply', 'turn', 'seq:' + seq);   // a new turn: the older ones (and their moods) are over
       S.expecting = true;
       const prev = input.value;
       input.value = text;
       let accepted, rejected = false, answered = false;
       // The first answer counts. A rejected send clears the expecting flag at once and its 2.5 s release says nothing: the words spoken next are not taken for the reply of a send that never went out.
-      const result = new Promise((resolve, reject) => { accepted = (err) => { if (answered) return; answered = true; if (err) { rejected = true; if (S.sendSeq === seq) S.expecting = false; if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(err, linkOwner); reject(err); } else resolve(); }; });   // a network failure on the message marks the link lost
+      const result = new Promise((resolve, reject) => { accepted = (err, info) => { if (answered) return; answered = true; if (tk && typedBusy()) tk.typed = true; voiceCallTicketAnswer(tk, linkOwner, err, info); if (err) { rejected = true; if (S.sendSeq === seq) S.expecting = false; if (typeof voiceLinkNetFail === 'function') voiceLinkNetFail(err, linkOwner); reject(err); } else resolve(); }; });   // info.turnId: the turn the hub gave this send (its answer's X-Turn-Id), when it said   // a network failure on the message marks the link lost
       const release = () => {
         setTimeout(() => {
           if (rejected || !S.call || S.sendSeq !== seq || !S.expecting) return;
           S.expecting = false;
-          let last = ''; for (const v of S.own.values()) last = v;
+          let last = '', lastId; for (const [k, v] of S.own) { last = v; lastId = k; }
           S.own.clear();
-          S.call.onReplyText(last, true);
+          S.call.onReplyText(last, true, lastId);
         }, 2500);
       };
-      const run = sendSoloMessage(chatId, 0, { voice: true, onSendResult: accepted });
+      const run = sendSoloMessage(chatId, 0, { voice: true, onSendResult: accepted, onTurnId: (id) => { if (typeof voiceCallTicketTurnId === 'function') voiceCallTicketTurnId(S, tk, linkOwner, id); }, onQueued: () => { if (typeof voiceCallTicketQueued === 'function') voiceCallTicketQueued(S, tk); }, onStreamEnd: () => { if (typeof voiceCallTicketEnd === 'function') voiceCallTicketEnd(S, tk, linkOwner); } });
       input.value = prev;
       Promise.resolve(run).then(() => accepted(null), (e) => accepted(e || new Error('send failed'))).then(release);
       return result;
@@ -24412,12 +24944,45 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     async function voiceCallInterject(chatId, text) {
       const chat = chats[chatId];
       if (!chat) throw new Error('chat closed');
-      document.getElementById(appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`))?.setAttribute('data-own', '1');   // Simple: a plain bubble, just the words (the person's own line)
+      const ijId = appendMessage(chatId, 'user', typeof simpleOn === 'function' && simpleOn() ? text : `⚡ [Interjection] ${text}`);
+      document.getElementById(ijId)?.setAttribute('data-own', '1');   // Simple: a plain bubble, just the words (the person's own line)
       try { await voiceCallApi('/api/chat/interject', { agent: chat.agent, message: text }); }
       catch (e) {
-        if (/not currently processing/i.test(String(e.message))) { voiceCallSend(chatId, text); return; }   // the turn had just ended
+        if (/not currently processing/i.test(String(e.message))) {   // the turn had just ended
+          // The words are not sent here: the controller sends them as a new message (joined to an unfinished fragment nobody answered yet), so this interjection's bubble
+          // goes (the new message draws its own).
+          try { document.getElementById(ijId)?.remove(); } catch { /* the bubble stays */ }
+          return { notRunning: true };
+        }
         throw e;
       }
+    }
+    // The call's turn is stopped like the Stop button does (the hub is told which turn, this page's stream is ended), to be sent again joined to the next piece (the
+    // controller's merge of an unfinished fragment). expectedId is the turn the fragment's send started: only that turn is stopped (never a later one). True only when
+    // the hub stopped that very turn; every other answer is false and nothing changes. No toast: the call goes on with the piece interjected. When the hub stopped it, the
+    // call's own turn ids lose only that one id (its late text and end are never spoken); a turn that attached meanwhile (and the call state of a newer call) is left alone,
+    // and this page's stream is ended only when it is still the one it was at the press.
+    async function voiceCallStopTurn(chatId, agent, expectedId) {
+      if (!expectedId) return false;
+      const S = voiceCallS, callAtPress = S.call, seq0 = S.sendSeq, chat0 = chats[chatId];
+      const ctl0 = chat0 ? chat0.controller : null, ra0 = chat0 ? chat0.reattach : null;
+      let target = stopTargetFor(agent);
+      if (target.turnId && target.turnId !== expectedId) return false;   // another turn runs now: never stopped for a merge
+      let ans = await stopAgentTurn(agent, target);
+      if (ans && ans.needTurn && stopFetched[agent]) {   // the first try only learned the turn's id
+        target = stopTargetFor(agent);
+        if (target.turnId !== expectedId) return false;
+        ans = await stopAgentTurn(agent, target);
+      }
+      if (!(ans && ans.stopped === true && target.turnId && target.turnId === expectedId && ans.turnId === target.turnId)) return false;
+      // Any cleanup only when nothing changed since the press: the same call, no new send, no newer own turn attached. Otherwise the call's state and the stream are left as they are.
+      const unchanged = voiceCallS === S && !!callAtPress && S.call === callAtPress && S.sendSeq === seq0 && ![...S.own.keys()].some(k => k !== expectedId);
+      if (unchanged) {
+        S.own.delete(expectedId); S.expecting = false;
+        const chat1 = chats[chatId];
+        if (chat1 && chat1 === chat0 && chat1.controller === ctl0 && chat1.reattach === ra0) cancelLocal(chatId);   // still turn A's stream
+      }
+      return true;
     }
     async function voiceCallAnswerAsk(agent, requestId, answer) {
       const q = voiceCallS.asks.get(requestId);
@@ -24791,11 +25356,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         vad: voiceDispVad(vad),
         stt: (audio) => voiceCallStt(audio, agent),
         isTurnRunning: () => voiceCallRunning(chatId, agent),
-        send: (text) => voiceCallSend(chatId, text),
+        send: (text, o) => voiceCallSend(chatId, text, o && o.token),   // o.token: the controller's id of this send (voiceCallOwnTurn reports the turn it started with it)
         keepWords: (text, note) => voiceCallKeepWords(chatId, text, note),   // the words kept for a hub-started turn, at hang-up: into the message box, never sent
         backgroundBusy: () => voiceCallBackgroundBusy(),   // a turn the hub started runs and none of his own: his words wait for his own turn
         interject: (text) => voiceCallInterject(chatId, text),
         stop: () => stopAgentTurn(agent),
+        stopTurn: (turnId) => voiceCallStopTurn(chatId, agent, turnId),   // an unfinished fragment is stopped and sent again joined to the next piece (the controller's merge)
         speak: (text) => voiceCallSpeak(agent, text),
         prefetch: (text) => voicePrefetch(agent, text),   // the next line's first sentence is fetched while this one plays
         cancelSpeech: () => voiceStopPlayback(),
@@ -25210,6 +25776,67 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (cue && typeof S.call.onHubOwner === 'function') S.call.onHubOwner();
       if (typeof S.call.backgroundDone === 'function') S.call.backgroundDone();
     }
+    // Which turn did this send start? A send's ticket { token, seq, accepted, rejected, typed, pend, id } lives in S.vtok. The hub's answer to the request carries the id of the
+    // turn it gave the message (X-Turn-Id, see sendSoloMessage): the ticket then binds to THAT turn, reported to the controller with the token the moment the answer comes (whether
+    // the turn_start was seen before or comes after); an own turn_start with another id is only 'a newer own turn' (reported without the token). Own turns seen before the hub's
+    // answer wait in tk.pend and are replayed from the send's own turn on. FALLBACK, only when the answer carries no id (an older hub, a message delivered as an interjection):
+    // the first own turn_start after the hub TOOK the send (the latest of those that came before it said so) is taken for that send's turn, reported with the token; nothing is
+    // reported with it once the send was refused, once a typed message began meanwhile, or 5 s after the hub took it (an interjection starts no turn).
+    function voiceCallTicketAnswer(tk, call, err, info) {
+      if (!tk) return;
+      const can = !!call && typeof call.onOwnTurn === 'function';
+      const tid = info && typeof info.turnId === 'string' ? info.turnId : '';
+      // The hub said this answer is about to wait (X-Turn-Queued): waitId is set BEFORE anything pending is looked at, so no pending start is bound by the fallback; they stay held until its turn_id arrives (or its end).
+      if (!err && !tid && info && info.noTurn !== true && info.queued === true) { tk.accepted = true; tk.at = Date.now(); if (!tk.id) tk.waitId = true; return; }
+      const pend = tk.pend.splice(0);
+      if (err) { tk.rejected = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
+      tk.accepted = true; tk.at = Date.now();
+      // The hub said this answer starts NO turn (X-Turn-None / noNewTurn: an interjection, already_sent, a message held for a restart): the ticket is never bound, neither by id nor by the fallback.
+      if (!tid && info && info.noTurn === true) { tk.noTurn = true; if (can) for (const p of pend) call.onOwnTurn(p); return; }
+      if (!can) return;
+      if (tid) {
+        tk.id = tid; tk.used = true;
+        call.onOwnTurn(tid, tk.token);
+        const i = pend.indexOf(tid);
+        if (i >= 0) for (const p of pend.slice(i + 1)) call.onOwnTurn(p);   // turns that began after the send's own
+        return;
+      }
+      pend.forEach((p, i) => { if (i === pend.length - 1 && !tk.typed) { tk.used = true; call.onOwnTurn(p, tk.token); } else call.onOwnTurn(p); });
+    }
+    function voiceCallOwnTurn(S, call, turnId) {
+      if (!call || typeof call.onOwnTurn !== 'function') return;
+      const tk = S.vtok;
+      if (tk && tk.call === call && !tk.rejected && S.sendSeq === tk.seq) {
+        if (tk.id) { if (turnId !== tk.id) call.onOwnTurn(turnId); return; }   // the send's own turn was reported (with the token) when the hub's answer came
+        if (tk.waitId) { tk.pend.push(turnId); return; }   // a waiting request (queued, its id still to come): never guessed, held until its turn_id (or its end)
+        if (!tk.accepted) { tk.pend.push(turnId); return; }   // the hub has not said yet whether it took the send: reported when it does
+        if (!tk.used && !tk.typed && !tk.noTurn && Date.now() - tk.at <= 5000) { tk.used = true; call.onOwnTurn(turnId, tk.token); return; }   // (the fallback: only an answer with neither X-Turn-Id nor X-Turn-None, an older hub's)
+      }
+      call.onOwnTurn(turnId);
+    }
+    // The turn id of a waiting message that was released (a turn_id event in ITS OWN stream, long after its answer): binds that send's ticket, when it is still the call's current one,
+    // was not refused, has no id yet and was not told it starts no turn. Another request's id never comes here (each send's stream reader has its own callback).
+    function voiceCallTicketTurnId(S, tk, call, id) {
+      if (!tk || S.vtok !== tk || tk.rejected || tk.noTurn || tk.id || !tk.accepted || typeof id !== 'string' || !id) return;
+      if (!call || typeof call.onOwnTurn !== 'function') return;
+      tk.id = id; tk.used = true; tk.waitId = false;
+      const pend = tk.pend.splice(0);   // own turns seen while it waited: the send's own with the token, the ones after it without; when its own was not seen yet, the earlier ones began before the send and are dropped
+      call.onOwnTurn(id, tk.token);
+      const i = pend.indexOf(id);
+      if (i >= 0) for (const p of pend.slice(i + 1)) call.onOwnTurn(p);
+    }
+    // The request is held behind a consultation (a 'queued' event in its own stream, no X-Turn-Id): its id comes later as a turn_id event, so the 5 s fallback is off for this ticket.
+    function voiceCallTicketQueued(S, tk) {
+      if (!tk || S.vtok !== tk || tk.rejected || tk.noTurn || tk.id || !tk.accepted) return;
+      tk.waitId = true;
+    }
+    // The request ended (stream closed, error, refusal): a ticket still waiting for its id stays unbound, the turns held meanwhile are released without the token.
+    function voiceCallTicketEnd(S, tk, call) {
+      if (!tk || !tk.waitId || tk.id) return;
+      tk.waitId = false; tk.noTurn = true;
+      const pend = tk.pend.splice(0);
+      if (call && typeof call.onOwnTurn === 'function') for (const p of pend) call.onOwnTurn(p);
+    }
     // Hub events of the call's agent -> the controller.
     function voiceCallHubEvent(type, ev) {
       const S = voiceCallS, call = S.call;
@@ -25218,7 +25845,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         case 'turn_start': {
           if (!ev.turnId) return;
           if (ev.origin && ev.origin.kind === 'user') {
-            S.own.set(ev.turnId, ''); voiceDisp.turnSeq.set(ev.turnId, S.sendSeq); if (voiceDisp.turnSeq.size > 64) voiceDisp.turnSeq.delete(voiceDisp.turnSeq.keys().next().value);
+            S.own.set(ev.turnId, ''); voiceCallOwnTurn(S, call, ev.turnId); voiceDisp.turnSeq.set(ev.turnId, S.sendSeq); if (voiceDisp.turnSeq.size > 64) voiceDisp.turnSeq.delete(voiceDisp.turnSeq.keys().next().value);
             // A new own turn (typed or spoken): a "read in full" flag left for an older reply must not uncap this one.
             const g = typeof voiceReadFullGate === 'function' ? voiceReadFullGate(S.readFull, { kind: 'start', turnId: ev.turnId }) : null;
             if (g) { S.readFull = g.state; if (g.action === 'reset' && typeof call.resetReadFull === 'function') call.resetReadFull(); }
@@ -25227,7 +25854,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           return;
         }
         case 'turn_delta': {
-          if (S.own.has(ev.turnId)) { S.own.set(ev.turnId, String(ev.text || '')); call.onReplyText(String(ev.text || ''), false); }
+          if (S.own.has(ev.turnId)) { S.own.set(ev.turnId, String(ev.text || '')); call.onReplyText(String(ev.text || ''), false, ev.turnId); }
           return;
         }
         case 'turn_activity': {
@@ -25235,7 +25862,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           return;
         }
         case 'turn_end': {
-          if (S.own.has(ev.turnId)) { const last = S.own.get(ev.turnId); S.own.delete(ev.turnId); S.expecting = false; S.ownEndedAt = Date.now(); call.onReplyText(ev.reply || last || '', true); }
+          if (S.own.has(ev.turnId)) { const last = S.own.get(ev.turnId); S.own.delete(ev.turnId); S.expecting = false; S.ownEndedAt = Date.now(); call.onReplyText(ev.reply || last || '', true, ev.turnId); }
           else if (S.hub.has(ev.turnId)) {
             // A turn the hub started (a scheduled task, a consultation, a job report ...): its reply and its input are never read aloud and never shown as
             // heard or spoken on the call; they land in the chat. What it may do on the call: the cue when it was marked for the owner (for_owner),
@@ -26738,6 +27365,20 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       st.v++;
       rsnSchedule(msgId);
     }
+    // "This model reasoned (N tokens) but its provider didn't share the reasoning.": one quiet line where the panel would be, when the
+    // usage reports reasoning tokens and no reasoning text came (the hub sends reasoning_hidden, and saves reasoningHidden with the
+    // reply). Never next to a real panel. Same words on the phone page and in Simple (the line is not hidden there).
+    function hiddenReasoningText(n) { return `This model reasoned (${Math.floor(n).toLocaleString('en-US')} tokens) but its provider didn't share the reasoning.`; }
+    function setReasoningHidden(msgId, tokens) {
+      const n = Math.floor(Number(tokens));
+      const host = msgId && document.getElementById(msgId);
+      if (!host || !(n > 0)) return;
+      const st = reasonState.get(msgId);
+      if (st && st.total > 0) return;   // reasoning text arrived: the panel is the answer
+      let line = host.querySelector(':scope > .reason-hidden');
+      if (!line) { line = document.createElement('div'); line.className = 'reason-hidden'; placeReasoningPanel(host, line); }
+      line.textContent = hiddenReasoningText(n);
+    }
     function finishReasoning(msgId) {
       const st = msgId && reasonState.get(msgId);
       if (!st || !st.live) return;
@@ -26756,6 +27397,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const kept = [tools, el.querySelector(':scope > .reason-stream')].find(n => n && n.contains(document.activeElement));
       const focused = kept ? document.activeElement : null;   // a reader on a panel's header or row stays there
       const box = el.querySelector(':scope > .reason-stream');
+      const hiddenLine = el.querySelector(':scope > .reason-hidden');
       // Taking a node out of the document resets its scroll position: note where each kept scrolling body was
       // (a following reasoning body, and a body at its end, go back to the end) and put it back after.
       const rb = box && box.querySelector('.rs-body'), tb = tools && tools.querySelector('.ts-body');
@@ -26765,6 +27407,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       }));
       el.innerHTML = html;
       if (box) placeReasoningPanel(el, box);
+      if (hiddenLine) placeReasoningPanel(el, hiddenLine);
       if (tools) placeToolPanel(el, tools);
       for (const s of saved) { const top = s.end ? s.b.scrollHeight : s.top; if (s.b.scrollTop !== top) rsnPut(s.b, top); }
       if (focused && focused.isConnected) focused.focus({ preventScroll: true });
@@ -26776,6 +27419,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       st.raf = 0;
       const host = document.getElementById(msgId);
       if (!host) { reasonState.delete(msgId); return; }
+      host.querySelector(':scope > .reason-hidden')?.remove();   // real reasoning is here: no "not shared" line
       let box = host.querySelector(':scope > .reason-stream');
       if (!box) {
         box = document.createElement('div');
@@ -26930,7 +27574,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // text (escaped), never markup. The panel is one node that message rewrites keep (setMessageHtml).
     // ── tool-result helpers (begin) ──
     function toolResultDenied(output) {
-      return /^\s*(?:PreToolUse:\S+ hook [A-Za-z ]*:\s*)?\[(?:DENIED(?: BY (?:POLICY|OWNER))?|NOT APPROVED)\]/.test(String(output ?? ''));
+      return /^\s*(?:PreToolUse:\S+ hook [A-Za-z ]*:\s*)?\[(?:DENIED(?: BY (?:POLICY(?:: [a-z][a-z-]*)?|OWNER))?|NOT APPROVED)\]/.test(String(output ?? ''));
     }
     // ── tool-result helpers (end) ──
     const TOOLS_HEIGHT_KEY = 'hub-tools-height';

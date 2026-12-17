@@ -21,6 +21,7 @@ class El {
     this.listeners = {}; this._text = ''; this.style = {}; this.value = ''; this.scrollTop = 0;
   }
   get className() { return this.attrs.class || ''; }
+  set className(v) { this.attrs.class = String(v); }   // lib/ui-recommend.js sets it
   get classList() {
     const el = this;
     const list = () => String(el.attrs.class || '').split(/\s+/).filter(Boolean);
@@ -66,6 +67,7 @@ function makeDoc() {
   const doc = new El('#document', null);
   doc.ownerDocument = doc;
   doc.createElement = (t) => new El(t, doc);
+  doc.createTextNode = (s) => { const n = new El('#text', doc); n.textContent = s; return n; };   // used by lib/ui-recommend.js (the offer's recommendation line)
   doc.documentElement = new El('html', doc); doc.body = new El('body', doc);
   doc.appendChild(doc.documentElement); doc.documentElement.appendChild(doc.body);
   doc.activeElement = null;
@@ -176,11 +178,11 @@ const pick = async (sel, v) => { sel.value = v; sel.dispatch('change'); await fl
 
 // ---- 1. registration, first rows, hidden duplicates -----------------------------------------------------------------------
 test('the Basics first rows are Model, Thinking effort, Notifications, Voice and Call display; Role and team has its own first rows', () => {
-  assert.deepStrictEqual(C.FIRST_ROWS.basics, ['OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063']);
+  assert.deepStrictEqual(C.FIRST_ROWS.basics, ['OPT-0062', 'OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063']);   // Reports to moved to the top of the card
   assert.deepStrictEqual(B.FIRST_ROWS.basics, C.FIRST_ROWS.basics);
-  assert.deepStrictEqual(C.FIRST_ROWS.role, ['OPT-0003', 'OPT-0062', 'OPT-0060']);
+  assert.deepStrictEqual(C.FIRST_ROWS.role, ['OPT-0003', 'OPT-0060']);
   const names = (ids) => ids.map((id) => ALL_RECORDS.find((r) => r.id === id).name);
-  assert.deepStrictEqual(names(C.FIRST_ROWS.basics), ['Model', 'Thinking effort', 'Notifications for this agent', 'Speaks with', 'Call screen for this agent']);
+  assert.deepStrictEqual(names(C.FIRST_ROWS.basics), ['Reports to', 'Model', 'Thinking effort', 'Notifications for this agent', 'Speaks with', 'Call screen for this agent']);
 });
 
 test('every record of Basics and Role and team has a row (the recordings, the model offer, Test and build/optimize team are live now; the menu\'s other doors to build/optimize are not drawn)', () => {
@@ -196,7 +198,7 @@ test('records whose control lives on a chip or repeats a row (the three notifica
   openMore(t.card);
   const ids = rowIds(t.card.el());
   for (const id of ['OPT-0475', 'OPT-0866', 'OPT-1075', 'OPT-0878', 'OPT-0178', 'OPT-0137', 'OPT-0702', 'OPT-0046']) assert.ok(!ids.includes(id), id + ' is not on the card');
-  assert.deepStrictEqual(ids.slice(0, 5), ['OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063']);
+  assert.deepStrictEqual(ids.slice(0, 6), ['OPT-0062', 'OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063']);
 });
 
 // ---- 2. model --------------------------------------------------------------------------------------------------------------
@@ -782,10 +784,10 @@ test('the section summaries: Basics "Sonnet · Subscription · Medium effort", R
 // ---- 8. Role and team ------------------------------------------------------------------------------------------------------
 const openRole = async (over) => { const t = await opened(over, { section: 'role' }); return t; };
 
-test('Role and team: Role, Reports to and its job in the team first; rename, owner and sharing under More', async () => {
+test('Role and team: Role and its job in the team first (Reports to is the first row of the card, in Basics); rename, owner and sharing under More', async () => {
   const t = await openRole();
-  const first = rowIds(t.card.el()).filter((id) => !['OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063'].includes(id));
-  assert.deepStrictEqual(first, ['OPT-0003', 'OPT-0062', 'OPT-0060']);
+  const first = rowIds(t.card.el()).filter((id) => !['OPT-0062', 'OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063'].includes(id));
+  assert.deepStrictEqual(first, ['OPT-0003', 'OPT-0060']);   // Reports to is the first row of the card (Basics), drawn once
   const more = all(all(t.card.el(), '.ac-sec')[1], '.ac-more-head')[0];
   assert.match(more.textContent, /^▸ More: /);
   more.click();
@@ -1124,6 +1126,23 @@ test('Recordings storage: a read-only line from GET /api/recordings for this age
 });
 
 const OFFER_FIX = { to: 'claude-sdk/claude-opus-5-5', kind: 'newer', why: 'it answers better', route: 'on your subscription', cost: 'no extra cost' };
+
+test('Model offer with the page renderer loaded: the line carries the offer\'s own why (one sentence), Switch is marked; no why -> the default words', async () => {
+  const RC = require('../lib/ui-recommend.js');
+  const had = Object.prototype.hasOwnProperty.call(global, 'hubRecommend');
+  global.hubRecommend = RC;
+  try {
+    const t = await openRow({}, 'OPT-0048', 'harbor', (x) => { x.state.offer = Object.assign({}, OFFER_FIX, { why: 'It answers better. And it is cheaper.' }); });
+    const row = rowOf(t.card.el(), 'OPT-0048');
+    const line = all(row, '.mm-rec')[0];
+    assert.ok(line, 'the recommendation line is drawn');
+    assert.strictEqual(line.textContent, 'Recommended: Switch. It answers better.');
+    assert.ok(btnOf(row, 'Switch').classList.contains('mm-recommended'));
+    assert.ok(!btnOf(row, 'Not now').classList.contains('mm-recommended'));
+    const d = await openRow({}, 'OPT-0048', 'harbor', (x) => { x.state.offer = Object.assign({}, OFFER_FIX, { why: '' }); });
+    assert.strictEqual(all(rowOf(d.card.el(), 'OPT-0048'), '.mm-rec')[0].textContent, 'Recommended: Switch. ' + RC.DEFAULTS.modelOffer.why);   // changed on purpose: DEFAULTS entries are {choice, why}
+  } finally { if (!had) delete global.hubRecommend; }
+});
 
 test('Model offer: shown only when the hub has one (short words, Switch and Not now); Switch POSTs the model, Not now POSTs the decline, and the row goes', async () => {
   const none = await openRow({}, 'OPT-0048');

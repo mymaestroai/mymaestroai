@@ -580,6 +580,7 @@
        drag the grip for any height, ⤢ for the whole screen. */
     .rsn { margin: 0 0 8px; border: 1px solid var(--rsn-border); border-left: 3px solid var(--rsn-border-2); border-radius: 8px; background: var(--rsn-bg); }
     .rsn { position: relative; }
+    .rsn-hidden { margin: 0 0 8px; font-size: 12px; color: var(--text-dim); font-style: italic; }   /* the quiet "reasoned but not shared" line (also in Simple) */
     /* "Newest ↓": over the bottom-right corner of the reasoning body (the panel's and the full-screen sheet's), only while the
        reasoning is live and the reader has scrolled up (mobile.js rsnNewestSync). */
     .rsn-newest, .rsn-sheet-newest {
@@ -955,6 +956,14 @@
     dialog .btns button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); }
     dialog .btns button.go { background: var(--error-fill); color: var(--on-error); }
     dialog .btns button.go.accent { background: var(--accent-fill); color: var(--on-accent); }
+    /* The Clear space panel and its confirm (mobile.js csOpen / csConfirm): the page has no .st-test-btn rule, so .cs-btn gives
+       "Empty it now", "Remove selected" and the confirm's buttons the phone's normal sheet-button look (#settings-sheet .ssh-btns).
+       The confirm is a centred modal (the page's dialog rule already centres and dims it). */
+    #clear-space-sheet .cs-btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--bg-card); color: var(--text); font-size: 16px; font: inherit; }
+    #clear-space-sheet .cs-btn[disabled] { opacity: 0.55; }
+    .cs-confirm { margin: auto; }
+    .cs-confirm::backdrop { background: var(--overlay-bg); }
+    .cs-confirm .cs-btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--border-strong); background: var(--border); color: var(--text); font-size: 16px; font: inherit; }
     #update-sheet h3 { margin: 0 0 6px; font-size: 17px; }
     #update-sheet .upd-ch { display: block; margin: 10px 0; line-height: 1.35; }
     #update-sheet .upd-ch small { color: var(--text-dim); }
@@ -2134,6 +2143,8 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-restart-wait.js"></script>
   <script src="/ui-settings-help.js"></script>
   <script src="/ui-card-header.js"></script>
+  <script src="/ui-recommend.js"></script>
+  <script src="/ui-confirm.js"></script>
   <script src="/ui-refusals.js"></script>
   <script src="/ui-step-up-card.js"></script>
   <script src="/ui-agent-card.js"></script>
@@ -2142,6 +2153,8 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-agent-card-access.js"></script>
   <script defer src="/ui-model-offer-groups.js"></script>
   <script src="/ui-teams.js"></script>
+  <script src="/ui-reports-to.js"></script>
+  <script src="/ui-row-menu.js"></script>
   <script src="/password-eye.js"></script>
   <script>document.addEventListener('DOMContentLoaded', function () { PasswordEye.watch(); });</script>
   <script src="mobile.js"></script>

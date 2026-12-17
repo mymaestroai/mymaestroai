@@ -29,7 +29,7 @@ function rig({ balance = 10n ** 18n, allowance = 0n, revert = null, router = ROU
     readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? state.allowance : functionName === 'balanceOf' ? 5_000_000n : 'USDC',
     waitForTransactionReceipt: async ({ hash }) => ({ status: receiptStatus, gasUsed: 120_000n, transactionHash: hash }),
   };
-  const clientFactory = () => ({ public: pub, walletFor: pk => { keysUsed.push(pk); return { sendTransaction: async tx => { sent.push(tx); return '0x' + String(sent.length).padStart(64, 'a'); } }; } });
+  const clientFactory = () => ({ public: pub, walletFor: pk => { keysUsed.push(pk); return (() => { let last; return { prepareTransactionRequest: async req => { last = req; return { ...req, nonce: 1, chainId: 8453, type: 'eip1559' }; }, signTransaction: async () => '0x' + (sent.length + 1).toString(16).padStart(64, '0'), sendRawTransaction: async () => { sent.push(last); return '0x'; } }; })(); } });
   const fetchImpl = async (url, init) => {
     let body;
     if (url.includes('/route/build')) {

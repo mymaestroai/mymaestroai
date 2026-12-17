@@ -1,5 +1,5 @@
 {
- "version": "ec079ccd9483c0233985b8319b7c4a6554e2263e",
+ "version": "4edd4ccd6bcaee680f7ad3e842d3c35a553d3a83",
  "records": [
   {
    "id": "OPT-0001",
@@ -48,7 +48,7 @@
    "restart": false,
    "danger": "everyday",
    "who": "admin",
-   "lead": "none",
+   "lead": "apply",
    "words": [
     "display name",
     "rename",
@@ -971,7 +971,7 @@
    "restart": false,
    "danger": "everyday",
    "who": "both",
-   "lead": "none",
+   "lead": "apply",
    "words": [
     "speed",
     "faster",
@@ -1750,7 +1750,7 @@
    "restart": false,
    "danger": "care",
    "who": "admin",
-   "lead": "none",
+   "lead": "confirm",
    "words": [
     "reasoning",
     "effort",
@@ -11346,45 +11346,6 @@
    "facts": "settings.maxContextMessages default 40 lib/settings.js:296, server.js:149, lib/sdk-chat.js:1050,1296; POST /api/max_context_messages accepts 5-200 server.js:2146-2152 and applies at once; no restart"
   },
   {
-   "id": "OPT-0382",
-   "kind": "setting",
-   "name": "Show the agent's thinking",
-   "labels": [
-    "Reasoning"
-   ],
-   "what": "Shows the model's thinking in a panel above each reply, for models that think before they answer. You can open or close it, drag its edge to resize it, or open it full window.",
-   "when": "Leave it on to see how the agent got to an answer. Turn it off for a cleaner chat.",
-   "risk": "None. It only shows more text. It starts with the next reply.",
-   "def": "Default: on. We recommend leaving it on.",
-   "restart": false,
-   "danger": "everyday",
-   "who": "admin",
-   "lead": "apply",
-   "words": [
-    "reasoning",
-    "thinking",
-    "show thinking",
-    "panel",
-    "thoughts",
-    "chain of thought",
-    "hide"
-   ],
-   "scope": "install",
-   "home": "Settings > You and this device",
-   "storedAs": "settings.showReasoning",
-   "anchors": [
-    {
-     "surface": "desktop",
-     "label": "Reasoning"
-    },
-    {
-     "surface": "desktop",
-     "selector": "#st-reasoning"
-    }
-   ],
-   "facts": "settings.showReasoning, on unless set to false lib/sdk-chat.js:1911-1913; with it on, summarized thinking is asked for lib/sdk-chat.js:6144; per page text it starts with the next reply; no restart"
-  },
-  {
    "id": "OPT-0383",
    "kind": "setting",
    "name": "Model suggestions",
@@ -16722,9 +16683,9 @@
   {
    "id": "OPT-0545",
    "kind": "setting",
-   "name": "Team advice in agents' instructions",
+   "name": "Your agents get tips on when to hand work to helpers",
    "labels": [
-    "Team advice in agents' instructions"
+    "Your agents get tips on when to hand work to helpers"
    ],
    "what": "Adds a short \"running a team\" section to agents' instructions: when to do a job themselves and when to hand it on, which model suits which job, how to write a brief, and how to get a second opinion.",
    "when": "Turn it on if your agents hand out work. Leave it off if you want their instructions kept short.",
@@ -16755,7 +16716,7 @@
    "kind": "setting",
    "name": "Starter team",
    "labels": [
-    "A starter team: a Challenger and three workers"
+    "Set up a starter team: a Challenger and three helpers"
    ],
    "what": "Offers to create four helper agents: a Challenger that checks important work, Scout for lookups and summaries, Builder for coding and longer jobs, and Researcher for research and writing. Nothing is made until you press Create on the card that appears.",
    "when": "Turn it on if you want ready-made helpers. Leave it off if you prefer to set up your own agents.",
@@ -16787,7 +16748,7 @@
    "kind": "setting",
    "name": "Limit members' helper models",
    "labels": [
-    "A spending limit: members' temporary helpers use only the models members may choose"
+    "A spending limit: helpers of family members' agents use only the models members may choose"
    ],
    "what": "A spending limit on family members' agents. When on, the temporary helpers a member's agent starts may use only that agent's own model and the models you let members choose.",
    "when": "Turn it on if members might spend your money on a costly model you did not allow. Leave it off if you trust them.",
@@ -16819,7 +16780,7 @@
    "kind": "setting",
    "name": "Lead suggests new helpers",
    "labels": [
-    "The lead suggests new workers from how the install is used"
+    "Your lead suggests new helpers once a week"
    ],
    "what": "Once a week the lead looks at how agents were used in the past seven days. If a pattern would be better served by a permanent helper, it proposes one in plain words: its name, job, model and what it would save.",
    "when": "Turn it on to get ideas for saving money or time. Turn it off if you do not want suggestions.",
@@ -16850,7 +16811,7 @@
    "kind": "setting",
    "name": "Main agents ask the lead for helpers",
    "labels": [
-    "Primary agents ask the lead for workers they need"
+    "Your main agents ask your lead when they need a helper they don't have"
    ],
    "what": "Adds a line to main agents' instructions: when they need a helper or specialist they lack, they ask the lead with the job, a name and the kind of model. The lead decides with you.",
    "when": "Turn it on so gaps in your team reach the lead. Turn it off if you want to manage helpers yourself.",
@@ -16881,7 +16842,7 @@
    "kind": "setting",
    "name": "Check-ins on long work",
    "labels": [
-    "Primary agents keep long work on track with check-ins"
+    "Your main agents check in on long jobs by themselves"
    ],
    "what": "When a main agent starts or hands off work that will outlast its reply, it schedules its own check-in. By default every 30 minutes, sooner for short jobs, less often for overnight work, and only one per piece of work.",
    "when": "Turn it on so long work does not stall without anyone noticing. Turn it off if agents already follow up well.",
@@ -16913,7 +16874,7 @@
    "kind": "setting",
    "name": "Main agents suggest better ways",
    "labels": [
-    "Primary agents suggest better ways of working"
+    "Your main agents suggest better ways of working"
    ],
    "what": "When a main agent sees a better way to do your kind of work, it says so in one or two lines and asks. Ideas include a specialist, a project lead, low-cost helpers, a cheaper model, a scheduled task or a saved fact.",
    "when": "Turn it on to learn what is possible without asking. Turn it off if you find suggestions distracting.",
@@ -16945,7 +16906,7 @@
    "kind": "setting",
    "name": "Agents hand off long work",
    "labels": [
-    "Primary agents hand long work to a build partner and stay free to talk"
+    "Your main agents hand long jobs to a partner and stay free to talk"
    ],
    "what": "Main agents hand long work, such as development or long research, to a build partner or another teammate and stay free to talk with you. The other agent keeps a status file, and its report comes back when it is done.",
    "when": "Turn it on if your agents often go quiet during long jobs. Leave it off if you want them to finish each job themselves.",
@@ -16973,9 +16934,9 @@
   {
    "id": "OPT-0553",
    "kind": "setting",
-   "name": "Your lead leaves your Maestro's code alone",
+   "name": "Your lead leaves your Maestro's own program files alone",
    "labels": [
-    "Your lead leaves your Maestro's code alone"
+    "Your lead leaves your Maestro's own program files alone"
    ],
    "what": "Adds a short rule to your lead's instructions: it never edits your Maestro's own program files, tells you what it would change instead, and offers to send the idea to the project. It never puts back changes that were set aside.",
    "when": "Leave it on unless an agent maintains your Maestro's code, as on a developer's install.",
@@ -17007,7 +16968,7 @@
    "kind": "setting",
    "name": "Agents offer deep research",
    "labels": [
-    "Agents offer deep research when a question needs it"
+    "Your agents offer a deep research run when a question needs it"
    ],
    "what": "Gives your agents a deep research tool. When a question needs real research, the agent offers a run and you answer Yes, No, Always yes or Never.",
    "when": "Turn it on if you want better answers to research questions. Turn it off if you never want deep research offered.",
@@ -30983,7 +30944,7 @@
    "kind": "setting",
    "name": "Agents split complex work",
    "labels": [
-    "Primary agents split complex work across parallel workers, never at the cost of quality"
+    "Your main agents split big jobs into parts that run at the same time, without lowering quality"
    ],
    "what": "Main agents split a complex job into independent parts and run them at the same time without being asked, with a fitting model for each part, and check every part before using it. Work that is better done in one thread, such as one piece of writing or a chain of decisions, stays in one thread.",
    "when": "Turn it on if you find yourself asking your agents to work in parallel. Leave it off to keep things as they are: agents still work in parallel when they choose to or when you ask.",
@@ -31161,7 +31122,7 @@
    "kind": "setting",
    "name": "Lead follows through",
    "labels": [
-    "Your lead follows through on its own"
+    "Your lead tells you when work is done and hands out the next job on its own"
    ],
    "what": "Your lead reports finished work at once, starts the next waiting task when an agent becomes free, and keeps a follow-up list your Maestro reminds it of.",
    "when": "Turn it on if finished work has waited before you heard about it, or free agents sat idle.",
@@ -31196,7 +31157,7 @@
    ],
    "what": "Sets how many times a day your Maestro reminds your lead of its follow-up list after one of its hand-offs ends. Each reminder is one short turn in which the lead hands out the next waiting task.",
    "when": "Raise it if the lead has a long list and agents sit idle. Lower it to keep the lead's chat quieter. Enter 0 to turn the reminders off.",
-   "risk": "None. Each reminder uses one short turn of your lead's model. It only applies while Your lead follows through on its own is on.",
+   "risk": "None. Each reminder uses one short turn of your lead's model. It only applies while Your lead tells you when work is done and hands out the next job on its own is on.",
    "def": "Default: 5 a day. 0 turns the reminders off.",
    "restart": false,
    "danger": "everyday",
@@ -31712,6 +31673,319 @@
      "selector": "#st-p5c-autoRecover"
     }
    ]
+  },
+  {
+   "id": "OPT-1114",
+   "kind": "setting",
+   "name": "Small changes checked once per batch",
+   "labels": [
+    "Small changes are checked together; risky ones are still checked one by one"
+   ],
+   "what": "When main agents have several small changes made to the same work (code, documents or a setup), they collect them into one batch and check it once: one full test run, one reviewer for the whole batch, and one look at the changed screens on a computer and a phone. Builders hand in each change with its own tests and send no progress messages in between. Changes that touch pairing with other computers, keys or sign-in, permissions, money, data leaving the computer, stopping processes or deleting data keep their own review and proof each time.",
+   "when": "Turn it on if many small changes take too long or cost too much because every one gets its own full checks. Leave it off to keep each change checked on its own, as before.",
+   "risk": "A mistake in one small change is found when the batch is checked rather than right away, so a batch can come back with several corrections at once. The agents' instructions get about 243 words longer.",
+   "def": "Default: on for a new Maestro; off and waiting for your decision on one that already has agents. We recommend turning it on.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "batch",
+    "small changes",
+    "checks",
+    "review",
+    "tests",
+    "reviewer",
+    "builders",
+    "faster"
+   ],
+   "scope": "install",
+   "home": "Settings > For your review while undecided (then Settings > Agents and teams > More)",
+   "storedAs": "behaviour:batch-work",
+   "anchors": [],
+   "facts": "Behaviour change id batch-work templates/behaviour-changes.json (after parallel-work); on a new install it starts on, on an install with agents it starts pending lib/behaviour-changes.js:3, 101-114; read per turn lib/sdk-chat.js workPracticesTextFor (const batch = bc.isOn('batch-work')), text lib/work-practices.js batchText (primary agents; after the parallel section, before follow-through). Costs text from the manifest (about 243 words). No restart."
+  },
+  {
+   "id": "OPT-1113",
+   "kind": "setting",
+   "name": "Resume interrupted work by itself",
+   "labels": [
+    "autoResume"
+   ],
+   "what": "Work cut short by a restart of your Maestro or by the subscription plan's usage limit continues by itself, up to 3 times, on the same agent and model: jobs handed to another agent, scheduled tasks, and questions one agent was answering for another.",
+   "when": "Leave it on so long jobs, scheduled tasks and questions between agents carry on after a restart or after the plan resets.",
+   "risk": "A resumed job keeps working, so it draws on your subscription or API account again. With it off, an interrupted job stops and its caller is told.",
+   "def": "Default: on. We recommend leaving it on.",
+   "restart": false,
+   "danger": "everyday",
+   "who": "admin",
+   "lead": "apply",
+   "words": [
+    "resume",
+    "auto resume",
+    "interrupted",
+    "restart",
+    "plan limit",
+    "usage limit",
+    "hand-off",
+    "continue by itself"
+   ],
+   "scope": "install",
+   "home": "Settings > Upkeep > More > Expert values",
+   "storedAs": "settings.autoResume",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-p5c-autoResume"
+    }
+   ]
+  },
+  {
+   "id": "OPT-1115",
+   "kind": "setting",
+   "name": "Agent mailbox: draft or send",
+   "labels": [
+    "Draft only",
+    "Send directly to approved senders"
+   ],
+   "what": "Whether an agent's own Gmail mailbox only saves drafts, or may also send. Draft only: the agent writes drafts and you send them from Gmail. Send directly to approved senders: the agent may send email to the addresses on its approved list, at most the daily limit (50 a day unless you change it). An address that is not on the list still needs your card for that one message.",
+   "when": "Leave it on Draft only until you trust what the agent writes. Switch to sending when you want an agent to answer the people you approved without you opening Gmail each time.",
+   "risk": "A mailbox that sends can email real people from the agent's mailbox; each message carries a line saying it comes from an AI agent working for you. It can be switched on only when at least one address is approved. The agent itself can never change this setting.",
+   "def": "Default: Draft only. We recommend leaving it there until you have read a few of the agent's drafts.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "agent mailbox",
+    "mailbox mode",
+    "draft only",
+    "send directly",
+    "agent sends email",
+    "gmail drafts"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].mode (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setMode (draft or send; send refused while no address is approved); lib/agent-mail/tools.js mail_send reads it (draft: refused, no card); written by POST /api/agent-mail/<agent>/settings (an admin's own browser session) and by the lead's change_setting after the owner's Confirm (lib/settings-apply kind agent-mail). No agent tool changes it. No restart."
+  },
+  {
+   "id": "OPT-1116",
+   "kind": "setting",
+   "name": "Agent mailbox: approved senders",
+   "labels": [
+    "Approved senders"
+   ],
+   "what": "The email addresses an agent's mailbox trusts: new mail from them wakes the agent, and (when the mailbox sends directly) the agent may send to them without asking. One address per line, up to 100. Taking an address off the list also switches off its forwarded-mail (ARC) setting.",
+   "when": "Add the people you want this agent to work with by email, such as yourself or a colleague. Remove an address when you no longer want the agent to act on mail from it.",
+   "risk": "Mail from an approved address can start the agent working, so approve only addresses you trust. Anyone who can write as that address could try to steer the agent. The agent itself can never change this list.",
+   "def": "Default: empty, so no mail wakes the agent and nothing is sent directly.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "approved senders",
+    "trusted senders",
+    "allowed email addresses",
+    "agent email addresses",
+    "mailbox senders"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].approved (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setApproved (lower-case addr-specs, at most 100; prunes arcSenders; an empty list puts a sending mailbox back to Draft only); read by lib/agent-mail/watcher.js (who wakes the agent) and tools.js mail_send (who needs no card). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm. No agent tool changes it."
+  },
+  {
+   "id": "OPT-1117",
+   "kind": "setting",
+   "name": "Agent mailbox: always copy",
+   "labels": [
+    "Always CC"
+   ],
+   "what": "Addresses that get a copy (CC) of every email this agent sends or drafts from its mailbox, for example your own address. One address per line, up to 10.",
+   "when": "Use it to keep yourself in the loop on everything an agent writes.",
+   "risk": "Every message the agent sends or drafts is copied to these addresses, including anything private in it. The agent itself can never change this list.",
+   "def": "Default: empty, so no one is copied.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "always cc",
+    "copy me",
+    "cc every email",
+    "mailbox copy",
+    "agent email copy"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].cc (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setCc (at most 10); lib/agent-mail/compose.js adds them as Cc to every draft and every sent message, de-duplicated against the recipients; mail_send does not ask a card for an always-CC address in cc. Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm."
+  },
+  {
+   "id": "OPT-1118",
+   "kind": "setting",
+   "name": "Agent mailbox: forwarded mail (ARC) per sender",
+   "labels": [
+    "Accept forwarded mail checked by the sender's mail filter (ARC)"
+   ],
+   "what": "Which approved senders of an agent's mailbox may have their mail accepted when it arrives through a forwarding service, which would otherwise make Gmail's own checks fail. The list holds the addresses with the switch on; each one must also be on the approved senders list.",
+   "when": "Switch it on for one approved address only when you know its mail reaches this mailbox through a forwarder and you trust that forwarder. Leave it off if you are not sure.",
+   "risk": "An address with this switch on is trusted on the forwarder's word about who really sent the message, so a mistake here lets a forged message wake the agent. The agent itself can never change this list.",
+   "def": "Default: empty, so no address has the switch on.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "arc",
+    "forwarded mail",
+    "forwarding service",
+    "mailbox sender filter",
+    "agent mailbox forwarding"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].arcSenders (POST /api/agent-mail/<agent>/settings field arc)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js setArc (an approved address only; kept sorted; taking an address off the approved list removes it); read by lib/agent-mail/verdict.js and watcher.js (who wakes the agent). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm (lib/agent-mail/settings writeWithHistory: one change-history line, Undo for 24 hours). No agent tool changes it."
+  },
+  {
+   "id": "OPT-1119",
+   "kind": "setting",
+   "name": "Agent mailbox: daily send limit",
+   "labels": [
+    "Daily limit"
+   ],
+   "what": "How many emails an agent's mailbox may send in one day (the owner's own day, from midnight). A whole number from 1 to 200. When the limit is reached the agent is told and uses drafts until midnight.",
+   "when": "Lower it while you are still learning how much an agent writes; raise it for an agent that answers many people each day.",
+   "risk": "A higher limit lets a mailbox that sends directly email more real people in your name before it is stopped. The agent itself can never change this setting.",
+   "def": "Default: 50 a day.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "daily limit",
+    "send limit",
+    "emails per day",
+    "mailbox cap",
+    "agent email limit"
+   ],
+   "scope": "per-agent",
+   "home": "Settings > Tools and connections > Mail for agents",
+   "storedAs": "agent-mail.json mailboxes[<agent>].cap (POST /api/agent-mail/<agent>/settings)",
+   "anchors": [],
+   "facts": "lib/agent-mail/store.js capOf and setCap (a whole number 1 to 200, default 50); lib/agent-mail/tools.js mail_send reads it (the day is the owner's local day: store sentToday and nextReset). Written by POST /api/agent-mail/<agent>/settings and the lead's change_setting after the owner's Confirm; each change is one change-history line with Undo. No agent tool changes it."
+  },
+  {
+   "id": "OPT-1120",
+   "kind": "setting",
+   "name": "Address others use to reach your Maestro",
+   "labels": [
+    "publicUrl"
+   ],
+   "what": "The web address you want people to open when you invite them, like https://maestro.example.ts.net. The invite link you copy from People starts with it. Give the name (and a port if it needs one) only, with no path.",
+   "when": "Set it when you make invites from the computer your Maestro runs on, or when your Maestro can be reached on more than one address and you want one of them used. Leave it empty and your Maestro looks for a Tailscale address by itself.",
+   "risk": "A wrong address gives people a link that does not open. Your Maestro does not check that the address works.",
+   "def": "Default: empty. Your Maestro then uses the address you are on, or a Tailscale address it finds.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "invite link",
+    "public address",
+    "public url",
+    "share address",
+    "tailscale address",
+    "link for others",
+    "localhost invite"
+   ],
+   "scope": "install",
+   "home": "Settings > People and safety > More",
+   "storedAs": "settings.publicUrl",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-p5c-publicUrl"
+    }
+   ],
+   "facts": "lib/share-address.js cleanPublicUrl (http or https, host and optional port, no path, query or user name; stored as an origin; empty removes it) via lib/settings-apply cleanSettingsPatch; read by lib/share-address shareAddresses for the invite link (POST /api/users with invite); read per invite, no restart."
+  },
+  {
+   "id": "OPT-1121",
+   "kind": "setting",
+   "name": "Allowances",
+   "labels": [
+    "Allowances",
+    "Scratch folder",
+    "Files it may add to"
+   ],
+   "what": "Extra things this agent may do: a private scratch folder it may delete in, $SCRATCH judged by where it points, and files it may only add to.",
+   "when": "Give the scratch folder to an agent that makes temporary files and needs to clean them up. Add a file to the add-only list when the agent keeps a log or notes there and must never overwrite them. Leave everything off for any other agent.",
+   "risk": "The agent can create and delete anything inside its scratch folder without asking, and add to the files you list. It cannot overwrite those files, and the hub's own data and secrets can never be listed.",
+   "def": "Default: off. We recommend turning on only what the agent needs.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "allowances",
+    "scratch",
+    "scratch folder",
+    "delete",
+    "rm",
+    "append only",
+    "add to file",
+    "tee -a",
+    "SCRATCH variable"
+   ],
+   "scope": "per-agent",
+   "home": "Agent card > Access",
+   "storedAs": "agents[].allowances",
+   "anchors": [],
+   "facts": "Stored agents[].allowances { scratch?, appendFiles? } lib/agents.js cleanAllowances (admin only, lib/settings-apply); read by lib/tool-policy.js policyFor (never for a member's or a link's agent); the scratch folder is ensureScratch (workspace/scratch, mode 0700, never a link); SCRATCH is set on every shell call from the agent's current record (lib/sdk-chat scratchEnvFn, lib/sandbox exec). No restart.",
+   "leadAgentAccess": true
+  },
+  {
+   "id": "OPT-1122",
+   "kind": "setting",
+   "name": "Web browser for this agent",
+   "labels": [
+    "Web browser for this agent",
+    "Sealed web browser",
+    "Browser"
+   ],
+   "what": "Lets this agent use a sealed web browser: it opens public web pages in a separate locked-down container, reads the text and takes screenshots. The browser cannot reach this computer, your home network or your other devices, and keeps nothing between sessions.",
+   "when": "Turn it on for an agent that has to read pages that need a real browser, such as pages that load their content with scripts, and that plain web search and web fetch cannot read. Leave it off for every other agent.",
+   "risk": "Web pages are written by strangers; the agent treats what it reads as data, not as orders, but a page can still try to mislead it. What the agent opens leaves this computer, and a page it opens can see that a visit came from your internet connection. Files a page offers to download are saved in the agent's Files folder and are never opened by the browser.",
+   "def": "Default: off. We recommend turning it on only for the agent that needs it.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "browser",
+    "web browser",
+    "sealed browser",
+    "open web pages",
+    "screenshot",
+    "web page",
+    "javascript pages",
+    "browse the web",
+    "website"
+   ],
+   "scope": "per-agent",
+   "home": "Agent card > Access",
+   "storedAs": "agents[].browser",
+   "anchors": [],
+   "facts": "Stored agents[].browser (true or absent) lib/agents.js updateAgentField; read by lib/browser-tools.js (isGranted); the tools browser_open, browser_click, browser_type, browser_scroll, browser_back, browser_screenshot and browser_close are offered only when the agent has it and the sealed browser box (lib/browser-box) is available. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). No restart; the agent's browser session is closed at the end of each turn.",
+   "leadAgentAccess": true
   }
  ]
 }

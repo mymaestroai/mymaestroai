@@ -112,6 +112,46 @@ const ttGetDurableState = id => getTigerTeamState(id);
 // A run writes to its own stream, not to the page that started it: pages attach, drop and replay (lib/tiger-team-live).
 const ttLive = require('./lib/tiger-team-live');
 const ttNewStream = () => new ttLive.TeamStream({ store: ttStore, getState: id => activeTigerTeams.get(id) || null });
+// The sandbox image build as a detached job (the Settings button and the automatic rebuild after an update both start it here).
+// The image name always comes from the sandbox (HUB_SANDBOX_IMAGE or agent-hub-sandbox:latest). Returns the job record.
+// One build at a time: both callers go through the guard, a second ask gets the running job back ({ ...job, alreadyRunning: true }).
+// Created on first use, not at module load: tests that run slices of server.js with their own require cannot resolve './lib/sandbox'.
+let sandboxBuildStarter = null;
+const makeSandboxBuildStarter = () => require('./lib/sandbox').createBuildStarter({
+  runningJob: () => { try { return getJobRunner().list('maestro').find((j) => j.name === SANDBOX_BUILD_JOB && j.status === 'running') || null; } catch { return null; } },
+  launch: (o) => launchSandboxBuildJob(o),
+});
+async function startSandboxBuildJob({ version = '' } = {}) {
+  if (!sandboxBuildStarter) sandboxBuildStarter = makeSandboxBuildStarter();
+  const r = await sandboxBuildStarter({ version });
+  return r.job ? { ...r.job, alreadyRunning: r.alreadyRunning } : r.job;
+}
+async function launchSandboxBuildJob({ version = '' } = {}) {
+  const sb = require('./lib/sandbox').getSandbox();
+  const runner = getJobRunner();
+  const job = await runner.run({ owner: 'maestro', name: SANDBOX_BUILD_JOB, command: sb.buildCommand({ version, root: __dirname }), cwd: __dirname, timeoutMinutes: 30 });
+  // The job runner has no per-job exit callback/promise (run() returns the start record; the exit code is only
+  // recorded later by the runner's own poller). So watch the build job's status record in the background: when it
+  // finishes with exit 0, make sure the codex box image is present too. Fire-and-forget; this must never delay or
+  // break the caller, and nothing happens when the build fails.
+  if (job && job.id) {
+    const watch = async () => {
+      let st;
+      for (let i = 0; i < 300; i++) {   // up to ~30 min (the job's own bound), checked every 6 s
+        await new Promise((r) => setTimeout(r, 6000));
+        try { st = runner.status(job.id, 'maestro'); } catch { st = null; break; }   // gone (restart/cleaned): stop
+        if (st.status === 'finished' || st.status === 'failed') break;
+      }
+      if (st && st.status === 'finished' && st.exitCode === 0) {
+        try { Promise.resolve(require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'sandbox-image' })).catch(() => {}); } catch {}
+      }
+    };
+    try { watch().catch(() => {}); } catch {}
+  }
+  return job;
+}
+const SANDBOX_BUILD_JOB = 'build sandbox image';
+
 /** The team a war-room request is about: its tiger_team_id, else the team of the session that started it (older pages). */
 function ttTeamOf(body) {
   if (body && typeof body.tiger_team_id === 'string' && ttValidId(body.tiger_team_id)) return body.tiger_team_id;
@@ -283,6 +323,17 @@ function liveAdminSession(req) {
   if (!req || !req.hubUser || !req.hubSessionId) return false;
   const u = hubAuth.getUser(req.hubUser.id);
   return !!u && u.role === 'admin' && !u.disabled && !hubAuth.isLinkUser(u) && access.isAdminSession(req) && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id);
+}
+/** The person at their own browser session NOW (for the agent mailbox's "waiting for your OK" list): { id, isAdmin } when a signed-in, enabled,
+ *  non-link account holds a live session (a program's token or a service account never counts); on a hub without accounts the one person ('owner').
+ *  null otherwise. The id is the one the mail card was addressed to (lib/sdk-chat mailCardPerson). */
+function livePersonSession(req) {
+  if (!req || req.hubToken || req.hubService) return null;
+  if (!hubAuth.hasUsers()) return { id: 'owner', isAdmin: true };
+  if (!req.hubUser || !req.hubSessionId || req.hubPendingTotp || req.hubIdentKind !== 'user') return null;
+  const u = hubAuth.getUser(req.hubUser.id);
+  if (!u || u.disabled || hubAuth.isLinkUser(u) || !hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) return null;
+  return { id: String(u.id), isAdmin: u.role === 'admin' };
 }
 /** The step-up: this signed-in account's password (and two-factor code when the account has it) from a request body.
  *  Returns null when right, else the message to show. Used by the backup routes and the module permission routes. */
@@ -642,11 +693,10 @@ async function handleHttpRequest(req, res) {
   if (ident && ident.kind === 'bad-token' && route.kind !== 'public') return jsonResponse(res, 401, { error: 'unauthorized', detail: ident.reason });
   if (route.kind === 'api') {
     // OpenAI-compatible endpoints (/v1/*): an API token with the openai-api scope, a signed-in admin, or the hub itself.
-    // Open only while the hub has no accounts at all (older single-user installs).
+    // Before the first account only the hub itself or the old HUB_AUTH password login may call it; anyone else is told to finish setup (lib/access v1Refusal).
     // An admin session that still owes its two-factor code is not an admin yet (review F28).
-    if (hubAuth.hasUsers() && !req.hubService && !(access.isAdmin(req.hubUser) && !req.hubPendingTotp) && !(req.hubToken && access.tokenAllows(req.hubToken, pathname, req.method).ok)) {
-      return jsonResponse(res, 401, { error: 'unauthorized', hint: 'use an API token with the openai-api scope (Users page)' });
-    }
+    const v1No = access.v1Refusal({ hasUsers: hubAuth.hasUsers(), service: req.hubService, identKind: req.hubIdentKind, user: req.hubUser, pendingTotp: req.hubPendingTotp, token: req.hubToken, pathname, method: req.method });
+    if (v1No) return jsonResponse(res, v1No.status, v1No.body);
   } else if (route.kind !== 'public' && req.hubToken) {
     // A token may call only what its scopes list, and chat/interject only for its own agents.
     let agentName = route.agent || null;
@@ -1118,8 +1168,9 @@ async function handleHttpRequest(req, res) {
       if (b.invite) {
         const r = hubAuth.createInvite({ login: b.login, name: b.name, role: b.role, by: req.hubUser.id });
         if (!r.ok) return jsonResponse(res, 400, r);
-        const base = `${(String(req.headers['x-forwarded-proto'] || '').split(',')[0] || (req.socket.encrypted ? 'https' : 'http'))}://${req.headers.host}`;
-        return jsonResponse(res, 200, { ok: true, login: r.login, expiresAt: r.expiresAt, link: `${base}/invite?token=${r.token}` });
+        // The link starts with the address others can reach (lib/share-address): the Settings address, a Tailscale address, or the one this request came in on; loopback only when nothing else is found.
+        const shared = await require('./lib/share-address').shareAddresses({ req, publicUrl: hubSettings.getSetting('publicUrl'), port: PORT, bindHost: HOST });
+        return jsonResponse(res, 200, { ok: true, login: r.login, expiresAt: r.expiresAt, link: `${shared.addresses[0].url}/invite?token=${r.token}`, addresses: shared.addresses, localOnly: shared.localOnly, addressSetting: '/#settings-for=OPT-1120' });
       }
       const r = hubAuth.createUser({ login: b.login, name: b.name, role: b.role, password: b.password });
       if (r.ok && r.user.role === 'member') require('./lib/teams').createDefaultAssistant(hubAuth.getUser(r.user.id)).then(a => { if (!a || !a.ok) console.error('[users] default assistant not made:', a && a.error); }, e => console.error('[users] default assistant:', e.message));
@@ -1381,6 +1432,7 @@ async function handleHttpRequest(req, res) {
         const r = await files.saveStream(target, req);
         if (!r.ok) return fail(r);
         console.log(`[files] ${who.id} uploaded ${target.rel} (${r.entry && r.entry.size} bytes) to ${own.ownerId === 'mine' ? 'share' : own.ownerId}`);
+        require('./lib/doc-text').enqueue(target.abs);   // a text copy of a PDF or a photo of a document, made later in the background (lib/doc-text)
         return jsonResponse(res, 200, r);
       }
       if (pathname === '/api/files/download' && req.method === 'GET') {
@@ -1488,7 +1540,9 @@ async function handleHttpRequest(req, res) {
       // Call recordings: a signed-in admin sees the whole setting; everybody else (members, the hub's own service calls that agents' tools use) gets it without the allowed list. canDownload: is this caller on the list.
       const recView = { admin: access.isAdmin(req.hubUser) && !req.hubPendingTotp, userId: req.hubUser && !req.hubPendingTotp ? String(req.hubUser.id) : '' };
       const recordingsFor = require('./lib/recordings/settings').recordingsForViewer;
-      return jsonResponse(res, 200, { agents: agents.map(a => ({ ...stripVoice(a), ...hideUnseen(a), ...(recView.admin ? {} : { envKeep: undefined }), recordings: recordingsFor(a, recView), keptOnBox: kept(a, hubSettings.getSetting), effortUltra: require('./lib/effort').ultraFor(a.model), tierOptions: require('./lib/tier').tiersFor(a.model), tierLabels: require('./lib/tier').labelsFor(a.model), ...(/^linked\//.test(String(a.model || '')) ? { modelName: require('./lib/billing').billingOf(a.model).name } : {}), ...(status[a.name] || idle) })) });
+      // ownerAdmin: this agent's owner is an admin (the same side the Reports to rules treat as one). Admin viewers only; a member never gets it.
+      const adminOwnerIds = recView.admin ? new Set(hubAuth.admins().map(u => String(u.id))) : null;
+      return jsonResponse(res, 200, { agents: agents.map(a => ({ ...stripVoice(a), ...hideUnseen(a), ...(adminOwnerIds ? (a.owner ? { ownerAdmin: adminOwnerIds.has(String(a.owner)) } : {}) : { ownerAdmin: undefined }), ...(recView.admin ? {} : { envKeep: undefined }), recordings: recordingsFor(a, recView), keptOnBox: kept(a, hubSettings.getSetting), effortUltra: require('./lib/effort').ultraFor(a.model), tierOptions: require('./lib/tier').tiersFor(a.model), tierLabels: require('./lib/tier').labelsFor(a.model), ...(/^linked\//.test(String(a.model || '')) ? { modelName: require('./lib/billing').billingOf(a.model).name } : {}), ...(status[a.name] || idle) })) });
     }
 
     if (pathname === '/api/agents/status' && req.method === 'GET') {
@@ -2187,7 +2241,8 @@ async function handleHttpRequest(req, res) {
       const body = JSON.parse(await readBody(req));
       if (req.hubToken) require('./lib/sdk-chat').__settingsTool.noteTokenInterjection(body && body.agent);   // a program's token is text from outside: the running turn can no longer change settings at once
       const result = await handleInterjection(body, { person: !req.hubToken && !req.hubService, userId: (req.hubUser && req.hubUser.id) || null, admin: access.isAdmin(req.hubUser), service: !!req.hubService, accounts: hubAuth.hasUsers() });   // who is asking: a member's refusal is redacted like the rest
-      return jsonResponse(res, result.success ? 200 : 400, result);
+      // A successful interjection starts no turn: marked so a page never binds a voice fragment to some other turn (X-Turn-None, noNewTurn).
+      return require('./lib/sdk-chat').answerInterjection(res, result);
     }
 
     // Emergency alert from a local monitor: fixed id + shared secret, hub-composed
@@ -2598,29 +2653,8 @@ async function handleHttpRequest(req, res) {
       if (pathname === '/api/sandbox/build' && req.method === 'POST') {
         // The image build takes minutes: run it as a detached job so the owner can watch it in the jobs list.
         const b = JSON.parse((await readBody(req)) || '{}');
-        const ver = b.version ? String(b.version).replace(/[^0-9A-Za-z.-]/g, '') : '';
-        const runner = getJobRunner();
-        const cmd = `cd ${JSON.stringify(__dirname)} && docker build${ver ? ` --build-arg CLAUDE_CODE_VERSION=${ver}` : ''} -t ${sb.IMAGE} sandbox/ 2>&1 | tail -30 && docker images ${sb.IMAGE.split(':')[0]} --format '{{.Repository}}:{{.Tag}} {{.Size}}'`;
-        const job = await runner.run({ owner: 'maestro', name: 'build sandbox image', command: cmd, cwd: __dirname, timeoutMinutes: 30 });
-        // The job runner has no per-job exit callback/promise (run() returns the start record; the exit code is only
-        // recorded later by the runner's own poller). So watch the build job's status record in the background: when it
-        // finishes with exit 0, make sure the codex box image is present too. Fire-and-forget; this must never delay or
-        // break the route's answer, and nothing happens when the build fails.
-        if (job && job.id) {
-          const watch = async () => {
-            let st;
-            for (let i = 0; i < 300; i++) {   // up to ~30 min (the job's own bound), checked every 6 s
-              await new Promise((r) => setTimeout(r, 6000));
-              try { st = runner.status(job.id, 'maestro'); } catch { st = null; break; }   // gone (restart/cleaned): stop
-              if (st.status === 'finished' || st.status === 'failed') break;
-            }
-            if (st && st.status === 'finished' && st.exitCode === 0) {
-              try { Promise.resolve(require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'sandbox-image' })).catch(() => {}); } catch {}
-            }
-          };
-          try { watch().catch(() => {}); } catch {}
-        }
-        return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null });
+        const job = await startSandboxBuildJob({ version: b.version });
+        return jsonResponse(res, 200, { ok: true, job: job && job.id ? job.id : null, ...(job && job.alreadyRunning ? { alreadyRunning: true } : {}) });
       }
       // "Move now" on Settings -> Status (admins only, like every /api/sandbox route): one try of a home move that failed
       const mh = pathname.match(/^\/api\/sandbox\/agents\/([^/]+)\/move-home$/);
@@ -2722,6 +2756,20 @@ async function handleHttpRequest(req, res) {
       if (res.destroyed) return;
       if (r) return jsonResponse(res, r.status, r.body);
     }
+    // ── Mail for agents (lib/agent-mail/routes): the Google client and each agent's mailbox sign-in. Admin own browser session
+    // only, on GET too (a member, a token or a service account gets 403); an unknown agent is a 404. ──
+    if (pathname === '/api/agent-mail' || pathname.startsWith('/api/agent-mail/')) {
+      const r = await require('./lib/agent-mail/routes').handle({
+        method: req.method, pathname, req,
+        isAdminSession: liveAdminSession,   // the current account and session, not the role captured when the request began
+        personSession: livePersonSession,   // the two outbox routes (messages waiting for the owner's OK) are for the person signed in, not only admins
+        readBody, service: require('./lib/agent-mail').getAgentMail(),
+        actorUser: req.hubUser && !req.hubPendingTotp ? req.hubUser.id : null,   // the change history's "who" for a settings change
+        agents: () => (require('./lib/agents').getAgentsSync() || []).filter(a => a && typeof a.name === 'string' && !(a.owner && !hubAuth.admins().some(u => String(u.id) === String(a.owner)))).map(a => ({ name: a.name, display: a.display || a.name })),
+      });
+      if (res.destroyed) return;
+      if (r) return jsonResponse(res, r.status, r.body);
+    }
     // ── ChatGPT sign-in (lib/codex-signin-routes): the same shape as the Claude block above. GET tells only an admin's own
     // browser session anything; start and cancel refuse everything else. The device sign-in finishes by itself (nothing is pasted back). ──
     if (pathname === '/api/codex-signin' || pathname.startsWith('/api/codex-signin/')) {
@@ -2749,9 +2797,13 @@ async function handleHttpRequest(req, res) {
     // ── Health check (lib/system-health): admin-only (the route class above, checked again in the handler). GET the last
     // result, POST /run checks now in the background, PUT /settings saves the systemHealth settings. ──
     if (pathname === '/api/system-health' || pathname.startsWith('/api/system-health/')) {
-      const hlBody = req.method === 'PUT' ? await authJson() : {};
+      const hlBody = req.method === 'PUT' || (req.method === 'POST' && pathname.startsWith('/api/system-health/disk-space')) ? await authJson() : {};
       const r = await require('./lib/system-health/routes').handle({
         method: req.method, pathname, admin: !!req.hubService || (access.isAdmin(req.hubUser) && !req.hubPendingTotp), body: hlBody,
+        // Clear space (lib/disk-space): only a signed-in admin's own session, checked again live (never a service or a token)
+        liveAdmin: () => !req.hubService && !req.hubPendingTotp && liveAdminSession(req),
+        sessionId: req.hubSessionId, by: req.hubUser ? (req.hubUser.login || req.hubUser.id) : null,
+        diskSpace: () => require('./lib/system-health/wire').getDiskSpace(),
         health: () => require('./lib/system-health/wire').getSystemHealth(),
         validateSettings: (o) => require('./lib/system-health').validateSettings(o),
         saveSettings: (v) => hubSettings.updateSettings({ systemHealth: v }),
@@ -3165,6 +3217,35 @@ async function handleHttpRequest(req, res) {
         if (out.status === 200) tasksLib.poke('stop');
         return jsonResponse(res, out.status, out.body);
       } catch (e) { return jsonResponse(res, 500, { error: 'Could not stop it just now.' }); }
+    }
+
+    // A question waiting for the person that needs no answer (lib/tasks-view notNeeded): signed in; the project is looked at the way the
+    // Tasks view lists it (an admin any, a member their own). 200 { ok:true } | 404 unknown | 403 not theirs.
+    {
+      const nm = pathname.match(/^\/api\/projects\/(pj-[0-9a-f]{8})\/not-needed$/);
+      if (nm && req.method === 'POST') {
+        if (req.hubPendingTotp) return jsonResponse(res, 401, { error: 'Sign in first' });
+        let tvAgents;
+        try { tvAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not do that just now.' }); }
+        let tvUser = req.hubUser;
+        if (req.hubUser && !req.hubService && hubAuth.hasUsers()) {
+          let fresh = null;
+          try { if (req.hubSessionId && hubAuth.sessionStillValid(req.hubSessionId, req.hubUser.id)) fresh = hubAuth.getUser(req.hubUser.id); } catch { fresh = null; }
+          if (!fresh || fresh.disabled) return jsonResponse(res, 403, { error: 'Sign in first.' });
+          tvUser = fresh;
+        }
+        const tvAdmin = !!req.hubService || access.isAdmin(tvUser);
+        if (!tvAdmin && !tvUser) return jsonResponse(res, 403, { error: 'Sign in first.' });
+        try {
+          const tvKey = hubAuth.hasUsers() ? (tvUser && tvUser.id != null ? String(tvUser.id) : '') : 'owner';
+          const tvOwner = !!tvUser && !req.hubService && hubAuth.isOwner(tvUser);
+          const tasksLib = require('./lib/tasks-view');
+          const deps = tasksLib.realDeps({ agents: tvAgents, isAdmin: tvAdmin, canAccess: (n) => tvAdmin || access.canAccessAgent(tvUser, n, { agents: tvAgents, resolveVirtual: (v) => temporalWorkersLib.getVirtual(v) }) });
+          const out = tasksLib.notNeeded({ viewer: { key: tvKey, isAdmin: tvAdmin, isOwner: tvOwner }, deps, id: nm[1] });
+          if (out.status === 200) tasksLib.poke('not-needed');
+          return jsonResponse(res, out.status, out.body);
+        } catch (e) { return jsonResponse(res, 500, { error: 'Could not do that just now.' }); }
+      }
     }
 
     // Background work of one agent (lib/background-work): hand-offs it gave, its jobs (named for admins only), its temporary
@@ -4728,6 +4809,7 @@ server.listen(PORT, HOST, () => {
   } catch (e) { console.error('[settings-journal] file watch not started:', e.message); }
   // A change whose file was written but whose commit line was not (a crash, a full disk) is still pending in the journal: it gets its commit
   // line when the live value is the entry's "after", else a failed line (lib/settings-journal reconcile).
+  try { require('./lib/consult-ask-back').getStore().start(); } catch (e) { console.error('[ask-back] waiting questions not restored:', e.message); }   // questions waiting for an answer get their timers back
   try { require('./lib/settings-journal').reconcile(); } catch (e) { console.error('[settings-journal] pending entries not reconciled:', e.message); }
   // MyMaestroNet (lib/net): does nothing while the network switch is off
   try { require('./lib/net').getNet().start().catch((e) => console.error('[mmnet] not started:', e.message)); } catch (e) { console.error('[mmnet] not started:', e.message); }
@@ -4834,6 +4916,7 @@ server.listen(PORT, HOST, () => {
         return { enabled: !!(st.schedule && st.schedule.enabled), lastOkAt: lastOk ? new Date(lastOk).toISOString() : null, setUpAt: st.key.createdAt || null };
       },
       backupFolders: () => (backupService().status().folders || []).map(f => (typeof f === 'string' ? f : f && f.dir)).filter(Boolean),
+      backupSchedule: () => backupService().status().schedule,   // the keep rule Clear space (lib/disk-space) uses for old backups
     }).start();
   } catch (e) { console.warn(`[health] ${e.message}`); }
   // Self-check: real turns on hidden check agents 60 s after start and each night (Settings → Status → Self-check);
@@ -4870,6 +4953,27 @@ server.listen(PORT, HOST, () => {
   // Scheduled tasks: queue anything that came due while the hub was down (fires once, marked late), start polling.
   try { const st = getScheduledTasks().start(); st.prune(30); console.log(`[sched-tasks] started (${st.list(scheduledTasksLib.OWNER).filter(t => t.status === 'active').length} active, ${st.pending.length} due now)`); }
   catch (e) { console.error('[sched-tasks] failed to start:', e.message); }
+  // Agent mailboxes (lib/agent-mail/watcher): new mail from an agent's approved senders starts a turn (or joins the running one).
+  // The tick reads the store each time, so a mailbox connected later is picked up within one interval; it starts only when one is connected now.
+  try {
+    const am = require('./lib/agent-mail').getAgentMail();
+    const sdkChat = require('./lib/sdk-chat');
+    const watcher = require('./lib/agent-mail/watcher').createWatcher({
+      service: am,
+      startTurn: (agent, text, opts) => sdkChat.startHubTurn(agent, text, opts),   // rejects with err.status 409 (busy; message 'on_voice_call' on a call)
+      interject: (agent, text) => sdkChat.handleInterjection({ agent, message: text }, { source: 'agent', from: 'hub' }),   // { success } for a running turn
+      isBusy: (agent) => isAgentActive(agent),
+      onVoiceCall: (agent) => { try { return require('./lib/voice/call').onCall(agent) === true; } catch { return true; } },   // nothing is delivered to an agent on a call (an unreadable call state counts as on a call)
+      // opts.capped: the notice that a mailbox's 2-day window was too big to check in full (not a forgery notice)
+      notifyOwner: (agent, text, opts) => (opts && opts.capped
+        ? require('./lib/push').getPush().notify({ title: 'Email window too big', body: text.slice(0, 300), url: '/', tag: `mail-capped-${agent}` }, { adminsOnly: true, urgency: 'normal', kind: 'other' })
+        : require('./lib/push').getPush().notify({ title: 'Possible forged email', body: text.slice(0, 300), url: '/', tag: `mail-forged-${agent}` }, { adminsOnly: true, urgency: 'high', kind: 'security' })),
+      ownerName: () => { try { const o = hubAuth.ownerUser(); return (o && (o.name || o.login)) || 'the owner'; } catch { return 'the owner'; } },
+      agentDisplay: (agent) => { try { const a = require('./lib/agents').getAgentsSync().find((x) => x.name === agent); return (a && (a.display || a.name)) || agent; } catch { return agent; } },
+    });
+    watcher.start();
+    console.log(`[agent-mail] watcher started (${am.store.watchable().length} mailbox(es) to watch now)`);
+  } catch (e) { console.error('[agent-mail] watcher failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
   // MyMaestroNet (off unless settings.net.enabled): removal steps of a removed link that failed earlier run again now (lib/net/removal, ruling R17).
@@ -4879,6 +4983,22 @@ server.listen(PORT, HOST, () => {
   try { Promise.resolve(require('./lib/net/link-box').getLinkBox().ensureSweptWithRetry()).catch(e => console.error('[net] work box sweep:', e.message)); } catch (e) { console.error('[net] work box sweep:', e.message); }
   // The sealed ChatGPT box image (mm-codex-box:<host Codex version>): built in the background when Docker and the sandbox image are there and it is not. Never blocks start.
   try { const t = setTimeout(() => { try { require('./lib/net/codex-box').ensureCodexBoxImage({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
+  // The sealed browser image (mm-browser-box) and its networks/proxy: built in the background 10 s after start, only when an agent has the browser grant and Docker answers.
+  try { const t = setTimeout(() => { try { require('./lib/browser-box').ensureForGrants({ reason: 'start' }); } catch { /* later */ } }, 10000); if (t.unref) t.unref(); } catch { /* later */ }
+  // After an update that changed sandbox/Dockerfile: the sandbox image is rebuilt once, 2 minutes after start, when it exists but is out of date,
+  // Docker answers, an agent works in a box and no build is running. One try per start; a failure leaves the readiness warning.
+  try {
+    const t = setTimeout(() => {
+      const sbLib = require('./lib/sandbox');
+      sbLib.maybeAutoRebuild({
+        sandbox: sbLib.getSandbox(),
+        agents: () => getAgents(),
+        buildRunning: () => { try { return getJobRunner().list('maestro').some((j) => j.name === SANDBOX_BUILD_JOB && j.status === 'running'); } catch { return false; } },
+        start: () => startSandboxBuildJob(),
+      }).catch((e) => console.error('[sandbox] automatic rebuild:', e.message));
+    }, 2 * 60 * 1000);
+    if (t.unref) t.unref();
+  } catch { /* the readiness warning stays */ }
   // Follow-up reminders (lib/followups pending): a report turn the restart cut short still gets its one reminder, after start-up.
   try { require('./lib/sdk-chat').resumeFollowUpNudges(); } catch (e) { console.error('[follow-ups] could not resume reminders:', e.message); }
   // Messages held while an agent tidied its memory, when a restart cut the run off: one delivery turn ~10 s after start-up.

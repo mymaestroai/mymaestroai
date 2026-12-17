@@ -465,7 +465,7 @@ test('(S1) the held item is written before the receipt: a failed receipt write s
     assert.ok(sse(retry).some(e => e.type === 'already_sent' && e.client_id === 'cid-s1'), retry.text);
     const viaChat = await browserChat({ agent: B, message: 'held, no receipt', client_id: 'cid-s1' }, 'u1');
     assert.strictEqual(viaChat.status, 200);
-    assert.deepStrictEqual(viaChat.json, { already_sent: true, client_id: 'cid-s1' });
+    assert.deepStrictEqual(viaChat.json, { already_sent: true, client_id: 'cid-s1', noNewTurn: true });   // changed: + noNewTurn (the answer starts no turn: X-Turn-None too)
     assert.strictEqual(sdkChat.__compactionQueue.restartHeldCopy(B, 'u:u1', 'cid-s1'), true);
     assert.strictEqual(sdkChat.__compactionQueue.restartHeldCopy(B, 'u:u2', 'cid-s1'), false, 'another sender\'s copy is their own');
     // the receipt can be written again; the delivery turn's acknowledgement writes it before the item leaves the store
@@ -617,7 +617,7 @@ test('(S3) a browser /api/chat retry with a used client_id is already_sent; a fr
     starts.length = 0;
     const retry = await browserChat({ agent: B, message: 'browser held', client_id: 'cid-s3' });
     assert.strictEqual(retry.status, 200);
-    assert.deepStrictEqual(retry.json, { already_sent: true, client_id: 'cid-s3' });
+    assert.deepStrictEqual(retry.json, { already_sent: true, client_id: 'cid-s3', noNewTurn: true });   // changed: + noNewTurn (the answer starts no turn: X-Turn-None too)
     // the same person on the stream route, without queue_behind_consult: already_sent too
     const viaStream = await post({ agent: B, message: 'browser held', client_id: 'cid-s3' }, { 'x-test-user': 'u2' });
     assert.ok(sse(viaStream).some(e => e.type === 'already_sent' && e.client_id === 'cid-s3'), viaStream.text);

@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Parity of the hands across the three model paths: the gateway's built-in tool list, the "hub" MCP server the
 // Claude client gets with tools=hub, and the Codex bridge list all carry the same eight tools with the same schemas;
 // the Claude client's own built-ins are switched off in that mode; images reach the model on every path; the
@@ -82,7 +83,15 @@ test('gateway path: one hands instance per turn, withheld tools dropped, images 
   assert.match(sdk, /handlers\.__images = \[\];/);
   assert.match(sdk, /if \(r\.images && r\.images\.length\) handlers\.__images\.push\(\{ tool: name, images: r\.images \}\);/);
   assert.match(sdk, /const imgs = handlers\.__images \? handlers\.__images\.splice\(0\) : \[\];\s*\n\s*if \(imgs\.length\) \{[\s\S]*?if \(supportsImages\(model\)\) \{[\s\S]*?parts\.push\(\{ type: 'image_url', image_url: \{ url: `data:\$\{x\.mime\};base64,\$\{x\.base64\}` \} \}\);[\s\S]*?requestMessages\.push\(\{ role: 'user', content: parts \}\);/);
-  assert.match(sdk, /does not support vision\)` \}\);/);
+  // the label text is outside data: wrapped with untrusted.wrap(..., { tool: 'image_labels' }) on both branches
+  assert.match(sdk, /text: untrusted\.wrap\(`Images from [^\n]*?\$\{labels\}`, \{ tool: 'image_labels' \}\) \}\];/);
+  assert.match(sdk, /does not support vision\)`, \{ tool: 'image_labels' \}\) \}\);/);
+  const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
+  untrustedLib.setEnabledForTest(true);
+  const wrapped = untrustedLib.wrap('Images from read_file: page 1', { tool: 'image_labels' });
+  assert.ok(hasMatchedMarkers(wrapped), 'the label is wrapped in matching markers when enabled');
+  assert.match(wrapped, /source="image_labels"/);
+  assert.strictEqual(strip(wrapped), 'Images from read_file: page 1');
   const at = sdk.indexOf('const imgs = handlers.__images');
   const batchEnd = sdk.lastIndexOf('await executeToolCallsBatched(assistantMsg.tool_calls, {', at);
   assert.ok(batchEnd > 0 && at > batchEnd, 'the flush comes after the batch, never between tool results');

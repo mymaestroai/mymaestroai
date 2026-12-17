@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -6,8 +7,11 @@ const os = require('os');
 const path = require('path');
 const {
   HandOffs, slugify, MAX_OPEN_PER_CALLER, MAX_BRIEF, MAX_TOPIC, RESULT_CHARS,
-  framingMessage, noteMessage, reportMessage,
+  framingMessage, noteMessage, reportMessage: reportMessageRaw,
 } = require('../lib/hand-offs');
+const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
+// reports wrap the target's text in untrusted-data markers (random id per call); the tests below compare the content with them removed
+const reportMessage = (r) => strip(reportMessageRaw(r));
 
 const T0 = Date.parse('2026-11-19T12:00:00Z');
 const temps = [];
@@ -193,10 +197,12 @@ test('continuation -> waiting, turnStarted -> running, final turn -> done and re
   assert.strictEqual(env.delivered.length, 1);
   const d = env.delivered[0];
   assert.strictEqual(d.agent, 'sam');
-  assert.strictEqual(d.message, reportMessage(r));
+  assert.strictEqual(strip(d.message), reportMessage(r));
+  assert.ok(hasMatchedMarkers(d.message), 'the report body is wrapped in untrusted-data markers with matching ids');
+  assert.match(d.message, /Its final report:\n<untrusted-data id="([a-z2-7]{10})" source="hand_off_report">\nfinal answer\n<\/untrusted-data id="\1">\n/);
   assert.ok(d.message.startsWith(`[Hand-off finished] "Big Job" (id ${v.id}): agent "lead" finished after 2 turns.`));
   assert.ok(d.message.includes(`Status: ${r.folder}/STATUS.md`));
-  assert.ok(d.message.includes("Its final report:\nfinal answer"));
+  assert.ok(strip(d.message).includes("Its final report:\nfinal answer"));
   assert.ok(d.message.includes('not a message from the owner'));
   assert.deepStrictEqual(d.meta, {
     kind: 'hand_off', from: 'lead', handOffId: v.id, label: 'Hand-off finished: Big Job', member: true,
@@ -459,7 +465,7 @@ test('restart sweep: running -> interrupted with a pending report; queued and wa
   env.h.get(a.id).state = 'running';
   env.h._save();
 
-  const env2 = setup({ dataDir: env.dataDir });
+  const env2 = setup({ dataDir: env.dataDir, autoResume: () => false });   // the old restart rule: interrupted
   env2.h.start();
   env2.h.stop();
   const ra = env2.h.get(a.id);
@@ -1002,7 +1008,8 @@ test('a report followed by a job-notice turn: the report is delivered first, the
   assert.strictEqual(r.result, FULL_REPORT, 'the report is the full one, not the note');
   await env.h.tick();
   assert.strictEqual(env.delivered.length, 1, 'one finished message, no second one');
-  const m = env.delivered[0].message;
+  assert.ok(hasMatchedMarkers(env.delivered[0].message), 'each reply is wrapped in untrusted-data markers with matching ids');
+  const m = strip(env.delivered[0].message);
   assert.ok(m.startsWith(`[Hand-off finished] "Big Job" (id ${v.id}): agent "lead" finished after 2 turns.`));
   assert.ok(m.includes('Its fullest reply (turn 1 of 2):\n' + FULL_REPORT));
   assert.ok(m.includes('Its later, shorter replies, in order:\nTurn 2: ' + JOB_NOTE));
@@ -1026,7 +1033,7 @@ test('the same when the hand-off ends by the reconcile (the job note left it wai
   assert.strictEqual(r.state, 'done');
   assert.strictEqual(r.result, FULL_REPORT);
   assert.strictEqual(env.delivered.length, 1);
-  assert.ok(env.delivered[0].message.includes('Its fullest reply (turn 1 of 2):\n' + FULL_REPORT + '\n\nIts later, shorter replies, in order:\nTurn 2: ' + JOB_NOTE));
+  assert.ok(strip(env.delivered[0].message).includes('Its fullest reply (turn 1 of 2):\n' + FULL_REPORT + '\n\nIts later, shorter replies, in order:\nTurn 2: ' + JOB_NOTE));
 });
 
 test('a real multi-step hand-off (scheduled continuations) still reports its last, fullest reply as before', async () => {
@@ -1045,7 +1052,7 @@ test('a real multi-step hand-off (scheduled continuations) still reports its las
   assert.strictEqual(r.result, FULL_REPORT);
   assert.deepStrictEqual(r.resultLater, []);
   await env.h.tick();
-  const m = env.delivered[0].message;
+  const m = strip(env.delivered[0].message);
   assert.ok(m.includes('Its final report:\n' + FULL_REPORT));
   assert.ok(!m.includes('Its later, shorter replies, in order'));
   assert.ok(!m.includes('Step 1 done'));
@@ -1149,7 +1156,7 @@ test('review r1: a restart during the job-notice turn: the interrupted notice st
   await flush();
   env.h.turnStarted(v.id);                   // the job-notice turn is running when the hub restarts
   assert.strictEqual(env.h.get(v.id).state, 'running');
-  const h2 = new HandOffs(env.opts);
+  const h2 = new HandOffs({ ...env.opts, autoResume: () => false });
   h2.start(); h2.stop();
   const r = h2.get(v.id);
   assert.strictEqual(r.state, 'interrupted');
@@ -1160,7 +1167,7 @@ test('review r1: a restart during the job-notice turn: the interrupted notice st
   const env2 = setup();
   const v2 = await mk(env2);
   await env2.h.tick();
-  const h3 = new HandOffs(env2.opts);
+  const h3 = new HandOffs({ ...env2.opts, autoResume: () => false });
   h3.start(); h3.stop();
   assert.ok(!reportMessage(h3.get(v2.id)).includes('What it had replied'));
 });

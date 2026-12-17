@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Maestro AI — Local models</title>
 <script src="/ui-looks.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --border: #222632; --border-strong: #333846;
@@ -131,6 +133,8 @@
 (function () {
   'use strict';
   const $ = (id) => document.getElementById(id);
+  // The in-page question with the recommendation (lib/ui-confirm.js; words = hubRecommend.DEFAULTS[key]): the drop-in for window.confirm.
+  const confirmCard = (question, key, rec, opts) => hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: (hubRecommend.DEFAULTS[key] || {}).why }, opts || {}));
   const plural = (n, one, many) => `${n} ${Number(n) === 1 ? one : (many === undefined ? one + 's' : many)}`;   // '1 model' / '3 models'
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   let status = null; let editing = null;
@@ -189,8 +193,8 @@
   $('btn-restart').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/restart', { method: 'POST' }), 'Proxy restarted.'));
   $('btn-apply').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/apply', { method: 'POST' }), (r) => `Config written${r.problems && r.problems.length ? ' with problems: ' + r.problems.join('; ') : ''}.`));
   $('btn-unload-all').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/unload', { method: 'POST', body: {} }), 'Unloaded.'));
-  $('btn-install-swap').addEventListener('click', (e) => { if (!confirm('Download the pinned llama-swap release from GitHub (about 25 MB, checksum verified)?')) return; act(e.target, 'engine-msg', () => api('/api/local-models/install/llama-swap', { method: 'POST' }), (r) => `Installed llama-swap v${r.version}.`); });
-  $('btn-build-llama').addEventListener('click', (e) => { if (!confirm('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes)? On a Mac this runs brew install llama.cpp.')) return; act(e.target, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
+  $('btn-install-swap').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Download the pinned llama-swap release from GitHub (about 25 MB, checksum verified)?', 'localSwapInstall', 'yes', { yes: 'Download', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-swap', { method: 'POST' }), (r) => `Installed llama-swap v${r.version}.`); });
+  $('btn-build-llama').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes)? On a Mac this runs brew install llama.cpp.', 'localLlamaBuild', 'no', { yes: 'Build it', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
   $('btn-discover').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/discover', { method: 'POST' }), (r) => `Model list refreshed: ${plural(r.count, 'local model', 'local models')} listed.`));
   $('btn-logs').addEventListener('click', loadLogs);
 
@@ -199,7 +203,7 @@
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
     const id = btn.closest('tr').dataset.id; const actn = btn.dataset.act;
     if (actn === 'edit') { const m = (status.models || []).find(x => x.id === id); if (m) fillForm(m); window.scrollTo({ top: $('add').offsetTop - 60, behavior: 'smooth' }); return; }
-    if (actn === 'remove') { if (!confirm(`Remove "${id}" from the registry? The model file is not deleted.`)) return; return act(btn, 'models-msg', () => api(`/api/local-models/models/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Removed ${id}.`); }
+    if (actn === 'remove') { if (!await confirmCard(`Remove "${id}" from the registry? The model file is not deleted.`, 'localModelRemove', 'no', { yes: 'Remove it', no: 'Keep it', danger: true })) return; return act(btn, 'models-msg', () => api(`/api/local-models/models/${encodeURIComponent(id)}`, { method: 'DELETE' }), `Removed ${id}.`); }
     if (actn === 'unload') return act(btn, 'models-msg', () => api('/api/local-models/unload', { method: 'POST', body: { id } }), `Unloaded ${id}.`);
     if (actn === 'load') { setMsg('models-msg', `Loading ${id}… (big models take a while)`, 'info'); return act(btn, 'models-msg', () => api('/api/local-models/load', { method: 'POST', body: { id } }), (r) => `${id} loaded in ${(r.ms / 1000).toFixed(1)} s.`); }
     if (actn === 'test') { const prompt = window.prompt('Test prompt', 'Reply with one short sentence: what model are you?'); if (prompt == null) return; setMsg('models-msg', `Asking ${id}…`, 'info'); return act(btn, 'models-msg', () => api('/api/local-models/test', { method: 'POST', body: { id, prompt } }), (r) => `${id} answered in ${(r.ms / 1000).toFixed(1)} s${r.tokensPerSec ? `, ${r.tokensPerSec} tok/s` : ''}: ${r.text}`); }

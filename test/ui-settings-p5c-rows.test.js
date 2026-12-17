@@ -11,7 +11,7 @@ const records = (() => { const j = JSON.parse(read('templates/settings-records.j
 const row = (opt) => G.p5cByOpt(opt);
 
 const WANT = ['OPT-0439', 'OPT-0509', 'OPT-0930', 'OPT-0931', 'OPT-0933', 'OPT-0934', 'OPT-0935', 'OPT-0936', 'OPT-0937', 'OPT-0938', 'OPT-0943', 'OPT-0945', 'OPT-0946',
-  'OPT-0948', 'OPT-0949', 'OPT-0950', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-0958', 'OPT-0959', 'OPT-0960', 'OPT-0961', 'OPT-0962', 'OPT-0963', 'OPT-1098', 'OPT-1100', 'OPT-1101', 'OPT-1102', 'OPT-1103', 'OPT-1112'];
+  'OPT-0948', 'OPT-0949', 'OPT-0950', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-0958', 'OPT-0959', 'OPT-0960', 'OPT-0961', 'OPT-0962', 'OPT-0963', 'OPT-1098', 'OPT-1100', 'OPT-1101', 'OPT-1102', 'OPT-1103', 'OPT-1112', 'OPT-1113', 'OPT-1120'];
 
 test('every row has a record: same name, same stored key, a unique element id', () => {
   assert.deepStrictEqual(G.P5C.map((r) => r.opt).sort(), WANT.slice().sort(), 'the rows of the spec (OPT-0932 local address is ignored by the hub; OPT-1095 and the env rows are A2b)');
@@ -64,7 +64,7 @@ test('where each row lives: the group the spec names, the rest in Upkeep > More 
   assert.strictEqual(home('OPT-1098'), 'agents+more');
   for (const o of ['OPT-1100', 'OPT-1101', 'OPT-1102', 'OPT-1103']) assert.strictEqual(home(o), 'tools+more', o);   // the local picture rows sit with the other picture rows
   // the approval wait and the box sizes sit with the boxes and approvals in People and safety (their records' home)
-  for (const o of ['OPT-0439', 'OPT-0955', 'OPT-0956', 'OPT-0957']) assert.strictEqual(home(o), 'safety+more', o);
+  for (const o of ['OPT-0439', 'OPT-0955', 'OPT-0956', 'OPT-0957', 'OPT-1120']) assert.strictEqual(home(o), 'safety+more', o);
   for (const o of ['OPT-0509', 'OPT-0930', 'OPT-0943', 'OPT-0951', 'OPT-0952', 'OPT-0953', 'OPT-0954', 'OPT-0960', 'OPT-0963']) assert.strictEqual(home(o), 'expert', o);
   assert.deepStrictEqual(G.groupOfSection(G.EXPERT_SECTION), { group: 'upkeep', more: true });
   assert.ok(G.allSectionIds().includes('st-expert-section'));
@@ -308,7 +308,7 @@ test('app.js: admins only, the ⓘ attribute on every control, saves through POS
   assert.ok(app.includes('STG.p5cSaver({') && app.includes("stSaveFetch('/api/settings', { method: 'POST'") && app.includes('JSON.stringify(body)'), 'saved through POST /api/settings by the shared saver');
   assert.ok(app.includes("readBack: async () => {") && app.includes("fetch('/api/settings', { credentials: 'include', signal: ac.signal })"), 'the stored value is read back');
   assert.ok(app.includes('new AbortController()') && app.includes('ac.abort(), 8000'), 'the read-back gives up after 8 seconds (a failed read-back)');
-  assert.ok(app.includes('confirm: (t) => confirm(t)'), 'the address question goes through the saver, which words it (STG.p5cConfirmText)');
+  assert.ok(app.includes("confirm: (t) => confirmCard(t, 'settingDestination', 'no', "), 'the address question goes through the saver, which words it (STG.p5cConfirmText)');
   assert.ok(app.includes('d.error || `HTTP ${resp.status}`'), 'a failure shows the hub\'s words');
   assert.ok(app.includes('paint: p5cPaint'), 'the box put back after');
   const html = app.slice(app.indexOf('function p5cRowHtml('), app.indexOf('function p5cPaint('));

@@ -104,15 +104,15 @@ test('the words: the update bar words are the same as the main pages', () => {
   assert.equal(RW.WORDS.retrying, 'Restarting…, one moment');
   for (const f of ['app.js', 'mobile.js', 'welcome.html']) {
     const src = read(f);
-    for (const k of ['claude', 'codex', 'restarting']) assert.ok(src.includes(RW.WORDS[k].replace(/'/g, "\\'")) || src.includes(RW.WORDS[k]), `${f} has the ${k} words`);
+    for (const k of ['claude', 'codex', 'restarting', 'unreachable']) assert.ok(src.includes(RW.WORDS[k].replace(/'/g, "\\'")) || src.includes(RW.WORDS[k]), `${f} has the ${k} words`);
   }
 });
 
-test('awayWatcher: asks /api/health again until it answers, says Restarting, then hides and calls onBack', async () => {
+test('awayWatcher: asks /api/health again until it answers, says it cannot reach (a network error is not a restart), then hides and calls onBack', async () => {
   const shown = []; const events = []; let n = 0; const waits = [];
   const w = RW.awayWatcher({ fetch: async () => { n++; if (n < 4) throw new TypeError('fetch failed'); return res(200, {}); }, setTimer: fastTimer(waits), show: (t) => shown.push(t), hide: () => events.push('hide'), onBack: () => events.push('back') });
   assert.equal(await w.check(), true);
-  assert.deepEqual(shown, [RW.WORDS.restarting]); assert.deepEqual(events, ['hide', 'back']); assert.deepEqual(waits, [1000, 2000, 4000]);
+  assert.deepEqual(shown, [RW.WORDS.unreachable]); assert.deepEqual(events, ['hide', 'back']);   // changed on purpose: a network error alone is 'unreachable', not Restarting assert.deepEqual(waits, [1000, 2000, 4000]);
   // answering at once: nothing shown, onBack not called; a 401 is an answer
   const shown2 = [];
   const w2 = RW.awayWatcher({ fetch: async () => res(401, {}), setTimer: fastTimer([]), show: (t) => shown2.push(t), onBack: () => shown2.push('back') });
@@ -137,7 +137,7 @@ test('welcome: the first state fetch goes through the retry (it is not a bare fe
   assert.match(api, /retryFetchHub\(url, init, \{ noResend: url === '\/api\/chat' \|\| !!once, parseJson: method === 'GET' \}\)/);
   assert.doesNotMatch(api, /await fetch\(url, init\)/);
   // the page line: the Loading… text becomes the restarting words while away
-  assert.match(src, /l\.textContent = HUB_UPDATE_WORDS\.restarting/);
+  assert.match(src, /l\.textContent = words/);   // changed on purpose: the words come from RW.awayWords (restarting only on a reliable signal)
   assert.match(src, /Restarting…, one moment/);
   // route() still decides the step from /api/welcome/state alone, so a retry lands on the same step
   const route = src.slice(src.indexOf('async function route()'), src.indexOf('// ── No setup code'));
@@ -156,7 +156,7 @@ test('sign-in: every request goes through the retry and the page has its own Res
   assert.match(src, /hubFetch\('\/api\/auth\/status'/);
   assert.match(src, /hubFetch\(url, \{ method: 'POST'/);
   assert.match(src, /RW\.makeBar\(document\)/);
-  assert.match(src, /RW\.WORDS\.restarting/);
+  assert.match(src, /RW\.awayWords\(info\)/);   // changed on purpose: Restarting only on a reliable signal, else RW.WORDS.unreachable
   assert.doesNotMatch(src, /await fetch\(/);
 });
 

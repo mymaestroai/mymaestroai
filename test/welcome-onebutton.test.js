@@ -78,8 +78,9 @@ test('hub_update before an account exists: a network error or a 503 restarting:t
   // by the shared retry (lib/ui-restart-wait.js) until My Maestro answers; the boot-id wait remains for the hub_update event
   // changed on purpose (restart pick-up review): a one-time call (account, two-factor code) is not re-sent after a network error, and a GET reads its JSON inside the retry
   assert.ok(script.includes("try { r = await retryFetchHub(url, init, { noResend: url === '/api/chat' || !!once, parseJson: method === 'GET' }); }"), 'network error and 503 restarting: waited out and sent again');
-  assert.ok(script.includes("return RW.retryFetch(url, init, { noResend: !!o.noResend, parseJson: !!o.parseJson, onAway: awayPaint, onBack: awayBack });"));
-  assert.ok(script.includes("hubUpdateShow(HUB_UPDATE_WORDS.restarting);\n    const l = $('loading');"), 'the bar says Restarting while away');
+  assert.ok(script.includes("return RW.retryFetch(url, init, { noResend: !!o.noResend, parseJson: !!o.parseJson, onProbe: awayPaint, onBack: awayBack });"));   // changed on purpose (unreachable vs restarting): the words are chosen on every failed try, not once per spell
+  assert.ok(script.includes("const words = RW ? RW.awayWords(info) : HUB_UPDATE_WORDS.restarting;\n    hubUpdateShow(words);"), 'the bar says Restarting only when a reliable signal says so (else the unreachable words)');   // changed on purpose: a network error alone is no longer "Restarting"
+
   assert.ok(script.includes("restarting: 'Restarting… this takes a few seconds.'"));
   assert.ok(script.includes("fetch('/api/health'") && script.includes('h.bootId !== before'), 'waits for a new boot id');
   // the answer still reaches the caller, with its words
@@ -252,7 +253,7 @@ test('Meet Maestro is one screen: the team offer is ticked by default, Start cre
   const meet = page.slice(page.indexOf('<section id="s-meet">'), page.indexOf('<section id="s-done">'));
   assert.ok(meet.includes('id="team-create" checked') && meet.includes('id="team-skip"') && meet.includes('id="hello"'));
   assert.ok(script.includes("if (!$('team-create').checked) {") && script.includes('return createTeamNow();'));
-  assert.ok(script.includes('try { await setUpTeam(); }'), 'Start runs the team step');
+  assert.ok(script.includes('try { teamOutcome = await setUpTeam(); }'), 'Start runs the team step');
 });
 
 test("kiosk: ?kiosk=1 (remembered as 'mm-kiosk') uses the same window flow, no QR-first layout, with the way back", () => {

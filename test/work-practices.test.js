@@ -53,14 +53,14 @@ test('suggestions: one per topic, a no is remembered, nothing without a yes; bui
   assert.doesNotMatch(member, /maestro/, 'a member\'s agent is never pointed at the admin\'s agents');
 });
 
-test('both are manifest entries (fifteen in all, calls-read-plain-speech the newest) and the prompt builders add the text only while they are on', () => {
+test('both are manifest entries (twenty in all, outside-data-markers the newest) and the prompt builders add the text only while they are on', () => {
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8'));
   const ids = m.changes.map((c) => c.id);
-  assert.deepStrictEqual(ids, ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'own-code-guidance', 'deep-research', 'research-own-work', 'lead-follow-through', 'project-titles', 'calls-read-plain-speech']);   // project-titles (the lead's words for the Tasks view's projects) joined last   // the lead's follow-through rules (lead-follow-through) joined last (thirteen)   // research for an agent's own work (lib/research, research-own-work) joined after deep-research   // deep-research (lib/research) joined the ten   // ten entries now (code protection, lib/code-protect);   // hand-offs (lib/hand-offs): the rule to hand long work to a build partner
+  assert.deepStrictEqual(ids, ['team-guidance', 'starter-team', 'member-worker-models', 'worker-proposals', 'ask-lead-for-workers', 'work-check-ins', 'work-suggestions', 'hand-off-guidance', 'parallel-work', 'batch-work', 'own-code-guidance', 'deep-research', 'research-own-work', 'lead-follow-through', 'project-titles', 'calls-read-plain-speech', 'consult-ask-back', 'command-check-by-action', 'verified-figures-guidance', 'outside-data-markers']);   // verified-figures-guidance joined last   // command-check-by-action (the command checker judges the action, not the words) joined last   // consult-ask-back (a consulted agent may ask one question back) joined before it   // the lead's follow-through rules (lead-follow-through) joined last (thirteen)   // research for an agent's own work (lib/research, research-own-work) joined after deep-research   // deep-research (lib/research) joined the ten   // ten entries now (code protection, lib/code-protect);   // hand-offs (lib/hand-offs): the rule to hand long work to a build partner
   for (const c of m.changes) for (const k of ['title', 'changes', 'benefits', 'costs', 'check', 'on', 'off']) assert.ok(typeof c[k] === 'string' && c[k].length > 5, `${c.id}.${k}`);
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
-  assert.strictEqual((sdk.match(/\(await askLeadTextFor\(agentName\)\) \+ \(await workPracticesTextFor\(agentName\)\)/g) || []).length, 3, 'gateway, SDK and Codex');
-  assert.match(sdk, /const checkIns = bc\.isOn\('work-check-ins'\), suggestions = bc\.isOn\('work-suggestions'\), handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);\n\s+const followThrough = bc\.isOn\('lead-follow-through'\) && !handOffOfTurn\(agentName\);\n\s+if \(!checkIns && !suggestions && !handOffs && !ownCode && !parallel && !followThrough\) return '';/);
+  assert.strictEqual((sdk.match(/\(await askLeadTextFor\(agentName\)\) \+ \(await verifiedFiguresTextFor\(agentName\)\) \+ \(await workPracticesTextFor\(agentName\)\)/g) || []).length, 3, 'gateway, SDK and Codex');
+  assert.match(sdk, /const checkIns = bc\.isOn\('work-check-ins'\), suggestions = bc\.isOn\('work-suggestions'\), handOffs = bc\.isOn\('hand-off-guidance'\) && !handOffOfTurn\(agentName\), ownCode = bc\.isOn\('own-code-guidance'\), parallel = bc\.isOn\('parallel-work'\);\n\s+const followThrough = bc\.isOn\('lead-follow-through'\) && !handOffOfTurn\(agentName\);\n\s+const batch = bc\.isOn\('batch-work'\);\n\s+if \(!checkIns && !suggestions && !handOffs && !ownCode && !parallel && !batch && !followThrough\) return '';/);
   assert.match(sdk, /async function workPracticesTextFor\(agentName\) \{[\s\S]*?if \(temporalWorkers\.isVirtual\(agentName\)\) return '';/);
 });
 
@@ -107,7 +107,7 @@ test('parallel-work: sdk-chat reads the flag on its own (not tied to hand-off tu
   assert.match(sdk, /parallel = bc\.isOn\('parallel-work'\);/);
   assert.doesNotMatch(sdk, /parallel = bc\.isOn\('parallel-work'\) &&/);
   assert.doesNotMatch(sdk, /parallel = [^;\n]*handOffOfTurn/);
-  assert.match(sdk, /textFor\(\{ agent: rec, [^}]*\bparallel, kept(, followThrough)? \}\)/);
+  assert.match(sdk, /textFor\(\{ agent: rec, [^}]*\bparallel, kept(, followThrough)?(, batch)? \}\)/);
 });
 
 test('parallel-work: content kept on its own service never points at another company\'s model', () => {
@@ -122,8 +122,8 @@ test('parallel-work: content kept on its own service never points at another com
   const open = wp.textFor({ agent: primary, parallel: true });
   assert.doesNotMatch(open, /Your work stays on your own service/);
   const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
-  assert.match(sdk, /const kept = parallel && researchKeptOnBox\(rec\);/);
-  assert.match(sdk, /partner, ownCode, parallel, kept, followThrough \}\)/);
+  assert.match(sdk, /const kept = \(parallel || batch\) && researchKeptOnBox\(rec\);/);
+  assert.match(sdk, /partner, ownCode, parallel, kept, followThrough, batch \}\)/);
 });
 
 test('lead-follow-through: FOLLOW_THROUGH only for the lead, only when on', () => {
@@ -154,7 +154,7 @@ test('lead-follow-through: the word count, the manifest entry and the settings r
   assert.strictEqual(Math.round(n / 10) * 10, 220, `measured ${n}`);
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'lead-follow-through');
   assert.strictEqual(m.leadMay, true);
-  assert.match(m.costs, /^About 220 words more in the lead's instructions\./);
+  assert.match(m.costs, /^Your lead reads about 220 more words each turn\./);
   const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.id === 'OPT-1097');
   assert.strictEqual(r.storedAs, 'behaviour:lead-follow-through');
   assert.match(r.risk, /about 220 more words/);
@@ -169,10 +169,67 @@ test('parallel-work: the word counts in the manifest and the settings record mat
   const near = (n, claim) => Math.abs(n - claim) <= claim * 0.15;
   assert.ok(near(core, 220) && near(lead, 260), `core ${core}, lead ${lead}`);
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'parallel-work');
-  assert.match(m.costs, /^About 220 words more in each primary agent's instructions \(about 260 for the lead\)/);
+  assert.match(m.costs, /^Each main agent reads about 220 more words each turn \(about 260 for your lead\)/);
   assert.strictEqual(m.leadMay, true);
   const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.id === 'OPT-1083');
   assert.strictEqual(r.storedAs, 'behaviour:parallel-work');
   assert.match(r.risk, /about 220 words longer/);
   assert.deepStrictEqual(r.labels, [m.title]);
+});
+
+test('batch-work: only primary agents get the section, and only when it is on', () => {
+  for (const category of ['specialist', 'worker', undefined]) assert.strictEqual(wp.textFor({ agent: { category }, batch: true }), '');
+  assert.strictEqual(wp.textFor({ agent: null, batch: true }), '');
+  assert.strictEqual(wp.textFor({ agent: primary, batch: false }), '');
+  assert.strictEqual(wp.textFor({ agent: primary }), '');
+  assert.strictEqual(wp.textFor({ agent: primary, batch: true }), wp.batchText());
+  assert.match(wp.textFor({ agent: primary, batch: true }), /## SMALL CHANGES: BUILD MANY, CHECK ONCE/);
+  assert.doesNotMatch(wp.textFor({ agent: primary, parallel: true }), /SMALL CHANGES/);
+  assert.match(wp.textFor({ agent: primary, member: true, batch: true }), /SMALL CHANGES/, 'members\' main agents too');
+});
+
+test('batch-work: the section comes after the parallel section and before following through and own code', () => {
+  const t = wp.textFor({ agent: primary, isLead: true, checkIns: true, suggestions: true, handOffs: true, parallel: true, batch: true, followThrough: true, ownCode: true });
+  const a = t.indexOf('## COMPLEX WORK: SPLIT IT'), b = t.indexOf('## SMALL CHANGES: BUILD MANY, CHECK ONCE'), c = t.indexOf('## FOLLOWING THROUGH'), d = t.indexOf("## YOUR MAESTRO'S OWN CODE");
+  assert.ok(a >= 0 && b > a && c > b && d > c, [a, b, c, d].join(','));
+});
+
+test('batch-work: the text holds the key rules and names no model or vendor product', () => {
+  const t = wp.batchText();
+  assert.ok(t.startsWith('\n\n## SMALL CHANGES: BUILD MANY, CHECK ONCE'));
+  for (const s of ['collect them into one batch and check the batch once', 'one full test run', 'one reviewer', 'blockers and real bugs only', 'one look at the changed screens on a computer and on a phone', 'one list of corrections', 'with its own tests and stops there', 'Put this rule in each brief you give a builder, so it follows the current setting', 'pairing or linking with other computers', 'keys, passwords or sign-in', 'permissions and what an agent may reach', 'money', 'data leaving the computer', 'stopping or killing processes', 'deleting data', 'its own review and its own proof each time', 'treat it as on', 'can still be built side by side']) assert.ok(t.includes(s), s);
+  assert.doesNotMatch(t, /claude|sonnet|opus|haiku|gpt|gemini|fable|openai|anthropic|google/i);
+});
+
+test('batch-work: sdk-chat reads the flag on its own, early-returns on it and passes it to textFor', () => {
+  const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(sdk, /const batch = bc\.isOn\('batch-work'\);/);
+  assert.doesNotMatch(sdk, /batch = bc\.isOn\('batch-work'\) &&/);
+  assert.match(sdk, /!parallel && !batch && !followThrough\) return '';/);
+  assert.match(sdk, /parallel, kept, followThrough, batch \}\)/);
+});
+
+test('batch-work: the word count, the manifest entry and the settings record match the text', () => {
+  const n = wp.batchText().split(/\s+/).filter(Boolean).length;
+  const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'behaviour-changes.json'), 'utf8')).changes.find((c) => c.id === 'batch-work');
+  assert.ok(m, 'manifest entry');
+  assert.strictEqual(m.leadMay, true);
+  assert.match(m.costs, new RegExp(`^Each main agent reads about ${n} more words each turn\\.`), `measured ${n}`);
+  const r = JSON.parse(fs.readFileSync(path.join(ROOT, 'templates', 'settings-records.json'), 'utf8')).records.find((x) => x.storedAs === 'behaviour:batch-work');
+  assert.ok(r, 'settings record');
+  assert.strictEqual(r.storedAs, 'behaviour:batch-work');
+  assert.match(r.risk, new RegExp(`about ${n} words longer`));
+  assert.deepStrictEqual(r.labels, [m.title]);
+});
+
+test('batch-work: content kept on its own service gets the own-service reviewer wording, never another company\'s model, even with parallel off', () => {
+  const kept = wp.textFor({ agent: primary, batch: true, parallel: false, kept: true });
+  assert.match(kept, /one reviewer that runs on your own service \(never another company's model\), reading the whole batch for blockers and real bugs only/);
+  assert.doesNotMatch(kept, /another model or vendor/);
+  assert.strictEqual(kept, wp.batchText({ kept: true }));
+  const open = wp.textFor({ agent: primary, batch: true, parallel: false, kept: false });
+  assert.match(open, /one reviewer, on another model or vendor where you can, reading the whole batch for blockers and real bugs only/);
+  assert.doesNotMatch(open, /runs on your own service/);
+  const sdk = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
+  assert.match(sdk, /const kept = \(parallel \|\| batch\) && researchKeptOnBox\(rec\);/);
 });

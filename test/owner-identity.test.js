@@ -143,7 +143,7 @@ test('wiring: the hub gives the scheduler the agents\' names (start-up note only
   const app = read('app.js');
   assert.match(app, /t\.createdBy === '@owner' \? 'you' : t\.createdBy === '@hub' \? 'your Maestro' : t\.unconfirmedOwner \? '"owner" \(not confirmed as you\)' : t\.createdBy/);
   assert.match(app, /\$\{t\.unconfirmedOwner \? `<br>\$\{btn\('adopt', t\.id, 'Mine'\)\}` : ''\}/);
-  assert.match(app, /if \(action === 'adopt' && !confirm\('Is this task yours\?/);
+  assert.match(app, /if \(action === 'adopt' && !await confirmCard\('Is this task yours\?/);
   assert.match(read('server.js'), /getScheduledTasks\(\)\.action\(body\.id, scheduledTasksLib\.OWNER, String\(body\.action \|\| ''\)\)/, 'the panel acts as the owner');
   assert.match(read('lib/agent-archive.js'), /for \(const t of mine\) st\.action\(t\.id, require\('\.\/scheduled-tasks'\)\.OWNER, 'delete'\);/);
   assert.doesNotMatch(read('lib/agent-archive.js'), /action\([^)]*'owner'/);

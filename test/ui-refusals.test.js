@@ -70,8 +70,10 @@ class El {
   querySelector(sel) { return this.all().find((e) => e.has(sel)) || null; }
   querySelectorAll(sel) {
     if (sel === '.refusals-mark[aria-expanded="true"]') return this.all().filter((e) => e.has('refusals-mark') && e.attrs['aria-expanded'] === 'true');
+    if (sel === '.refusals-wrap') return this.all().filter((e) => e.has('refusals-wrap'));
     return [];
   }
+  detach() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
   focus() { this.focused = true; }
 }
 function page() {
@@ -238,4 +240,149 @@ test('mobile.js: the agent list, the chat header and the Simple pill use markHtm
 
 test('the agent card (both pages) draws the mark with markNode', () => {
   assert.match(read('lib/ui-agent-card.js'), /R\.markNode\(a, doc\)/);
+});
+
+// ── an open panel survives a redraw of the mark's container (the "!" panel vanished after about a second: the list refresh
+// rebuilt the mark's DOM, so the new mark was closed) ─────────────────────────────────────────────────────────────────────
+function redrawPage() {
+  R.forget();   // the remembered open panel is module state: each test starts with none
+  const p = page();
+  p.row = p.doc.children[0];
+  p.row.children[0].setAttribute('data-refusals-key', 'hazel');
+  // a redraw: the old row goes, a fresh row with the same markup (mark closed, panel hidden) takes its place
+  p.redraw = () => {
+    const old = p.row; old.detach();
+    const row = new El('row', p.doc); const wrap = new El('refusals-wrap', row); wrap.setAttribute('data-refusals-key', 'hazel');
+    const mark = new El('refusals-mark', wrap); mark.setAttribute('aria-expanded', 'false'); mark.tagName = 'BUTTON';
+    const panel = new El('refusals-panel', wrap); panel.hidden = true;
+    const text = new El('para', panel);
+    Object.assign(p, { row, mark, panel, text });
+    R.restore(p.doc);   // what the page's MutationObserver does after the redraw
+  };
+  return p;
+}
+
+test('wire: an open panel is still open after its container is redrawn (a fresh mark for the same agent and place)', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark);
+  assert.strictEqual(p.panel.hidden, false);
+  const oldPanel = p.panel;
+  p.redraw();
+  assert.notStrictEqual(p.panel, oldPanel);
+  assert.strictEqual(p.panel.hidden, false, 'the new panel is open');
+  assert.strictEqual(p.mark.getAttribute('aria-expanded'), 'true');
+  p.redraw(); p.redraw();   // again and again (every list tick)
+  assert.strictEqual(p.panel.hidden, false);
+});
+
+test('wire: a closed mark stays closed after a redraw', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.redraw();
+  assert.strictEqual(p.panel.hidden, true);
+});
+
+test('wire: Escape closes the panel and a later redraw does not reopen it', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark); p.redraw();
+  p.fire('keydown', p.outside, { key: 'Escape' });
+  assert.strictEqual(p.panel.hidden, true);
+  p.redraw();
+  assert.strictEqual(p.panel.hidden, true);
+});
+
+test('wire: a press outside closes it for good (a redraw does not reopen it)', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark); p.redraw();
+  p.fire('click', p.outside);
+  assert.strictEqual(p.panel.hidden, true);
+  p.redraw();
+  assert.strictEqual(p.panel.hidden, true);
+});
+
+test('wire: pressing the mark again closes it for good', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark); p.redraw();
+  p.fire('click', p.mark);
+  assert.strictEqual(p.panel.hidden, true);
+  p.redraw();
+  assert.strictEqual(p.panel.hidden, true);
+});
+
+test('wire: the opening press itself is not an outside press (the panel is open after it, and the row never sees it)', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  const ev = p.fire('click', p.mark);
+  assert.strictEqual(p.panel.hidden, false);
+  assert.strictEqual(ev.stopped, true);
+  assert.strictEqual(p.rowOpened(), 0);
+});
+
+test('markHtml / markNode carry the agent key the redraw is matched by; a different agent is not reopened', () => {
+  assert.match(R.markHtml({ name: 'hazel', refusalsRemoved: true }), /class="refusals-wrap" data-refusals-key="a[0-9a-z]+"/);
+  assert.ok(!/hazel/.test(R.markHtml({ name: 'hazel', refusalsRemoved: true })), 'a hash, not the name');
+  assert.strictEqual(R.markHtml({ name: 'hazel', refusalsRemoved: true }), R.markHtml({ name: 'hazel', refusalsRemoved: true }));
+  assert.notStrictEqual(R.markHtml({ name: 'hazel', refusalsRemoved: true }), R.markHtml({ name: 'rowan', refusalsRemoved: true }));
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark);
+  p.row.children[0].setAttribute('data-refusals-key', 'other');
+  p.mark.setAttribute('aria-expanded', 'false'); p.panel.hidden = true;
+  assert.strictEqual(R.restore(p.doc), false);
+  assert.strictEqual(p.panel.hidden, true);
+});
+
+test('wire: with a MutationObserver the page restores the panel itself after a redraw', async () => {
+  let cb = null;
+  global.MutationObserver = class { constructor(f) { cb = f; } observe() {} };
+  try {
+    const p = redrawPage();
+    p.doc.__refusalsWired = false;
+    R.wire(p.doc);
+    assert.ok(cb, 'an observer was set up');
+    p.fire('click', p.mark);
+    const old = p.row; old.detach();
+    const row = new El('row', p.doc); const wrap = new El('refusals-wrap', row); wrap.setAttribute('data-refusals-key', 'hazel');
+    const mark = new El('refusals-mark', wrap); mark.setAttribute('aria-expanded', 'false');
+    const panel = new El('refusals-panel', wrap); panel.hidden = true;
+    cb([]);
+    await Promise.resolve(); await Promise.resolve();
+    assert.strictEqual(panel.hidden, false);
+  } finally { delete global.MutationObserver; }
+});
+
+test('wire: a click the page makes itself (isTrusted false, e.g. Simple opening the first agent) does not close an open panel', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark);
+  p.fire('click', p.outside, { isTrusted: false });
+  assert.strictEqual(p.panel.hidden, false);
+  p.redraw();
+  assert.strictEqual(p.panel.hidden, false, 'and the remembered panel survives a redraw');
+  p.fire('click', p.outside, { isTrusted: true });
+  assert.strictEqual(p.panel.hidden, true, 'a real press outside still closes it');
+});
+
+test('wire: an ancestor whose class or nesting changed between redraws still gets its panel reopened (the key alone, when one mark has it)', () => {
+  const p = redrawPage();
+  R.wire(p.doc);
+  p.fire('click', p.mark);
+  p.row.detach();
+  const shell = new El('new-shell', p.doc); const row = new El('row other-class', shell);
+  const wrap = new El('refusals-wrap', row); wrap.setAttribute('data-refusals-key', 'hazel');
+  const mark = new El('refusals-mark', wrap); mark.setAttribute('aria-expanded', 'false');
+  const panel = new El('refusals-panel', wrap); panel.hidden = true;
+  assert.strictEqual(R.restore(p.doc), true);
+  assert.strictEqual(panel.hidden, false);
+  // two marks of that key and neither at the old place: not guessed
+  const wrap2 = new El('refusals-wrap', shell); wrap2.setAttribute('data-refusals-key', 'hazel');
+  const m2 = new El('refusals-mark', wrap2); m2.setAttribute('aria-expanded', 'false'); const p2 = new El('refusals-panel', wrap2); p2.hidden = true;
+  mark.setAttribute('aria-expanded', 'false'); panel.hidden = true;
+  row.cls = 'third';   // the first mark's place changes again: now neither mark is at the remembered place
+  assert.strictEqual(R.restore(p.doc), false);
+  assert.strictEqual(panel.hidden, true);
 });

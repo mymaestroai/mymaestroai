@@ -762,8 +762,12 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/ui-dialog.js"></script>
   <script src="/ui-file-card.js"></script>
+  <script src="/ui-recommend.js"></script>
+  <script src="/ui-confirm.js"></script>
   <script>
     window.dialogGuard = typeof createDialogGuard === 'function' ? createDialogGuard({ trackSaves: false }) : null;
+    // The in-page question with the recommendation (lib/ui-confirm.js; words = hubRecommend.DEFAULTS[key]): the drop-in for window.confirm.
+    function confirmCard(question, key, rec, opts) { return hubConfirm.yesNo(question, Object.assign({ recommend: rec, why: (hubRecommend.DEFAULTS[key] || {}).why }, opts || {})); }
     // '1 alert' / '3 alerts': real singular and plural words for a count.
     function plural(n, one, many) { return `${n} ${Number(n) === 1 ? one : (many === undefined ? one + 's' : many)}`; }
     // Every agent- or server-supplied string that goes into markup passes through this.
@@ -2572,8 +2576,9 @@
 
     async function reconcileUnknownOutcomes() {
       if (!tigerTeamId || isRunning) { alert('Load a stopped investigation first.'); return; }
+      const sessionId = tigerTeamId;   // the investigation every card below is about, fixed before any card opens
       try {
-        const status = await fetch('/api/tiger-team/status?id=' + encodeURIComponent(tigerTeamId));
+        const status = await fetch('/api/tiger-team/status?id=' + encodeURIComponent(sessionId));
         const data = await status.json();
         if (!status.ok) throw new Error(data.error || 'Status failed');
         if (!data.unresolved?.length) { alert('No uncertain tool outcomes.'); return; }
@@ -2583,9 +2588,9 @@
           if (!evidence?.trim()) return;
           const result = prompt('Enter the verified result for ' + label + '.  This is recorded as operator-supplied evidence, not a rerun:');
           if (!result?.trim()) return;
-          if (!confirm('Record this verified outcome and allow Resume?\n' + label + '\n' + result)) return;
+          if (!await confirmCard('Record this verified outcome and allow Resume?\n' + label + '\n' + result, 'tigerRecordOutcome', 'no', { yes: 'Record it', no: 'Cancel' })) return;
           const resp = await fetch('/api/tiger-team/reconcile', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ session_id: tigerTeamId, callKey: tool.callKey, toolId: tool.toolId, result, evidence }) });
+            body: JSON.stringify({ session_id: sessionId, callKey: tool.callKey, toolId: tool.toolId, result, evidence }) });
           const saved = await resp.json();
           if (!resp.ok) throw new Error(saved.error || 'Reconciliation failed');
         }
@@ -2812,7 +2817,7 @@
     }
 
     async function deleteSaved(id, element) {
-      if (!confirm('Delete this saved session?')) return;
+      if (!await confirmCard('Delete this saved session?', 'tigerSessionDelete', 'no', { yes: 'Delete it', no: 'Keep it', danger: true })) return;
       try {
         await fetch(`/api/tiger-team/saved/${id}`, { method: 'DELETE' });
         if (element) element.remove();

@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(false); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // A hand-off survives ordinary edits of either agent (a model switch, effort, blurb...) and ends only when the caller or
 // the target really is another agent (deleted and made again under the same name) or the caller may no longer reach it.
 // A report no agent may receive is never given to a re-made agent; the caller's owner is told instead.

@@ -54,8 +54,8 @@ test('wired: Claude client query option, gateway option, Codex; agent field vali
   const chat = read('lib/sdk-chat.js');
   assert.match(chat, /const sdkEffort = options && options\.workerEffort \? effortLib\.forModel\(`claude-sdk\/\$\{sdkModel\}`, options\.workerEffort\) : options && options\.effort \? effortLib\.forTurn\(`claude-sdk\/\$\{sdkModel\}`, options\.effort, await agentEffort\(agentName\)\) : effortLib\.forModel\(`claude-sdk\/\$\{sdkModel\}`, await agentEffort\(agentName\)\);/);
   assert.match(chat, /\.\.\.\(sdkEffort \? \{ effort: sdkEffort \} : \{\}\),/);
-  assert.match(chat, /agent: agentName, effort: turnEffort, (?:noThinking: turnNoThinking, )?tier: tierNow(?:, turnStartedAt: ledgerStartedAt)? \}/);   // turnStartedAt: the monthly spending cap compares it with the moment the cap was reached
-  assert.match(chat, /ephemeral: !!ephemeral, effort: codexEffort, reasoningSummary: showReasoning\(\) \? 'auto' : null, serviceTier: codexServiceTier \}\);/);
+  assert.match(chat, /agent: agentName, effort: turnEffort, (?:noThinking: turnNoThinking, )?tier: tierNow(?:, turnStartedAt: ledgerStartedAt)?(?:, reasoningPanel: [^}]*)? \}/);   // reasoningPanel: the reasoning panel (lib/gateway-reasoning). turnStartedAt: the monthly spending cap compares it with the moment the cap was reached
+  assert.match(chat, /ephemeral: !!ephemeral, effort: codexEffort, reasoningSummary: 'auto', serviceTier: codexServiceTier \}\);/);
   const agents = read('lib/agents.js');
   assert.match(agents, /effort: require\('\.\/effort'\)\.normalize\(a\.effort\)/);
   assert.match(agents, /'tools', 'effort'(, 'tier')?(, 'teamGuidance', 'teamRole')?(, 'modelPinned')?(, 'voice')?(, 'callDisplay')?(, 'voiceDefaults')?\];/);   // tier (speed and price), the team-guidance fields, the voice build and the call display add fields after effort

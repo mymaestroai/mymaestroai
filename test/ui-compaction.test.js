@@ -76,7 +76,7 @@ test('mobile: the same notices in the open chat, and a chat-only Compress now me
   assert.ok(mjs.includes('if (compactionNote && compactionNote.isConnected && compactionNote.dataset.agent === ev.agent) compactionNote.textContent = text;'), 'the same note line updated in place');
   assert.ok(mjs.includes("const COMPACTION_MODE_LABEL = { off: 'off', dry: 'notes only', on: 'on', assisted: 'assisted' };"), 'assisted labelled ("dry run" is now "notes only")');
   assert.ok(mjs.includes("if (!current) { toast('Open an agent\\'s chat first'); return; }"), 'needs an open chat');
-  assert.match(mjs, /if \(!confirm\(`Tidy memory now\?[\s\S]*?api\(`\/api\/agents\/\$\{encodeURIComponent\(agent\)\}\/compaction\/run`, \{ method: 'POST'/, 'confirm, then POST run through api() so a 401 goes to login');
+  assert.match(mjs, /if \(!await confirmCard\(`Tidy memory now\?[\s\S]*?api\(`\/api\/agents\/\$\{encodeURIComponent\(agent\)\}\/compaction\/run`, \{ method: 'POST'/, 'confirm, then POST run through api() so a 401 goes to login');
   assert.ok(mjs.includes('api(`/api/agents/${encodeURIComponent(agent)}/compaction`)'), 'reads the mode first so the confirm says what will happen');
 });
 

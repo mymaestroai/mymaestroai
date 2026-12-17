@@ -300,6 +300,27 @@ test('5c. budget refuses: the budget sees the link paused while the shares say a
   assert.strictEqual(rowsOf(file).length, 0);
 });
 
+test('5d. one request estimated above the whole daily cost limit (an unpriced paid model, limit $1, nothing spent) -> failed budget_estimate-over-limit with both amounts; the owner\'s audit log says it in words; a limit above it takes the request', async () => {
+  await listening;
+  const { t, dataDir, file } = rig();
+  limits.costPerDay = 1;
+  const est = B.estimate({ model: 'openai/test-model', inputTokens: 1 + 30000, maxOutputTokens: 16000 }).estCost;
+  assert.ok(est > 1, 'the premise: one request is estimated above $1: ' + est);
+  const r = await t.start({ agent: 'pat', net: NET(), message: 'x' });
+  const cents = Math.round(est * 100);
+  assert.deepStrictEqual([r.state, r.reason], ['failed', `budget_estimate-over-limit_${cents}_100`], JSON.stringify(r));
+  assert.strictEqual(seen, 0);
+  assert.strictEqual(rowsOf(file).length, 0);
+  const lines = fs.readFileSync(path.join(dataDir, 'net', 'links', 'lnk1', 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const line = lines.find((l) => l.reason === r.reason);
+  assert.ok(line, 'the audit log has the refusal');
+  assert.strictEqual(line.words, `One request to this agent is estimated at $${(cents / 100).toFixed(2)}, more than this link's daily limit of $1.00; the other install's owner can raise the limit.`);
+  limits.costPerDay = 5;
+  const ok = await t.start({ agent: 'pat', net: NET(), message: 'x' });
+  assert.notStrictEqual(ok.reason, r.reason, JSON.stringify(ok));
+  assert.ok(!/^budget_/.test(String(ok.reason || '')), JSON.stringify(ok));
+});
+
 test('6. settled exactly once: after a completed task, cancel() answers finished and stopLink changes nothing; the row is unchanged', async () => {
   await listening;
   const { t, file } = rig();

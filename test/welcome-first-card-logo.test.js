@@ -25,13 +25,14 @@ function runStartAi(src, providers) {
   };
   const calls = { claude: 0, chatgpt: 0 };
   const state = { providers };
-  const make = new Function('show', 'state', '$', 'claudeCheck', 'chatgptCheck', 'claudeSignIn', 'chatgptSignIn',
+  const make = new Function('show', 'state', '$', 'claudeCheck', 'chatgptCheck', 'claudeSignIn', 'chatgptSignIn', 'paintAiRec',
     slice + '\n}\nreturn startAi;');
   const startAi = make(
     () => {}, state, $,
     () => { calls.claude += 1; },
     () => { calls.chatgpt += 1; },
     { resume() {} }, { resume() {} },
+    () => {},   // paintAiRec: the recommendation line of the step (test/recommend-confirms-phone.test.js)
   );
   startAi();
   const open = id => (opened.get(id) || new Set()).has('open');

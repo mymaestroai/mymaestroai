@@ -29,6 +29,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Signing in to a subscription](#signing-in-to-a-subscription)
 - [API keys](#api-keys)
 - [Local models](#local-models)
+- [Clear space](#clear-space)
 - [Web search](#web-search)
 - [Data connectors](#data-connectors)
 - [For your review](#for-your-review)
@@ -50,6 +51,8 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Ring cameras](#ring-cameras)
 - [API tokens for programs](#api-tokens-for-programs)
 - [Welcome and help](#welcome-and-help)
+- [Try a model](#try-a-model)
+- [A mailbox for an agent](#a-mailbox-for-an-agent)
 
 ## Ask your Maestro what it can do
 
@@ -390,6 +393,19 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Pages:** /local-models
 - **Added:** 2026-12-02
 
+## Clear space
+
+*When the disk is almost full, lists what can be safely removed and clears space.*
+
+- **What it does:** When the disk warning shows on the computer's health check, your Maestro lists the largest items that are safe to remove: local model files already set aside or used by no local model, old backups beyond the keep rule, finished job logs older than 14 days, session files of removed agents, leftover temporary files, old Maestro log files and download caches, each with its size and age. It also lists the 10 largest folders it will not remove. Nothing in workspaces, Records, conversations, shared folders, medical, legal or user folders is ever offered. You tick the items and confirm a list of every path and the total before anything is deleted, and each removal is logged. The lead agent can do the same with its disk_space tool, always through a confirmation card. It sits on the Health panel on the computer and on the phone (the Clear space button on the disk warning), and the full-in-N-days estimate now shows this week's and this month's rate and leaves out a one-off big write.
+- **When it helps:** When the disk is filling up and you want to free space, and you want to know what can be removed safely before anything is deleted.
+- **Cost or risk:** free
+- **Default:** On a new install: always on. On an install that already existed: always on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "My disk is almost full: what can I safely remove?"
+- **Tools:** disk_space
+- **Added:** 2026-12-04
+
 ## Web search
 
 *Your agents search the web and read pages, with a service you can set up.*
@@ -520,13 +536,13 @@ Each feature in plain words; your Maestro answers from the same list when you as
 
 *A main agent hands a long job to another agent and stays free to talk.*
 
-- **What it does:** A main agent can hand a long job, such as development or a long piece of writing, to another agent and be free to talk with you at once. The job shows on one line above the message box; the other agent keeps a status note next to the brief and its report comes back to your agent when it is done. You can open the job from that line to see who is on it, its state, and the status or the brief itself.
+- **What it does:** A main agent can hand a long job, such as development or a long piece of writing, to another agent and be free to talk with you at once. The job shows on one line above the message box; the other agent keeps a status note next to the brief and its report comes back to your agent when it is done. You can open the job from that line to see who is on it, its state, and the status or the brief itself. A job cut short by a restart of your Maestro or by the plan's usage limit resumes by itself, up to 3 times, on the same agent and model, and so do scheduled tasks and questions one agent was answering for another that a restart cut short.
 - **When it helps:** When you ask for a long piece of work and do not want to wait, and you still want to talk to your main agent while it goes on.
 - **Cost or risk:** The other agent uses your plan or money while it works, and the handing agent may start follow-ups after the job ends.
 - **Default:** On a new install: on. On an install that already existed: off until you switch it on.
 - **Where:** the desktop screens, the phone, the simple view
 - **Ask:** Ask your Maestro: "Hand this build off to your build partner and tell me what you have said to it."
-- **Settings:** OPT-0061, OPT-0422, OPT-1098
+- **Settings:** OPT-0061, OPT-0422, OPT-1098, OPT-1113
 - **On its screen:** OPT-0552, OPT-0886
 - **Tools:** hand_off, hand_off_list, hand_off_note, hand_off_cancel
 - **Added:** 2026-12-02
@@ -685,3 +701,30 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **On its screen:** OPT-0690, OPT-0703, OPT-0705
 - **Pages:** /welcome, /help
 - **Added:** 2026-12-02
+
+## Try a model
+
+*Ask your Maestro to try a model against what an agent uses now, and get a scorecard.*
+
+- **What it does:** The same fixed set of real tasks runs on both models: a 40-file tool run, code that must pass its test, structured output, following several rules, a long summary with facts, and safety. Each answer is checked by code, and the scorecard shows pass or fail, speed and graphics memory. Switching the agent still asks you on the usual card.
+- **When it helps:** When a new model comes out, or when an agent feels slow or weak.
+- **Cost or risk:** Subscription models count against your plan. Local models are free, but they take the graphics card one trial at a time.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "Try qwen4-35b against what Breaker uses."
+- **Add-ons:** model-trial
+- **Added:** 2026-12-05
+
+## A mailbox for an agent
+
+*Give an agent its own Gmail mailbox to read, search, draft and, if you allow, send.*
+
+- **What it does:** An agent can have a Gmail mailbox of its own, connected with your own Google client. You sign the agent in with one button in Settings, Tools and connections, Mail for agents, and each agent gets its own sign-in. The agent can then search and read its mail, save attachments to its Files folder, and write drafts. Draft only is the default: a draft waits in the mailbox for you to read and send yourself. In Send mode the agent may send to the people on its approved list; a message to anyone new waits for your OK, on a card or in the Waiting for your OK list, and is dropped after 24 hours. A daily limit applies, and every mailbox setting change can be undone. Email is written by other people, so what an agent reads there is treated like a web page it fetched.
+- **When it helps:** When you want an agent to keep up with an inbox, find a message or attachment, or prepare replies for you to check.
+- **Cost or risk:** None from your Maestro. Google's own limits for your Google client apply.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Ask your Maestro: "Can you give my assistant its own mailbox so it can draft replies for me?"
+- **Settings:** OPT-1115, OPT-1116, OPT-1117, OPT-1118, OPT-1119
+- **Tools:** mail_draft, mail_read, mail_search, mail_send
+- **Added:** 2026-12-05

@@ -237,7 +237,7 @@ test('accountless install: the owner\'s own sign-in gets the card (turn route) a
   const auth = authFor();
   assert.equal(auth.hasUsers(), false);
   const tok = auth.createToken({ name: 'monitor', scopes: 'status', agents: 'zz' });
-  const tokenIdent = auth.identify({ headers: { authorization: `Bearer ${tok.token}` }, socket: { remoteAddress: '127.0.0.1' } });
+  const tokenIdent = auth.identify({ headers: { authorization: `Bearer ${tok.token}`, host: '127.0.0.1:8888' }, socket: { remoteAddress: '127.0.0.1' } });   // a request made at the machine carries a loopback Host
   assert.equal(tokenIdent.kind, 'token');
   const svcIdent = auth.identify({ headers: { [auth.SERVICE_HEADER]: auth.SERVICE_TOKEN }, socket: { remoteAddress: '127.0.0.1' } });
   assert.equal(svcIdent.kind, 'service');

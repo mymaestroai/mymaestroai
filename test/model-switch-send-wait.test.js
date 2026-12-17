@@ -1521,7 +1521,7 @@ test('B1 desktop: restore is skipped while that chat has a typed send waiting (t
 test('B1 desktop: signOut and signOutEverywhere remove every hub-unsent-voice key (and the signed-out page load does too)', async () => {
   for (const fn of ['signOut', 'signOutEverywhere']) {
     const store = memStore({ [voiceKey('u1', 'alice')]: 'a', [voiceKey('u2', 'bob')]: 'b', 'hub-unsent-voice:alice': 'legacy', 'other-key': 'stays' });
-    const base = { localStorage: store, location: { href: '' }, fetch: async () => ({ ok: true }), confirm: () => true, authPost: async () => ({}) };
+    const base = { localStorage: store, location: { href: '' }, fetch: async () => ({ ok: true }), confirm: () => true, confirmCard: async () => true, authPost: async () => ({}) };
     const f = load(fnApp, ['voiceDraftForgetAll', 'signOut', 'signOutEverywhere'], base);
     await f[fn]();
     assert.deepStrictEqual([...store.m.keys()], ['other-key'], `${fn}: every kept spoken word is gone, nothing else`);

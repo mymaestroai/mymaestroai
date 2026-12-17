@@ -69,3 +69,50 @@ test('review r1: an unreadable declines file gives no offers; agent names of ano
   const broken = createModelOffers({ ...base, store: { read: () => ({ declined: {}, unreadable: true }) } });
   assert.deepEqual(await broken.list(), []);
 });
+
+// Add-on proposals for sensitive agents: shown only when the proposed model keeps the agent's placement.
+function addonService(agent, sensitive = () => true, over = {}) {
+  const svc = make({
+    agents: async () => [agent],
+    isLead: () => false,
+    isSensitive: sensitive,
+    isKeepOnBox: over.isKeepOnBox || ((a) => a.name === 'box-k'),
+    isLocalModel: over.isLocalModel || ((id) => id.startsWith('local/')),
+  });
+  return svc;
+}
+async function addonShown(name, from, to) {
+  const svc = addonService({ name, model: from });
+  assert.equal(svc.addExternalOffer({ agent: name, from, to, reason: 'r', source: 'addon:model-trial' }).ok, true);
+  return (await svc.list()).map((o) => o.name);
+}
+
+test('addon: keep-on-box agent gets local proposals only', async () => {
+  assert.deepEqual(await addonShown('box-k', 'local/qwen', 'local/lm'), ['box-k']);     // local -> shown
+  assert.deepEqual(await addonShown('box-k', 'local/qwen', 'openai/gpt-6'), []);        // cloud -> hidden
+});
+
+test('addon: team-folder agent keeps placement (local or same provider prefix)', async () => {
+  assert.deepEqual(await addonShown('med', 'claude-sdk/x', 'claude-sdk/y'), ['med']);    // same provider -> shown
+  assert.deepEqual(await addonShown('med', 'claude-sdk/x', 'openai/y'), []);            // other provider -> hidden
+  assert.deepEqual(await addonShown('med', 'claude-sdk/x', 'local/qwen'), ['med']);     // local -> shown
+});
+
+test('addon: isSensitive or isKeepOnBox throwing hides the proposal', async () => {
+  const svc = make({
+    agents: async () => [{ name: 'med', model: 'claude-sdk/x' }],
+    isLead: () => false,
+    isSensitive: () => { throw new Error('x'); },
+  });
+  assert.equal(svc.addExternalOffer({ agent: 'med', from: 'claude-sdk/x', to: 'local/qwen', reason: 'r', source: 'addon:model-trial' }).ok, true);
+  assert.deepEqual(await svc.list(), []);
+
+  const svc2 = make({
+    agents: async () => [{ name: 'box-k', model: 'local/qwen' }],
+    isLead: () => false,
+    isSensitive: () => true,
+    isKeepOnBox: () => { throw new Error('x'); },
+  });
+  assert.equal(svc2.addExternalOffer({ agent: 'box-k', from: 'local/qwen', to: 'local/lm', reason: 'r', source: 'addon:model-trial' }).ok, true);
+  assert.deepEqual(await svc2.list(), []);
+});

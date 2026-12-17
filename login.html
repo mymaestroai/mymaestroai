@@ -189,8 +189,9 @@
     el.className = 'error' + (msg ? ' on' : '') + (kind ? ' ' + kind : '');
   }
 
-  // While My Maestro is away (restarting: no answer, or 503 { restarting }) every request here waits and goes again (1 s, 2 s, 4 s ...
-  // at most 10 s apart, no limit): the page says "Restarting… this takes a few seconds.", the pressed button says "Restarting…, one moment",
+  // While My Maestro is away (no answer, or 503 { restarting }) every request here waits and goes again (1 s, 2 s, 4 s ...
+  // at most 10 s apart, no limit): the page says "Restarting… this takes a few seconds." only when a reliable signal says so (a 502/503/504 answer),
+  // else "Can't reach your Maestro…" (RW.WORDS.unreachable); the pressed button says "Restarting…, one moment" or "Trying again…",
   // and nothing typed is lost (lib/ui-restart-wait.js).
   const RW = window.HubRestartWait || null;
   const bar = RW ? RW.makeBar(document) : null;
@@ -199,7 +200,7 @@
     if (bar) bar.hide();
     const l = $('loading');
     if (l && awayLoadingText !== null) { l.textContent = awayLoadingText; awayLoadingText = null; }
-    if (awayBtn) { if (awayBtn.textContent === RW.WORDS.retrying) awayBtn.textContent = awayBtnText; awayBtn = null; }
+    if (awayBtn) { if (RW.isAwayButtonWords(awayBtn.textContent)) awayBtn.textContent = awayBtnText; awayBtn = null; }
   }
   // o.noResend: a one-time request (sign-in, two-factor code, invite): after a network error (or a 502 / 504 from a proxy) it is NEVER sent again,
   // the server may have done it and only the answer was lost (afterNetworkError asks where things stand). A 503 { restarting } (not received) is still waited out and sent again.
@@ -207,12 +208,13 @@
     if (!RW) return fetch(url, init);
     return RW.retryFetch(url, init, {
       noResend: !!(o && o.noResend),
-      onAway() {
-        bar.show(RW.WORDS.restarting);
+      onProbe(info) {   // each failed try: the words follow what is known (restarting only from a reliable signal, else "Can't reach your Maestro…")
+        const words = RW.awayWords(info);
+        bar.show(words);
         const l = $('loading');
-        if (l && l.style.display !== 'none' && awayLoadingText === null) { awayLoadingText = l.textContent; l.textContent = RW.WORDS.restarting; }
-        const b = document.querySelector('form.on button.primary');
-        if (b && !awayBtn && b.disabled) { awayBtn = b; awayBtnText = b.textContent; b.textContent = RW.WORDS.retrying; }
+        if (l && l.style.display !== 'none') { if (awayLoadingText === null) awayLoadingText = l.textContent; l.textContent = words; }
+        const b = awayBtn || document.querySelector('form.on button.primary');
+        if (b && b.disabled) { if (!awayBtn) { awayBtn = b; awayBtnText = b.textContent; } b.textContent = RW.awayButtonWords(words); }
       },
       onBack: awayClear,
     });

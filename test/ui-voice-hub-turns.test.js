@@ -638,7 +638,7 @@ test('phone: the call\'s send is refused with a 409: the controller is told (the
     api: async () => ({ status, ok: status < 400, json: async () => ({}) }), zoneHeader: () => ({}), voiceTakeDictated: () => false, newFeed: () => ({}), bubbleLive: () => false, readStream: async () => {},
     addUserBubble: () => ({ remove() {} }), addAssistantBubble: () => ({ el: { remove() {}, classList: { add() {} } }, body: {} }), setTimeout: () => 0,
     voiceCall: null, stick: false, tzSentAt: 0, voiceAutoReadGen: 0 };
-  const f = scoped(mob, 'function voiceCallSend(vc, text, userEl) {', '// The words kept for the background work', Object.assign(base, {}), 'voiceCallSend');
+  const f = scoped(mob, 'function voiceCallSend(vc, text, userEl, token) {', '// The words kept for the background work', Object.assign(base, {}), 'voiceCallSend');
   const g = scoped(mob, 'async function sendMessage(fallback) {', '// ── Re-attach after a lost connection', base, 'sendMessage');
   base.sendMessage = g.sendMessage;
   const vc = { agent: 'bob', sendSeq: 0, expecting: false, call: { onReplyText() {} }, lastText: '' };
@@ -870,7 +870,7 @@ function deskSendEnv(sendImpl) {
   const timers = [], replies = [], input = { value: 'half' };
   const S = { call: { onReplyText: (t, d) => replies.push([t, d]) }, sendSeq: 0, expecting: false, own: new Map(), hub: new Map(), owner: new Set(), hubEnded: new Map(), agent: 'alice', chatId: 'c1' };
   const base = { document: { getElementById: () => input }, chats: { c1: { agent: 'alice', status: 'idle' } }, voiceCallS: S, voiceDisplayHook() {}, sendSoloMessage: sendImpl, setTimeout: (fn, ms) => { timers.push([fn, ms]); return timers.length; }, voiceLinkNetFail() {} };
-  const f = scoped(app, 'function voiceCallSend(chatId, text) {', '// The words kept for the background work', base, 'voiceCallSend');
+  const f = scoped(app, 'function voiceCallSend(chatId, text, token) {', '// The words kept for the background work', base, 'voiceCallSend');
   return { f, S, timers, replies, input };
 }
 test('r2-4 desktop: a rejected call send clears expecting at once and its 2.5 s release says nothing', async () => {
@@ -892,7 +892,7 @@ test('r2-4 phone: a rejected call send clears expecting at once and its 2.5 s re
   const timers = [], replies = [];
   const vc = { agent: 'bob', sendSeq: 0, expecting: false, lastText: '', call: { onReplyText: (t, d) => replies.push([t, d]) } };
   const base = { voiceCall: vc, stick: false, setTimeout: (fn) => { timers.push(fn); return timers.length; }, sendMessage: async (o) => { o.onSendResult(Object.assign(new Error('busy'), { refused: true })); } };
-  const f = scoped(mob, 'function voiceCallSend(vc, text, userEl) {', '// The words kept for the background work', base, 'voiceCallSend');
+  const f = scoped(mob, 'function voiceCallSend(vc, text, userEl, token) {', '// The words kept for the background work', base, 'voiceCallSend');
   await assert.rejects(f.voiceCallSend(vc, 'words'), /busy/);
   await tick();
   assert.strictEqual(vc.expecting, false);

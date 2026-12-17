@@ -1,4 +1,5 @@
 'use strict';
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
 // Detached jobs (run_job): the hub runs commands that outlive an agent's turn and wakes the
 // agent when they end. Runs with the setsid launcher so it works without a systemd user bus.
 const { describe, it, before, after } = require('node:test');
@@ -7,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { JobRunner, policyText, TOOL_SPECS, runTool, tailFile, MAX_RUNNING_PER_OWNER } = require('../lib/jobs');
+const { strip, hasMatchedMarkers } = require('./helpers/untrusted-strip');
 // jsonSchema / zodShape read the behaviour-change state (a gated parameter): from a throwaway install's copy, never the real data/
 const { makeIsolatedInstall } = require('./helpers/isolated-install');
 const ISO = makeIsolatedInstall('jobs-iso-');
@@ -70,7 +72,9 @@ describe('run_job: a job outlives the caller and the owner is woken with the res
     assert.equal(agent, 'trader'); assert.equal(withReply, false, 'no master to report to');
     assert.match(message, /^\[Job finished\] Job "hello" \(id [0-9a-f]{8}\), which you started at /);
     assert.match(message, /finished \(exit 0\) after \d+s/);
-    assert.match(message, /Output \(last 40 lines\):\n```\none\ntwo\nthree\n```/);
+    assert.ok(hasMatchedMarkers(message), 'the output tail is wrapped in untrusted-data markers with matching ids');
+    assert.match(message, /<untrusted-data id="[a-z2-7]{10}" source="job_output">\none\ntwo\nthree\n<\/untrusted-data id="[a-z2-7]{10}">/);
+    assert.match(strip(message), /Output \(last 40 lines\):\none\ntwo\nthree\n/);
     assert.match(message, /Full output: .*out\.log/);
     assert.match(message, /report to the user in this chat/);
     const st = r.runner.status(j.id, 'trader', { tailLines: 2 });
@@ -93,7 +97,8 @@ describe('run_job: a job outlives the caller and the owner is woken with the res
     assert.match(wake.message, /You ran this job for agent "trader"[\s\S]*AS YOUR REPORT TO trader[\s\S]*do not consult it yourself/);
     assert.equal(report.agent, 'trader'); assert.equal(report.withReply, false);
     assert.match(report.message, /^\[Job report\] Agent "auditor" ran job "audit-07 run" \(id [0-9a-f]{8}\) for you; it finished \(exit 0\) at /);
-    assert.match(report.message, /Here is auditor's report:\n\nVERDICT: fine/); assert.match(report.message, /Raw output: .*out\.log/);
+    assert.ok(hasMatchedMarkers(report.message), 'the reply is wrapped in untrusted-data markers with matching ids');
+    assert.match(strip(report.message), /Here is auditor's report:\n\nVERDICT: fine/); assert.match(report.message, /Raw output: .*out\.log/);
     const st = r.runner.status(j.id, 'trader');
     assert.ok(st.notifiedAt && st.replyAt && st.reportedAt, 'all three stamps set');
     assert.equal(st.id, j.id, 'the master can see it');
@@ -326,16 +331,18 @@ describe('run_job: hub wiring', () => {
     assert.match(src, /jobs\.TOOL_SPECS\.map\(spec => sdk\.tool\(spec\.name, spec\.description, jobs\.zodShape\(spec, z\)/, 'SDK MCP tools');
     assert.match(src, /temporalWorkers\.isVirtual\(agentName\) \? \[\] : jobs\.TOOL_SPECS/);
     assert.match(src, /'write_shared_memory', 'run_job', 'job_status', 'job_cancel', 'list_jobs'(, 'schedule_task', 'list_scheduled_tasks', 'cancel_scheduled_task')?\]/);
-    assert.match(src, /const jobsPolicyText = \(temporalWorkers\.isVirtual\(agentName\) \? '' : jobs\.policyText\(\)( \+ scheduledTasks\.policyText\(\))?\) \+ timeZoneLib\.policyText\(\);/);
+    assert.match(src, /const jobsPolicyText = \(temporalWorkers\.isVirtual\(agentName\) \? '' : jobs\.policyText\(\)( \+ scheduledTasks\.policyText\(\))?\) \+ timeZoneLib\.policyText\(\)( \+ \(ephemeral \? '' : allowancesPromptText\(agentName, await getAgents\(\)\)\))?;/);
     assert.match(src, /append: agentContext \+ workerPolicyText \+ jobsPolicyText \+/);
-    assert.match(src, /if \(!temporalWorkers\.isVirtual\(agentName\)\) systemPrompt \+= jobs\.policyText\(\)( \+ scheduledTasks\.policyText\(\))?;\n\s*systemPrompt \+= timeZoneLib\.policyText\(\);/);
+    assert.match(src, /if \(!temporalWorkers\.isVirtual\(agentName\)\) systemPrompt \+= jobs\.policyText\(\)( \+ scheduledTasks\.policyText\(\))?;\n(\s*try \{ systemPrompt \+= allowancesPromptText\([^\n]*\n)?\s*systemPrompt \+= timeZoneLib\.policyText\(\);/);
   });
   it('the wake-up is a real saved turn for the notified agent, and the runner starts with the server', () => {
     // hand-offs: a wake-up that is part of a hand-off runs at consult depth (test/hand-off-wiring.test.js)
-    assert.match(src, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
+    // resume-2: wakeCtx also carries expectModel (a resumed scheduled task; in process only, 409 when the model changed)
+    assert.match(src, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\), \.\.\.\(typeof meta\?\.expectModel === 'string' && meta\.expectModel \? \{ expectModel: meta\.expectModel \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
     assert.match(src, /notify: wakeAgent,\s*isAgentActive,/);
     // hand-offs: the reply callback goes through wakeAgent's once-only guard (test/hand-off-wiring.test.js runs it)
-    assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk\)/, 'the woken agent\'s reply is captured for the hand-back');
+    // resume-2: wakeAgent also passes { limit } as a third argument to the reply callback
+    assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk, \{ limit: planLimit\.limit\(\) \}\)/, 'the woken agent\'s reply is captured for the hand-back');
     assert.match(src, /consulted_by: coordinatorName \|\| undefined/, 'consultations carry the master');
     assert.equal((src.match(/consultedBy: consulted_by \|\| null/g) || []).length, 3, 'threaded to all three stream paths (gateway, Claude SDK, Codex CLI)');
     // member origin (test/member-origin.test.js): what a member's turn starts carries member

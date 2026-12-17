@@ -31,7 +31,8 @@ test('desktop: talks to every /api/files route with the owner and agent query th
   assert.ok(app.includes("filesApi(filesUrl('', { path: filesState.path }))"), 'GET /api/files list');
   assert.ok(app.includes("filesUrl('/upload'") && app.includes("xhr.open('POST', filesUrl('/upload', { path: dir, name: file.name, overwrite: overwrite ? '1' : '' }, agent))"), 'POST /api/files/upload with agent=');
   assert.ok(app.includes("filesUrl('/download', { path: filesJoin(filesState.path, e.name) })"), 'GET /api/files/download (agent= via the builder default)');
-  assert.ok(app.includes("filesApi(filesUrl('', { path: filesJoin(filesState.path, e.name) }), { method: 'DELETE' })"), 'DELETE /api/files');
+  // The delete URL is built before the confirm card opens (targetUrl), so the Files panel moving on cannot retarget it.
+  assert.ok(app.includes("const targetUrl = filesUrl('', { path: filesJoin(filesState.path, name) });") && app.includes("filesApi(targetUrl, { method: 'DELETE' })"), 'DELETE /api/files');
   assert.ok(app.includes("const body = filesState.agent ? { agent: filesState.agent } : {};"), 'JSON bodies carry agent');
   assert.ok(app.includes("filesApi('/api/files/mkdir', { json: { ...filesOwnerBody(), path: filesState.path, name: n } })"), 'POST /api/files/mkdir { owner, agent, path, name }');
   assert.ok(app.includes("filesApi('/api/files/rename', { json: { ...filesOwnerBody(), path: filesJoin(filesState.path, e.name), newName: n } })"), 'POST /api/files/rename { owner, agent, path, newName }');
@@ -39,7 +40,7 @@ test('desktop: talks to every /api/files route with the owner and agent query th
   assert.ok(app.includes('xhr.upload.onprogress'), 'upload progress');
   assert.ok(app.includes("if (!me || !me.isAdmin) return '';") && app.includes("v === 'infra' ? 'mine' : v"), 'members omit owner; admins pass the owner view with infra mapped to mine');
   assert.ok(app.includes("credentials: 'include'") && app.includes('xhr.withCredentials = true'), 'cookies carry the session');
-  assert.match(app, /if \(!confirm\(msg\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
+  assert.match(app, /if \(!await confirmCard\(msg, 'fileDelete', 'no', \{[^}]*\}\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
   assert.ok(app.includes("drop.addEventListener('drop'") && app.includes('filesUploadFiles(e.dataTransfer.files)'), 'drag-and-drop uploads into the current folder');
   assert.ok(app.includes('function humanSize('), 'human-readable sizes');
   assert.ok(app.includes('No files yet. Drop files here or use Upload.'), 'empty state');
@@ -91,14 +92,14 @@ test('mobile: a Files menu item for everyone opens a Files sheet with the same a
   assert.ok(mjs.includes("xhr.open('POST', filesUrl('/upload', { path: dir, name: file.name, overwrite: overwrite ? '1' : '' }, agent))"), '/api/files/upload with agent=');
   // Easier downloads: a file row's Download opens the Save / Share sheet (fetched with the app's own session), no longer a new window.
   assert.ok(/openDownloadSheet\(\{ url: filesUrl\('\/download', \{ path: rel \}\)/.test(mjs), '/api/files/download through the Save / Share sheet');
-  assert.ok(mjs.includes("filesApi(filesUrl('', { path: rel }), { method: 'DELETE' })"), 'DELETE /api/files');
+  assert.ok(mjs.includes("filesApi(filesUrl('', { path: delRel }), { method: 'DELETE' })") && mjs.includes('const delName = entry.name, delRel = rel;'), 'DELETE /api/files (path fixed before the confirm card opens)');
   assert.ok(mjs.includes("...(filesState.agent ? { agent: filesState.agent } : {})"), 'JSON bodies carry agent');
   assert.ok(mjs.includes("filesJson('/api/files/mkdir', { path: filesState.path, name: n })"));
   assert.ok(mjs.includes("filesJson('/api/files/rename', { path: rel, newName: n })"));
   assert.ok(mjs.includes("const agent = current || '';") && mjs.includes("if (agent !== filesState.agent) { filesState.agent = agent; filesState.path = ''; filesState.openRow = -1; }"), 'rooted on the open agent (current)');
   assert.ok(mjs.includes("if (!same && $('files-sheet')?.open) filesRefresh();"), 'opening another agent re-fetches the open sheet');
   assert.ok(mjs.includes("$('fs-title').textContent = `${root.label || 'Files'}${filesState.agent ? '' : ' (no chat open)'}`"), 'title is root.label, marked when no chat is open');
-  assert.match(mjs, /if \(!confirm\(q\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
+  assert.match(mjs, /if \(!await confirmCard\(q, 'fileDelete', 'no', \{[^}]*\}\)\) return;[\s\S]*?method: 'DELETE'/, 'delete asks first');
   assert.ok(mjs.includes('`[file: ${absPath}]`'), 'Use in chat inserts [file: <absPath>]');
   assert.ok(mjs.includes("if (!hubMe || !hubMe.isAdmin) return null;") && mjs.includes("v === 'infra' ? 'mine' : v"), 'owner query rules');
   assert.ok(mjs.includes("if ($('files-sheet').open) openFilesSheet('');"), 'owner switcher change re-fetches');

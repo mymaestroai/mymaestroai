@@ -47,7 +47,7 @@ function rig({ balance = 10n ** 18n, codeAt = {}, usdcOf = {}, quoteFails = fals
     readContract: async ({ functionName, args }) => functionName === 'decimals' ? 6 : functionName === 'balanceOf' ? (has(usdcOf, args[0]) ?? 0n) : functionName === 'allowance' ? 0n : 'USDC',
     waitForTransactionReceipt: async ({ hash }) => ({ status: 'success', gasUsed: 120_000n, transactionHash: hash }),
   };
-  const clientFactory = () => ({ public: pub, walletFor: () => ({ sendTransaction: async tx => { sent.push(tx); return '0x' + String(sent.length).padStart(64, 'a'); } }) });
+  const clientFactory = () => ({ public: pub, walletFor: () => (() => { let last; return { prepareTransactionRequest: async req => { last = req; return { ...req, nonce: 1, chainId: 8453, type: 'eip1559' }; }, signTransaction: async () => '0x' + (sent.length + 1).toString(16).padStart(64, '0'), sendRawTransaction: async () => { sent.push(last); return '0x'; } }; })() });
   const fetchImpl = async (url) => {
     state.quotes++; if (quoteFails) throw new Error('Kyber down');
     const sp = new URL(url).searchParams;

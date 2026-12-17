@@ -62,6 +62,7 @@ function desk(over = {}) {
       return res(200, {});
     },
     confirm: (m) => { ctx.confirms.push(m); return over.confirm !== false; },
+    confirmCard: (m) => { ctx.confirms.push(m); return over.confirm !== false; },   // the page's in-page question (lib/ui-confirm.js) replaced window.confirm
     alert: (m) => ctx.alerts.push(m),
     startSoloChat: (n) => ctx.started.push(n),
     loadAgents: async () => { ctx.agentLoads++; },
@@ -83,7 +84,7 @@ test('offer card: an admin sees it in the lead\'s chat only, headed by the lead\
   w.api.teamSetupApply({ offer: 'pending', lead: LEAD, setups: [] });
   const h = w.slots.c1.innerHTML;
   assert.match(h, /<h3>Lead has a suggestion<\/h3>/);
-  assert.ok(h.includes('Lead can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.'));
+  assert.ok(h.includes('Lead can propose who reports to whom among your existing agents, for the Teams tab. This creates no new agents, and nothing changes in how your agents work unless you approve it.'));
   for (const [choice, label] of [['show', 'Show me the proposal'], ['not_now', 'Not now'], ['never', "Don't ask again"]]) {
     assert.ok(h.includes(`data-team-offer="${choice}"><strong>${label}</strong>`), label);
   }
@@ -303,7 +304,7 @@ function phone(over = {}) {
     store: {}, localStorage: { getItem: (k) => (k in env.store ? env.store[k] : null), setItem: (k, v) => { env.store[k] = String(v); } },
     live: over.live || {}, current: over.current === undefined ? 'lead' : over.current, screen: over.screen || 'chat',
     $: (id) => (id === 'team-offer-slot' ? slot : null), displayName: (n) => (n === 'atlas' ? 'Atlas' : n === 'studio' ? 'Studio' : n),
-    toasts: [], toast: (m) => env.toasts.push(m), confirms: [], confirm: (m) => { env.confirms.push(m); return over.confirm !== false; },
+    toasts: [], toast: (m) => env.toasts.push(m), confirms: [], confirm: (m) => { env.confirms.push(m); return over.confirm !== false; }, confirmCard: (m) => { env.confirms.push(m); return over.confirm !== false; },
     navigated: [], navigate: (...a) => env.navigated.push(a), renders: 0, renderAgents: () => { env.renders++; }, agentLoads: 0, loadAgents: async () => { env.agentLoads++; },
     statusSets: [], setLive: (n, p) => { env.statusSets.push([n, p]); },
     teamsView: () => 'teams', setTimeout: (f) => { env.timers.push(f); return env.timers.length; }, timers: [],
@@ -325,7 +326,7 @@ test('phone: the offer card shows in the lead\'s chat for an admin, with the lea
   w.api.teamSetupApply({ offer: 'pending', lead: LEAD, setups: [] });
   const h = w.slot.innerHTML;
   assert.ok(h.includes('Lead has a suggestion'));
-  assert.ok(h.includes('Lead can look at how your agents already work together and suggest teams for the Teams tab. Nothing changes in how your agents work unless you approve a team.'));
+  assert.ok(h.includes('Lead can propose who reports to whom among your existing agents, for the Teams tab. This creates no new agents, and nothing changes in how your agents work unless you approve it.'));
   for (const [choice, label] of [['show', 'Show me the proposal'], ['not_now', 'Not now'], ['never', "Don't ask again"]]) assert.ok(h.includes(`data-team-offer="${choice}"><strong>${label}</strong>`), label);
   assert.strictEqual(w.slot.hidden, false);
   assert.match(phone({ leadDisplay: 'Sam' }).env.esc('x') && (() => { const p = phone({ leadDisplay: 'Sam' }); p.api.teamSetupApply({ offer: 'pending', lead: { name: 'lead', display: 'Sam' }, setups: [] }); return p.slot.innerHTML; })(), /Sam has a suggestion/);
@@ -539,24 +540,24 @@ test('the line and list styles: one line (nowrap, ellipsis), no hover rules, no 
 test('phone tight mode: the offer card is its one-line title with a tap to open; opening shows the card and the answers still work; leaving tight closes it again', async () => {
   const w = phone({ routes: { 'POST /api/team-setup/offer': res(200, { offer: 'not_now', lead: LEAD }) } });
   w.api.teamSetupApply({ offer: 'pending', lead: LEAD, setups: [] });
-  assert.ok(w.slot.innerHTML.includes('Nothing changes in how your agents work'), 'normal: the full card');
+  assert.ok(w.slot.innerHTML.includes('This creates no new agents, and nothing changes in how your agents work'), 'normal: the full card');
   w.api.teamSetupTight(true);
   let h = w.slot.innerHTML;
   assert.ok(h.includes('Lead has a suggestion') && h.includes('data-team-offer-expand'), 'tight: the title and the tap target');
-  assert.ok(!h.includes('data-team-offer="') && !h.includes('Nothing changes'), 'tight: no answers, no sentence');
+  assert.ok(!h.includes('data-team-offer="') && !h.includes('creates no new agents'), 'tight: no answers, no sentence');
   assert.strictEqual(h.split('<div class="question').length - 1, 1, 'one card');
   // wire the real click handler on the phone's slot and open the card
   let handler; w.slot.addEventListener = (ev, f) => { handler = f; }; w.api.teamSetupWire();
   handler({ preventDefault() {}, target: { closest: (q) => (q === '[data-team-offer-expand]' ? {} : null) } });
   h = w.slot.innerHTML;
-  assert.ok(h.includes('data-team-offer="show"') && h.includes('Nothing changes'), 'opened: the card and its answers');
+  assert.ok(h.includes('data-team-offer="show"') && h.includes('creates no new agents'), 'opened: the card and its answers');
   handler({ preventDefault() {}, target: { closest: (q) => (q === '[data-team-offer]' ? { dataset: { teamOffer: 'not_now' } } : null) } });
   await settle();
   assert.strictEqual(w.calls.filter((c) => c.method === 'POST' && c.url === '/api/team-setup/offer').length, 1, 'an answer works in tight mode');
   const w2 = phone();
   w2.api.teamSetupApply({ offer: 'pending', lead: LEAD, setups: [] });
   w2.api.teamSetupTight(true); w2.api.teamSetupTight(false);
-  assert.ok(w2.slot.innerHTML.includes('Nothing changes'), 'leaving tight mode brings the full card back');
+  assert.ok(w2.slot.innerHTML.includes('creates no new agents'), 'leaving tight mode brings the full card back');
 });
 test('phone tight mode: the Undo line stays one line and its list stays closed', () => {
   const w = phone();

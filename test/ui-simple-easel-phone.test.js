@@ -157,9 +157,9 @@ function stopHarness({ own = false, origin = null, hub = true, prog = false, bus
   const layers = [];
   const dialogGuard = { open: (el, opts) => { layers.push({ el, close: opts && opts.close }); return {}; }, closed: (el) => { const i = layers.findIndex((l) => l.el === el); if (i >= 0) layers.splice(i, 1); } };
   const openTurns = open || {};
-  const f = new Function('current0', 'ownTurnFor', 'stopOwnTurn0', 'currentTurnOrigin', 'isBusy', 'chatViewTaskTitle', 'displayName', 'document', 'api', 'toast', 'setLive', 'paintStatus', 'paintChatStatus', 'confirm', 'voiceStopPlayback', 'dialogGuard', 'openTurns', 'monoNow', 'live',
+  const f = new Function('current0', 'ownTurnFor', 'stopOwnTurn0', 'currentTurnOrigin', 'isBusy', 'chatViewTaskTitle', 'displayName', 'document', 'api', 'toast', 'setLive', 'paintStatus', 'paintChatStatus', 'confirmCard', 'voiceStopPlayback', 'dialogGuard', 'openTurns', 'monoNow', 'live', 'recLine',
     `let current = current0; const stopOwnTurn = stopOwnTurn0; ${src}; ${cut('const stopFetched = {};', 'function markUnread(')}; return { busyStopPress, stopRemoteTurn };`)(
-    'forge', () => own, (a) => calls.push(['own', a]), () => o, () => busy, V.chatViewTaskTitle, nameOf, document, api, (t) => toasts.push(t), () => {}, () => {}, () => {}, () => { calls.push('window.confirm'); return true; }, () => {}, dialogGuard, openTurns, () => 5000, {});
+    'forge', () => own, (a) => calls.push(['own', a]), () => o, () => busy, V.chatViewTaskTitle, nameOf, document, api, (t) => toasts.push(t), () => {}, () => {}, () => {}, () => { calls.push('window.confirm'); return true; }, () => {}, dialogGuard, openTurns, () => 5000, {}, () => null);   // confirmCard stands for the header's question; recLine (the recommendation line) has its own test
   const click = async (id) => { const el = parts[`#${id}`]; for (const h of handlers.click || []) await h({ target: { closest: () => el } }); };
   const key = async (t) => { for (const h of handlers[t] || []) await h({ preventDefault() {} }); };
   return { f, calls, toasts, parts, dialog, click, key, focused: () => focused, opened: () => opened, handlers, layers };

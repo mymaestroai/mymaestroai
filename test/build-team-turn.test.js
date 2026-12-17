@@ -107,7 +107,9 @@ test('an agent\'s own ask_user input never makes a checklist (nor adminOnly / fo
   // updated on purpose (confirm-card context): both paths go through runAgentAskUser (the reason check), which strips with agentAskArgs
   assert.match(src, /handler: \(args\) => runAgentAskUser\(agentName, sseRes, args, \{ consultationDepth, signal \}\)/);
   // changed on purpose (confirm-card polish): the agent's own question also says onNoAnswer 'carry-on' (set after the strip)
-  assert.match(src, /function runAgentAskUser[\s\S]{0,900}return runAskUser\(agentName, sseRes, own\(\), opts\);\n\}/);
+  // changed on purpose (recommend cards): the card is own() plus the agent's recommendation, still after the strip
+  assert.match(src, /function runAgentAskUser[\s\S]{0,1400}return runAskUser\(agentName, sseRes, ownCard\(\), opts\);\n\}/);
+  assert.match(src, /const ownCard = \(\) => \(\{ \.\.\.own\(\), recommend: /);
   assert.match(src, /const own = \(\) => \(\{ \.\.\.agentAskArgs\(args\), onNoAnswer: 'carry-on' \}\);/);
 });
 

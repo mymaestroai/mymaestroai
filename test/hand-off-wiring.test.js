@@ -74,13 +74,14 @@ test('hand-off authorization is checked when any of the registered tool handlers
 test('the target\'s turns: consult depth (a consultation\'s tool exclusions) with origin.handOff and never consulted_by; workers and consults stay open to it', () => {
   const factory = SDK.slice(SDK.indexOf('function getHandOffRunner() {'), SDK.indexOf("voiceCall.registerProducer('hand_off'"));
   assert.match(factory, /const ho = \{ kind: 'hand_off', from: origin\.from, handOff: origin\.handOffId, label: origin\.label, \.\.\.\(origin\.member \? \{ member: true \} : \{\}\) \};/);
-  assert.match(factory, /return startHubTurn\(agent, message, \{ origin: ho, body: \{ consultation_depth: 1 \} \}\);/);
+  assert.match(factory, /return startHubTurn\(agent, message, \{ origin: ho, body: \{ consultation_depth: 1 \}, expectModel \}\);/);
   assert.doesNotMatch(factory, /consulted_by/);
   assert.match(factory, /deliver: \(agent, message, meta\) => wakeAgent\(agent, message, null, \{\n\s+kind: 'hand_off_report', from: meta\.from, handOffReport: meta\.handOffId,/);
   assert.match(factory, /holds: \(agent, r\) => voiceCall\.holds\(agent, \{ id: `hand_off:\$\{r\.id\}:\$\{r\.state\}`, kind: 'hand_off',/);
   // a continuation's wake-up (its schedule_task or job notice) is the hand-off's turn too
   assert.match(SDK, /const handOff = typeof meta\?\.handOff === 'string' && \/\^ho-\[0-9a-f\]\{8\}\$\/\.test\(meta\.handOff\) \? meta\.handOff : null;/);
-  assert.match(SDK, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
+  // resume-2: wakeCtx also carries expectModel (a resumed scheduled task; in process only, 409 when the model changed)
+  assert.match(SDK, /const wakeCtx = \{ \.\.\.\(ownerReport \? \{ ownerReport \} : \{\}\), \.\.\.\(meta\?\.answersPerson === true \? \{ hubAnswersPerson: true \} : \{\}\), \.\.\.\(typeof meta\?\.expectModel === 'string' && meta\.expectModel \? \{ expectModel: meta\.expectModel \} : \{\}\) \};\n\s+handleChatStream\(\{ agent: agentName, message, origin, exclude_tools: meta\?\.exclude_tools, \.\.\.\(handOff \? \{ consultation_depth: 1 \} : \{\}\) \}, sink, Object\.keys\(wakeCtx\)\.length \? wakeCtx : undefined\)/);
   assert.match(SDK, /if \(handOff && admitted\) handOffHook\('ended', handOff, chunks\.join\(''\), agentName\);/);
   assert.match(SDK, /admitted = true; if \(handOff\) handOffHook\('started', handOff, null, agentName\);/);
   // review r1: a continuation of a hand-off that is over, or not this agent's, is stopped
@@ -89,8 +90,9 @@ test('the target\'s turns: consult depth (a consultation\'s tool exclusions) wit
   assert.match(SDK, /if \(turnOrigin && typeof turnOrigin\.handOff === 'string' && \/\^ho-\[0-9a-f\]\{8\}\$\/\.test\(turnOrigin\.handOff\)\) \{ handOffTurnAgents\.set\(agent, turnOrigin\.handOff\); handOffMarked = turnOrigin\.handOff; \}/);
   assert.match(SDK, /if \(handOffMarked && handOffTurnAgents\.get\(agent\) === handOffMarked\) handOffTurnAgents\.delete\(agent\);/);
   // the gateway's depth guard lets a hand-off turn use workers and consult (it is the target's own work)
-  assert.match(SDK, /if \(consultationDepth >= 1 && !handOffOfTurn\(agentName\)\) return '\[BLOCKED\] Workers cannot spawn further workers/);
-  assert.match(SDK, /if \(consultationDepth >= 1 && !handOffOfTurn\(agentName\)\) \{\n\s+return '\[BLOCKED\] Cannot consult another agent/);
+  assert.match(SDK, /const spawnRefusal = spawnDepthRefusal\(\{ depth: consultationDepth, handOff: !!handOffOfTurn\(agentName\) \}\);\n\s+if \(spawnRefusal\) return spawnRefusal;/);
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'consult-depth.js'), 'utf8'), /depth >= 1 && !handOff \? SPAWN_REFUSAL : ''/);
+  assert.equal((SDK.match(/consultDepthRefusal\(\{ depth: consultationDepth, handOff: !!handOffOfTurn\(agentName\), input: consultArgs \}\)/g) || []).length, 2, 'both consult_agent handlers apply the depth rule with the turn\'s hand-off');
   // schedule_task and run_job carry the turn's hand-off from the hub's context, on both paths
   assert.equal((SDK.match(/\{ consultedBy, member: isMemberTurn\(agentName\), handOff: handOffOfTurn\(agentName\) \}/g) || []).length, 4);
   // origin is a hub-only field: no request can set handOff itself
@@ -146,7 +148,7 @@ test('the hub starts the runner at start-up (a hand-off whose turn died is repor
   const server = read('server.js');
   assert.match(server, /try \{ require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.start\(\); \} catch \(e\) \{ console\.error\('\[hand-offs\] could not start:'/);
   assert.match(server, /const handOffs = await require\('\.\/lib\/sdk-chat'\)\.getHandOffRunner\(\)\.listShown\(name, \{ includeDone: false, withStatus: false \}\);/);   // review r2
-  assert.match(read('lib/hand-offs.js'), /r\.report = \{ kind: 'interrupted', state: 'pending', attempts: 0, deliveredAt: null \};\n\s+\/\/ its scheduled continuations[^\n]*\n\s+try \{ this\.cancelContinuations\(r\.id\); \}/);
+  assert.match(read('lib/hand-offs.js'), /r\.report = \{ kind: 'interrupted', state: 'pending', attempts: 0, deliveredAt: null \};\n(?:\s+if \(!r\.endNotified[^\n]*r\.report\.line =[^\n]*\n)?\s+\/\/ its scheduled continuations[^\n]*\n\s+try \{ this\.cancelContinuations\(r\.id\); \}/);
 });
 
 test('long waits: recorded only for a primary agent on its own turn past the setting, never a lead, a worker or a temporary one; both tools on both paths', () => {
@@ -230,6 +232,9 @@ test('wakeAgent: the reply callback runs once, even when it throws (the real fun
     const ctx = {
       console: { log() {}, error: (...x) => errors.push(x.join(' ')) },
       Promise,
+      // resume-2: wakeAgent notes the plan usage limit through the module-level planLimitLib / providerPacing (no require() in its body)
+      planLimitLib: { createLimitTracker: () => ({ note() {}, limit: () => null }) },
+      providerPacing: { classify() {} },
       getHandOffRunner: () => ({ mayContinue: async () => true }),
       handOffHook: () => {},
       // a turn that is admitted, streams one chunk and ends

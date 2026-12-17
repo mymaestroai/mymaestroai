@@ -60,7 +60,8 @@ test('manifest: member-worker-models is page-only, every other entry may be swit
   for (const e of m) assert.equal(typeof e.leadMay, 'boolean', `${e.id} has leadMay`);
   assert.equal(m.find((e) => e.id === 'member-worker-models').leadMay, false);
   // research-own-work starts runs that spend the plan allowance or budget without a yes, so (like a spending limit) only the owner switches it, on the page.
-  assert.deepEqual(m.filter((e) => !e.leadMay).map((e) => e.id), ['member-worker-models', 'research-own-work']);
+  // command-check-by-action changes what the command checker (the permissions code) refuses: security, so only the owner switches it.
+  assert.deepEqual(m.filter((e) => !e.leadMay).map((e) => e.id), ['member-worker-models', 'research-own-work', 'command-check-by-action']);
 });
 
 test('a page-only entry is refused before any question, and nothing is written', async (t) => {
@@ -224,7 +225,7 @@ test('sdk-chat: behaviour_change is offered only with connector_access (the lead
   // updated on purpose (confirm-card context): the card also carries its kind and the agent's reason
   // changed on purpose (confirm-card polish): choices only (allow_skip false, choicesOnly) before adminOnly
   // changed on purpose (confirm-card polish 2): the safe answer first, and the card names the go-ahead (yesLabel)
-  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \['Leave as is', yesLabel\], yesLabel, header: 'Changes to how agents behave', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about \}/);
+  assert.match(body, /runAskUser\(agentName, sseRes, \{ question, options: \['Leave as is', yesLabel\], yesLabel, header: 'Changes to how agents behave', allow_skip: false, choicesOnly: true, adminOnly: true, kind: 'behaviour_change', reason: args && args\.reason, reasonFrom: 'agent', about, recommend: behaviourRecommend\(sw, args, yesLabel\) \}/);   // updated on purpose (recommend cards): the card carries the recommendation
   // updated on purpose (Easel S4/S5): the card carries what the change is, from the switch's own catalogue (never the agent's input),
   // and the question names the lead by its display name
   assert.match(body, /const ab = sw\.aboutOf\(args && args\.id\);/);

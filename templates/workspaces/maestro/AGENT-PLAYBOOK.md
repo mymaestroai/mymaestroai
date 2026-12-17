@@ -62,7 +62,7 @@ Sum it up in four or five short lines (name, job, character and voice, model, wh
 
 ## Step 7 — Write the files and create it
 
-Write each file in full, then call create_agent with: name, model, category, display (the name shown in the list), icon, blurb (one line, up to 120 characters: what it does), soul_md, identity_md, user_md, tools_md, records, and for_user when it is for someone else's sign-in. The files are saved as you wrote them. Use the skeletons below and fill in every part; leave out a section only when it truly doesn't apply. For a straightforward agent, "Who you are" is a sentence or two of plain manner and "How you speak" is short.
+Write each file in full, then call create_agent with: name, model, category, display (the name shown in the list), icon, blurb (one line, up to 120 characters: what it does), soul_md, identity_md, user_md, tools_md, records, and for_user when it is for someone else's sign-in. The files are saved as you wrote them. When you create an agent that works for another agent, pass reports_to with that agent's name, so it is attached from the start. Use the skeletons below and fill in every part; leave out a section only when it truly doesn't apply. For a straightforward agent, "Who you are" is a sentence or two of plain manner and "How you speak" is short.
 
 ### IDENTITY.md
 

@@ -157,7 +157,7 @@ test('server side: display refuses markup, icon is one grapheme, blurb is stripp
   assert.strictEqual(agents.cleanText('<b>hi</b> & "x" `y` \u0000z', 200), 'bhi/b  x y z');
   assert.strictEqual(agents.cleanText('a'.repeat(300), 200).length, 200);
   const src = read('lib/agents.js');
-  assert.match(src, /const v = validateDisplayName\(display\);\s*if \(!v\.ok\) return \{ success: false, error: v\.error \};/, 'setAgentDisplay validates');
+  assert.match(src, /const v = checkShownName\(agentName, display, agents\);\s*if \(!v\.ok\) return \{ success: false, error: v\.error \};/, 'setAgentDisplay validates with checkShownName');
   assert.match(src, /const v = validateIcon\(icon\);\s*if \(!v\.ok\) return \{ success: false, error: v\.error \};/, 'setAgentIcon validates');
   assert.match(src, /key === 'blurb'\) \{\s*const b = cleanText\(value, BLURB_MAX\);/, 'PATCH blurb is cleaned');
   assert.match(src, /blurb: typeof a\.blurb === 'string' \? a\.blurb\.slice\(0, BLURB_MAX\)/);

@@ -344,7 +344,7 @@ test('hand-off records: reportToOwner and ownerPersonKey are kept on the saved r
   assert.equal('ownerPersonKey' in env.h.get(plain.id), false);
   // restart: the running one comes back interrupted, and its report still carries the flag
   await env.h.tick();
-  const after = hoSetup({ dataDir: env.dataDir, files: env.files, filesFolderFor: env.opts.filesFolderFor });
+  const after = hoSetup({ dataDir: env.dataDir, files: env.files, filesFolderFor: env.opts.filesFolderFor, autoResume: () => false });
   assert.equal(after.h.get(v.id).reportToOwner, true, 'on the record after a restart');
   after.h.start();
   await after.h.tick();
@@ -1480,7 +1480,8 @@ test('restart (B): wakeAgent hands the reply callback ok false for a stopped tur
   assert.deepEqual(seen, [false, true]);
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(src, /if \(res && typeof res\.hubTurnEnded === 'function'\) \{ try \{ res\.hubTurnEnded\(!turnError && !stopped\);/);
-  assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk\)/);
+  // resume-2: wakeAgent also passes { limit } (the plan's usage limit this turn hit) as a third argument; ok is still admitted && turnEndedOk
+  assert.match(src, /reply\(chunks\.join\(''\), admitted && turnEndedOk, \{ limit: planLimit\.limit\(\) \}\)/);
   setTestStreamer(null);
 });
 

@@ -39,7 +39,7 @@ const ROWS = [
   ['lib/wallet/hyperliquid.js', ["is the hub's own agent name", "the hub\\'s own agent key", 'this hub only trades isolated'], ["your Maestro's own agent name", "your Maestro\\'s own agent key", 'your Maestro only trades isolated']],
   ['lib/wallet/service.js', ['but the hub sent nothing'], ['but your Maestro sent nothing']],
   ['lib/wallet/keystore.js', ['The hub owner must unlock'], ['The owner must unlock it from the Wallet panel']],
-  ['lib/auth.js', ["'not a hub token'", 'from the hub machine only'], ["'not a Maestro token'", 'from the computer your Maestro runs on only']],
+  ['lib/auth.js', ["'not a hub token'", 'from the hub machine only'], ["'not a Maestro token'", 'only on the computer your Maestro runs on, at localhost or 127.0.0.1']],
   ['lib/backup/create.js', ["Give the hub\\'s user access", 'run the hub as a user'], ['Give the user your Maestro runs as access to Docker', 'run your Maestro as a user']],
   ['lib/voice/manifest.js', ['or empty for the hub default'], ["or empty for your Maestro's default"]],
   ['lib/settings-journal.js', ['file changed outside the hub'], ['file changed outside your Maestro']],

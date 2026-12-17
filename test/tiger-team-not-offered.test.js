@@ -89,6 +89,7 @@ function buildTools({ tigerTeam = false } = {}) {
     isMemberTurn: () => false, resolveVirtualAgent: () => null, isLeadAgent: () => false, getAgents: async () => [],
     normalizeMaxRounds: v => v, sendSSE: (...a) => { sent.push(a); return true; }, makeChunk: (...a) => a,
     ttOffered: offeredMod.offered,
+    browserToolsLib: { getBrowserTools: () => ({ prepare: async () => false, offered: () => false }), TOOLS: [] }, isNetTurnName: () => false,   // buildAllTools now asks the sealed browser's gate (lib/browser-tools): not granted here
   };
   vm.createContext(ctx);
   vm.runInContext(sdk.slice(start, end) + '\nthis.buildAllTools = buildAllTools;', ctx);

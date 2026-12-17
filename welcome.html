@@ -7,6 +7,8 @@
 <title>Welcome — My Maestro AI</title>
 <script src="/ui-looks.js"></script>
 <script src="/ui-twofactor.js"></script>
+<script src="/ui-recommend.js"></script>
+<script src="/ui-confirm.js"></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --bg-soft: #1B1F29;
@@ -228,7 +230,6 @@
   <!-- Step 1b: two-factor -->
   <section id="s-totp">
     <h2>Protect it with two-factor</h2>
-    <span class="tf-badge" id="tf-recommended"></span>
     <p class="sub" id="tf-offer"></p>
     <p class="sub">Open an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or similar), add an account, and scan this code. From now on, signing in also needs the six-digit code the app shows.</p>
     <div class="qr"><div class="box" id="qr"></div><div style="flex:1;min-width:200px"><div class="hint">Can't scan? Type this key into the app instead:</div><div class="secret" id="secret"></div></div></div>
@@ -574,22 +575,24 @@
     for (const id of DRAFT_IDS) if (typeof d[id] === 'string' && $(id) && !$(id).value) $(id).value = d[id];
     document.addEventListener('input', (e) => { if (DRAFT_IDS.includes(e.target && e.target.id)) { try { const o = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || '{}') || {}; o[e.target.id] = e.target.value; sessionStorage.setItem(DRAFT_KEY, JSON.stringify(o)); } catch { /* not kept */ } } });
   } catch { /* storage off: the page keeps them in memory */ }
-  function awayPaint() {
-    hubUpdateShow(HUB_UPDATE_WORDS.restarting);
+  function awayPaint(info) {   // each failed try: restarting only from a reliable signal (RW.awayWords), else the "Can't reach your Maestro…" words
+    const words = RW ? RW.awayWords(info) : HUB_UPDATE_WORDS.restarting;
+    hubUpdateShow(words);
     const l = $('loading');
-    if (l && !l.hidden && awayLoadingText === null) { awayLoadingText = l.textContent; l.textContent = HUB_UPDATE_WORDS.restarting; }
-    const b = lastPressed;   // (a button that disables itself loses the focus: the last pressed one is remembered)
-    if (!awayButton && b && b.isConnected && b.textContent !== 'Restarting…, one moment') { awayButton = b; awayButtonText = b.textContent; b.textContent = 'Restarting…, one moment'; }
+    if (l && !l.hidden) { if (awayLoadingText === null) awayLoadingText = l.textContent; l.textContent = words; }
+    const buttonWords = words === HUB_UPDATE_WORDS.restarting ? 'Restarting…, one moment' : 'Trying again…';
+    const b = awayButton || lastPressed;   // (a button that disables itself loses the focus: the last pressed one is remembered)
+    if (b && b.isConnected) { if (!awayButton) { awayButton = b; awayButtonText = b.textContent; } b.textContent = buttonWords; }
   }
   function awayBack() {
     hubUpdateHide();
     const l = $('loading');
     if (l && awayLoadingText !== null) { if (!l.hidden) l.textContent = awayLoadingText; awayLoadingText = null; }
-    if (awayButton) { if (awayButton.textContent === 'Restarting…, one moment') awayButton.textContent = awayButtonText; awayButton = null; }
+    if (awayButton) { if (awayButton.textContent === 'Restarting…, one moment' || awayButton.textContent === 'Trying again…') awayButton.textContent = awayButtonText; awayButton = null; }
   }
   function retryFetchHub(url, init, o = {}) {
     if (!RW) return fetch(url, init);
-    return RW.retryFetch(url, init, { noResend: !!o.noResend, parseJson: !!o.parseJson, onAway: awayPaint, onBack: awayBack });
+    return RW.retryFetch(url, init, { noResend: !!o.noResend, parseJson: !!o.parseJson, onProbe: awayPaint, onBack: awayBack });
   }
   // A one-time request (account, two-factor code) ended without a usable answer: the server may have done it. Wait until My Maestro answers
   // (the state read is retried with the Restarting bar), then ask where things stand. Never sends the request again.
@@ -601,7 +604,7 @@
   // ── The update bar (same words as the other pages): the hub updates a client by itself ("hub_update") ──
   // This page never reloads for it, so nothing typed here is lost: after "restarting" the bar waits (GET /api/health every
   // 3 s) for a NEW boot id and then goes. Before an account exists the event stream may refuse this page; it is tried again later.
-  const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.' };
+  const HUB_UPDATE_WORDS = { claude: "Updating your Maestro's Claude client…", codex: 'Updating the ChatGPT client…', restarting: 'Restarting… this takes a few seconds.', unreachable: "Can't reach your Maestro. Check this device's connection (Wi-Fi, mobile data or Tailscale). Trying again…" };
   let hubUpdateBarEl = null, hubUpdatePoll = null, hubBoot = null;
   function hubUpdateShow(text) {
     if (!hubUpdateBarEl) {
@@ -636,7 +639,7 @@
   function hubUpdateOnEvent(ev) {
     if (!ev) return;
     if (ev.phase === 'updating') hubUpdateShow(ev.what === 'codex' ? HUB_UPDATE_WORDS.codex : HUB_UPDATE_WORDS.claude);
-    else if (ev.phase === 'restarting') { hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
+    else if (ev.phase === 'restarting') { if (window.HubRestartWait) window.HubRestartWait.noteRestartAnnounced(); hubUpdateShow(HUB_UPDATE_WORDS.restarting); hubUpdateWaitForBoot(); }
     else if (ev.phase === 'done' || ev.phase === 'failed') { if (!hubUpdatePoll) hubUpdateHide(); }
   }
   // The event stream broke (My Maestro is restarting or gone): the shared away watcher shows "Restarting… this takes a few seconds."
@@ -659,6 +662,21 @@
     source.onerror = () => { welcomeAwayCheck(); if (source.readyState === EventSource.CLOSED && ++hubUpdateTries < 10) setTimeout(hubUpdateListen, 30000); };   // refused (no sign-in yet): later again; an open stream reconnects by itself
   }
   hubUpdateListen();
+  // The recommendation line of a decision step (lib/ui-recommend.js; the words are hubRecommend.DEFAULTS[key], the same as on every page):
+  // the line goes just before `anchor`, the button whose text is `choice` (one of `buttons`) is marked. choice null: "No recommendation given".
+  // `label` (optional) is the longer words shown in the line when the button's own text is short.
+  function recLineBefore(anchor, key, choice, buttons, id, label) {
+    if (!anchor || !anchor.parentNode || typeof hubRecommend === 'undefined') return null;
+    const old = document.getElementById(id);
+    if (old) old.remove();
+    const w = hubRecommend.DEFAULTS[key];
+    const rec = choice ? { choice, label: label || choice, why: typeof w === 'string' ? w : (w && w.why) || '' } : null;
+    const line = hubRecommend.el(rec, document);
+    line.id = id;
+    anchor.parentNode.insertBefore(line, anchor);
+    hubRecommend.mark((buttons || []).filter(Boolean), rec);
+    return line;
+  }
   function show(id, step) {
     $('loading').hidden = true;
     document.querySelectorAll('section').forEach(s => s.classList.toggle('on', s.id === id));
@@ -729,9 +747,24 @@
     if (res && res.status === 200) return true;
     return !(await settledAfterResend(res, 'POST', '/api/welcome/finish'));
   }
+  // One guard for Skip and Start: set before the first await, so neither can run while the other (or itself) is going.
+  let finishing = false;
+  function setFinishing(on) {
+    finishing = on;
+    document.querySelectorAll('[data-skip]').forEach(x => { x.disabled = on; });
+    const h = $('hello'); if (h) h.disabled = on;
+  }
   document.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-skip]'); if (!b) return;
-    b.disabled = true; if (await finishSetup('skip')) location.href = '/';
+    if (finishing) return;
+    // Every Skip button and Start go off while this runs, so a double click cannot create the team twice or start the interview.
+    setFinishing(true);
+    // Skip honours the team choice like Start: create the team (box ticked) or record the skip, then finish. A failure never blocks the owner.
+    let teamOutcome = 'failed';
+    try { teamOutcome = await setUpTeam(); } catch { try { $('team-result').textContent = 'The team could not be set up just now.'; renderTeam(); } catch { /* the app opens anyway */ } }
+    // A changed plan is never accepted without a look: stay here, the new plan is shown; a second press creates it.
+    if (teamOutcome === 'changed') { holdChangedTeam(); setFinishing(false); return; }
+    if (await finishSetup('skip')) location.href = '/'; else setFinishing(false);
   });
   // Back from the page where a restored tab left off (Back button after Claude's sign-in replaced this page): ask the
   // hub where setup stands instead of showing what this tab last drew.
@@ -943,8 +976,14 @@
   $('codes-ok').addEventListener('change', () => { $('codes-go').disabled = !$('codes-ok').checked; });
   // Skip for now: the one shared warning (every word from hubTwoFactor.TEXT), then the same next step as after the recovery codes.
   const TF = window.hubTwoFactor;
-  $('tf-recommended').textContent = TF.TEXT.recommended;
   $('tf-offer').textContent = TF.TEXT.offer;
+  // The recommendation (lib/ui-recommend.js) replaces the old "Recommended" badge: turn it on; the words are the same as everywhere.
+  recLineBefore($('f-totp'), 'welcomeTwoFactor', 'Turn on two-factor', [$('f-totp').querySelector('button[type=submit]')], 'rec-totp');
+  // The other steps with a fixed answer: restore or start fresh (Back), the starter team (create it), the setup interview (start it).
+  recLineBefore($('r-back').parentNode, 'welcomeRestore', 'Back', [$('r-back')], 'rec-restore');
+  recLineBefore($('rc-cancel').parentNode, 'welcomeRestore', 'Back', [$('rc-cancel')], 'rec-restore-confirm');
+  recLineBefore($('team-opt'), 'teamCard', 'Create this team when I start', [$('team-opt')], 'rec-team');
+  recLineBefore($('hello'), 'welcomeInterview', 'Start the setup interview', [$('hello')], 'rec-hello');
   $('totp-skip').textContent = TF.TEXT.skipForNow;
   function backToTotp() { show('s-totp', 1); }
   let skipBox = null;
@@ -973,11 +1012,22 @@
   });
   // Step 2 is always shown on first run, so the owner chooses what Maestro thinks with and the choice is proven by a
   // real request. Claude Code already on this computer: its card opens with a note.
+  // The recommendation of the AI step follows what was found on this computer: a Claude Code that can sign in, else a ChatGPT client,
+  // else the Claude subscription (the fixed fallback). The line goes above the cards, the recommended card's head is marked.
+  function paintAiRec(p) {
+    const aiRec = p.claude ? ['welcomeClaudeFound', 'A Claude subscription'] : p.chatgpt ? ['welcomeChatGptFound', 'A ChatGPT subscription'] : ['welcomeAi', 'A Claude subscription'];
+    const aiHeads = Array.from(document.querySelectorAll('#s-ai .option > button.head'));
+    aiHeads.forEach(h => { const t = h.querySelector('.t'); if (t) h.setAttribute('data-label', t.textContent.trim()); });
+    recLineBefore(document.querySelector('#s-ai .options'), aiRec[0], aiRec[1], aiHeads, 'rec-ai');
+    const claudeTag = document.querySelector('#o-claude .head .tag');   // the old fixed "Recommended" tag only stays on the card the line recommends
+    if (claudeTag) claudeTag.style.display = aiRec[1] === 'A Claude subscription' ? '' : 'none';
+  }
   function startAi() {
     show('s-ai', 2);
     const p = (state && state.providers) || {};
     // The Claude subscription card comes first and is always the one open; the ChatGPT card stays closed.
     $('o-claude').classList.add('open');
+    paintAiRec(p);
     if (p.claude) {
       // Claude Code is on this computer: find out right away whether it is signed in (one tiny question) instead of
       // asking the owner to press Check. Signed out, the answer says what to do; coming back re-checks by itself.
@@ -1368,6 +1418,20 @@
       if (r.dataset.service !== 'perplexity') { const entry = r.querySelector('.sr-entry'); if (entry) entry.hidden = false; }
       if (ready.has(r.dataset.service)) searchMarkDone(r);
     });
+    searchRecPaint();
+  }
+  // The recommendation of the search step (lib/ui-recommend.js), from what the page shows now: a saved Perplexity key -> use it; a service set
+  // up -> Continue; otherwise the recommended service (Perplexity): Test and save.
+  function searchRecPaint() {
+    const row = document.querySelector('#s-search .srow[data-service="perplexity"]');
+    if (!row) return;
+    const reuseBtn = row.querySelector('.sr-reuse button'), saveBtn = row.querySelector('.sr-save');
+    const reuseOn = !row.querySelector('.sr-reuse').hidden;
+    const anyDone = Array.from(document.querySelectorAll('#s-search .sr-done')).some(d => !d.hidden);
+    const btns = [reuseBtn, saveBtn, $('search-go')];
+    if (reuseOn) recLineBefore($('search-inuse'), 'searchOffer', 'Use my Perplexity key for web search', btns, 'rec-search');
+    else if (anyDone) recLineBefore($('search-inuse'), 'welcomeSearchReady', 'Continue', btns, 'rec-search');
+    else recLineBefore($('search-inuse'), 'searchOffer', 'Test and save', [saveBtn], 'rec-search', 'Test and save with Perplexity');
   }
   // A service saved (or already set up): its row says "<Name> is set up." instead of the box and buttons; the foot line and
   // Skip for now go, Continue stays.
@@ -1378,6 +1442,7 @@
     $('search-go').hidden = false;
     $('search-until').hidden = true;
     $('search-skip-line').hidden = true;
+    searchRecPaint();
   }
   // Test and save is the bright button only while its box holds text.
   function searchReady(row) {
@@ -1538,21 +1603,22 @@
   async function setUpTeam() {
     // Once only: a second press of Start (after a failed first chat) never creates or skips again; from then on only the
     // "Create the team" button does, so a changed plan is never accepted without a look.
-    if (teamStarted || teamDone) return;
+    // Returns 'created' | 'skipped' | 'changed' | 'failed' | 'none' so Skip and Start can tell what happened.
+    if (teamStarted || teamDone) return 'none';
     teamStarted = true;
     if (teamLoading) await Promise.race([teamLoading, new Promise(r => setTimeout(r, 15000))]);
-    if (!teamPlan) { $('team-result').textContent = 'The team could not be shown just now. When it appears here, press Create the team.'; return renderTeam(); }
-    if (!teamToCreate().length) return renderTeam();
+    if (!teamPlan) { $('team-result').textContent = 'The team could not be shown just now. When it appears here, press Create the team.'; renderTeam(); return 'none'; }
+    if (!teamToCreate().length) { renderTeam(); return 'none'; }
     if (!$('team-create').checked) {
       const r = await api('POST', '/api/welcome/team/skip');
       if (r.status === 200) {
         teamDone = true;   // recorded: the controls go, since they could no longer do anything here
         $('team-opt').hidden = true; $('team-skip-row').hidden = true; $('team-create-now').hidden = true;
         $('team-result').textContent = 'Skipped. The team is not set up.';
-        return;
+        return 'skipped';
       }
       $('team-result').textContent = 'Could not record that you skipped the team: it will be offered again.';
-      return renderTeam();
+      renderTeam(); return 'failed';
     }
     return createTeamNow();
   }
@@ -1564,13 +1630,13 @@
     if (r.status === 409 && r.body && r.body.changed && Array.isArray(r.body.plan)) {
       teamPlan = r.body.plan; renderTeam();
       out.textContent = teamToCreate().length ? 'The team changed since it was shown (a model or an agent). Check it above, then press Create the team.' : 'The team changed since it was shown: nothing is left to set up.';
-      return;
+      return 'changed';
     }
-    if (r.status !== 200 || !r.body || !Array.isArray(r.body.created)) { out.textContent = 'The team could not be created just now. Press Create the team to try again.'; return renderTeam(); }
+    if (r.status !== 200 || !r.body || !Array.isArray(r.body.created)) { out.textContent = 'The team could not be created just now. Press Create the team to try again.'; renderTeam(); return 'failed'; }
     const failed = (r.body.skipped || []).filter(e => e.reason === 'failed');
     if (!r.body.created.length && failed.length) {   // nothing made, only failures: the button stays for another try
       out.textContent = `The team could not be created: ${failed[0].error || 'an error'}. Press Create the team to try again.`;
-      return renderTeam();
+      renderTeam(); return 'failed';
     }
     teamDone = true;
     const rows = $('team-rows'); rows.replaceChildren();
@@ -1585,23 +1651,34 @@
     for (const e of (r.body.skipped || [])) rows.appendChild(teamRow(e, e.reason === 'failed' ? tEl('div', 'why err', skipReason(e)) : null));   // a skipped one shows its reason or error
     $('team-opt').hidden = true; $('team-skip-row').hidden = true; $('team-create-now').hidden = true;
     out.textContent = '';
+    return 'created';
   }
   // </team-box>
+  // Skip or Start found the plan changed (createTeamNow showed the new plan): stay on this step. Re-arm setUpTeam so the
+  // next press of Skip or Start POSTs the plan now shown (the server accepts it: it matches), and say so in one line.
+  function holdChangedTeam() {
+    if (teamDone || !teamToCreate().length) return;   // nothing left to create: the page says so, the next press goes on
+    teamStarted = false; renderTeam();
+    $('team-result').textContent = 'The suggested team changed because your AI models changed. Check it, then press Skip again or start the interview.';
+  }
   $('hello').addEventListener('click', async () => {
+    if (finishing) return;
     const lead = (state && state.lead) || { name: 'maestro', display: 'Maestro' };
     const model = $('m-model').value;
-    $('hello').disabled = true; clear('meet-msg'); $('reply').replaceChildren();
+    setFinishing(true); clear('meet-msg'); $('reply').replaceChildren();
     if (model && model !== lead.model) {
       const r = await api('POST', `/api/agents/${encodeURIComponent(lead.name)}/model`, { model });
-      if (r.status !== 200 || !(r.body && r.body.success)) { $('hello').disabled = false; return say('meet-msg', errText(r, 'Could not set the model.')); }
+      if (r.status !== 200 || !(r.body && r.body.success)) { setFinishing(false); return say('meet-msg', errText(r, 'Could not set the model.')); }
       lead.model = model;
     }
-    try { await setUpTeam(); } catch { $('team-result').textContent = 'The team could not be set up just now.'; try { renderTeam(); } catch { /* the interview goes on */ } }
+    let teamOutcome = 'failed';
+    try { teamOutcome = await setUpTeam(); } catch { $('team-result').textContent = 'The team could not be set up just now.'; try { renderTeam(); } catch { /* the interview goes on */ } }
+    // A changed plan is never accepted without a look: no interview message yet; a second press of Start creates the new plan.
+    if (teamOutcome === 'changed') { holdChangedTeam(); setFinishing(false); return; }
     busy('meet-msg', `${lead.display || lead.name} is thinking… the first answer can take up to a minute.`);
     const res = await api('POST', '/api/chat', { agent: lead.name, message: '[First-time setup] Hello! I just installed My Maestro AI and connected my first AI. Please start the setup interview.' });
-    $('hello').disabled = false;
     const text = res.body && (res.body.response || res.body.text);
-    if (res.status !== 200 || !text) return say('meet-msg', errText(res, `${lead.display || lead.name} did not answer. Check the AI connection and try again.`), 'err', res.body && res.body.error ? String(res.body.error) : '');
+    if (res.status !== 200 || !text) { setFinishing(false); return say('meet-msg', errText(res, `${lead.display || lead.name} did not answer. Check the AI connection and try again.`), 'err', res.body && res.body.error ? String(res.body.error) : ''); }
     clear('meet-msg');
     const box = document.createElement('div'); box.className = 'reply';
     const who = document.createElement('span'); who.className = 'who'; who.textContent = lead.display || lead.name;

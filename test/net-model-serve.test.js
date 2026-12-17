@@ -80,7 +80,7 @@ function env(over = {}) {
     }),
     setTimer: (fn, ms) => { const h = { fn, ms, cancelled: false, cancel() { this.cancelled = true; } }; s.timers.push(h); return h; },
     budget: {
-      reserve: (a) => { s.reserves.push(a); return s.budgetRefuse ? { ok: false, code: s.budgetRefuse } : { ok: true, handle: { id: 'h' + s.reserves.length } }; },
+      reserve: (a) => { s.reserves.push(a); return s.budgetRefuse ? { ok: false, code: s.budgetRefuse, ...(s.budgetExtra || {}) } : { ok: true, handle: { id: 'h' + s.reserves.length } }; },
       settle: (h, u) => { s.settles.push([h.id, u]); },
       release: (h) => { s.releases.push(h.id); },
     },
@@ -535,6 +535,25 @@ test('budget refusal after admission is a rejected Task: quota, or busy for a co
   await done(e, c.result.task.id);
   assert.ok(e.s.reserves[e.s.reserves.length - 1].estTokens > 500);
   assert.strictEqual(e.s.reserves[e.s.reserves.length - 1].linkId, LINK);
+});
+
+test('a request estimated above the whole daily cost limit is rejected with both amounts and "_model"; other refusals stay quota/busy', async () => {
+  const e = env();
+  e.s.budgetRefuse = 'estimate-over-limit';
+  e.s.budgetExtra = { estimate: 1.88, limit: 1 };
+  const a = await e.ms.modelsChat(params({ step: 0 }), { generation: 1 });
+  assert.strictEqual(a.result.task.status.state, 'TASK_STATE_REJECTED');
+  assert.strictEqual(a.result.task.metadata.reason, 'budget_estimate-over-limit_188_100_model');
+  assert.strictEqual(e.rows()[0].reason, 'budget_estimate-over-limit_188_100_model');
+  assert.strictEqual(e.s.chatCalls.length, 0);
+  e.s.budgetExtra = null;
+  e.s.budgetRefuse = 'cost-per-day';
+  const b = await e.ms.modelsChat(params({ step: 1 }), { generation: 1 });
+  assert.strictEqual(b.result.task.metadata.reason, 'quota');
+  // an over-limit refusal without numbers is plain quota, never a made-up amount
+  e.s.budgetRefuse = 'estimate-over-limit';
+  const c = await e.ms.modelsChat(params({ step: 2 }), { generation: 1 });
+  assert.strictEqual(c.result.task.metadata.reason, 'quota');
 });
 
 test('the per-model tokensPerDay limit rejects as quota', async () => {

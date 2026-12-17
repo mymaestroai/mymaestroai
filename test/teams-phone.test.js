@@ -43,6 +43,7 @@ function env(over) {
     isBusy: (n) => !!(e.live[n] && e.live[n].busy), busyText: (n) => n + ' is working', shortModel: (m) => 'm:' + m, modelWords: (a) => 'm:' + (a && a.model),
     activeJobTitle: () => '', activeJobLead: () => '', activeJobTail: () => '', workingFilter: false,
     screen: 'agents', document: { querySelectorAll: () => [] },
+    recLine: () => null,   // the recommendation line of a phone dialog (mobile.js recLine; test/recommend-confirms-phone.test.js)
     // the Teams "⚡ Working" line: nobody working unless a test says so
     activeBusyNow: () => ({}), activeLine: (busy, labelOf, max) => require('../lib/ui-active-agents.js').activeLine(busy, labelOf, max),
     // the row's background-work ring (lib/ui-agent-dot.js, the "Working on" change): nobody here has background work
@@ -728,8 +729,9 @@ test('Teams rows: second line only when there is something (replying, else Free 
 
 test('Teams: Build team only for an undecided main in Solo agents, for admins; none and no "Works alone" words on a works-alone one (same section, same row height); Building… disabled; the handler is unchanged', () => {
   const h = teamsApi(env({ store: { 'hub-teams-open': OPEN_ALL } })).teamsListHtml();
-  assert.strictEqual((h.match(/data-build-team=/g) || []).length, 1);
-  assert.match(rowOf(h, 'bea'), /<div class="agent-model agent-build-sub agent-build-only"><span role="button" tabindex="0" class="build-team-link" data-build-team="bea">Build team<\/span><\/div>/, 'just "Build team", the header already says Solo agents');
+  // changed: no Build team link on any Teams row any more; the row's ⋮ menu offers it (lib/ui-row-menu.js, row-menu.test.js)
+  assert.strictEqual((h.match(/data-build-team=/g) || []).length, 0);
+  assert.doesNotMatch(rowOf(h, 'bea'), /build-team-link|agent-build-only/, 'the Solo row has no Build team link');
   assert.doesNotMatch(h, /Solo ·\s*<span|No team yet|Solo<\//, 'the words are not repeated on the row');
   assert.ok(!/build-team-btn|class="tm-build"|build-line/.test(h));
   const alone = teamsApi(env({ alone: ['bea'] })).teamsListHtml();
@@ -740,10 +742,10 @@ test('Teams: Build team only for an undecided main in Solo agents, for admins; n
   assert.match(member, /Solo agents · 1/, 'a member has no works-alone record: bea is under Solo agents');
   assert.doesNotMatch(member, /build-team|Working alone|No team yet/);
   const e = env({ store: { 'hub-teams-open': OPEN_ALL } }); e.live = { ann: { busy: true, buildingTeamFor: 'bea' } };
-  assert.match(teamsApi(e).teamsListHtml(), /<span role="button" tabindex="0" class="build-team-link" data-build-team="bea" aria-disabled="true">Building…<\/span>/);
+  assert.doesNotMatch(teamsApi(e).teamsListHtml(), /build-team-link/, 'changed: no in-row link to disable (the ⋮ item is disabled while building)');
   // an old server (no alone in GET /api/team-setup): the normal Build team line, nothing throws
   const old = load(env({ store: { 'hub-teams-open': '{}' } }), TEAMS() + '\n' + ROW() + "\nteamSetup = { offer: null, lead: null, setups: [] };", '{ teamsListHtml, worksAlone }');
-  assert.match(old.teamsListHtml(), /data-build-team="bea"/);
+  assert.doesNotMatch(old.teamsListHtml(), /data-build-team="bea"/);
   assert.strictEqual(old.worksAlone('bea'), false);
   // the chat menu keeps Build team (also for a working-alone agent), see "works alone (phone ⋮ menu)"
   assert.match(js, /const bt = e\.target\.closest\('\[data-build-team\]'\);\n\s+if \(bt\) \{ buildTeamActivate\(bt\); return; \}/);
@@ -860,11 +862,10 @@ test('Simple Teams: Build team only for an undecided main in Solo agents for adm
   const nav = [], built = [];
   const { box } = simpleRun('teams', [], {}, [], { navigate: (...a) => nav.push(a), buildTeamStart: (n) => built.push(n) });
   const bea = box.children.find((c) => c.dataset && c.dataset.agent === 'bea');
-  assert.match(bea.parts['small'].innerHTML, /^<span role="button" tabindex="0" class="build-team-link" data-build-team="bea">Build team<\/span>$/);
-  assert.match(bea.parts['small'].className, /sa-sub sa-build-sub/);
-  const link = { dataset: { buildTeam: 'bea' }, disabled: false, getAttribute: () => null };
-  const ev = bea.click({ target: { closest: (sel) => (sel === '[data-build-team]' ? link : null) } });
-  assert.ok(ev.stopped); assert.deepStrictEqual(nav, [], 'the row did not open the chat'); assert.deepStrictEqual(built, ['bea']);
+  // changed: Simple's Teams row has no Build team link any more (its ⋮ menu has the item, with beforeBuild closing the sheet)
+  assert.ok(!/build-team/.test(bea.parts['small'].innerHTML || ''), 'no link on the row');
+  assert.ok(!/sa-build-sub/.test(bea.parts['small'].className || ''));
+  assert.deepStrictEqual(built, []);
   const ann = box.children.find((c) => c.dataset && c.dataset.agent === 'ann');
   assert.ok(!/build-team/.test(ann.parts['small'].innerHTML || ''));
   const alone = simpleRun('teams', [], {}, ['bea']).box;
@@ -923,7 +924,7 @@ test('Build team pill alone on a main row\'s second line starts at the name\'s x
   assert.match(html, /html\.mm-simple \.sa-sub \.build-team-link \{[^}]*padding: 2px 8px;/);
   // only where the link is alone on the line: the phone's own markup carries the class; the All Agents 'Solo · Build team' line does not (changed Owner 2026-11-24 07:32: "Create a classification of solo agents" / "Instead of 'no team'")
   const h = teamsApi(env({ store: { 'hub-teams-open': OPEN_ALL } })).teamsListHtml();
-  assert.match(rowOf(h, 'bea'), /agent-build-sub agent-build-only"><span role="button"[^>]*class="build-team-link"/);
+  assert.doesNotMatch(rowOf(h, 'bea'), /agent-build-only|build-team-link/, 'changed: the Teams row no longer carries the pill');
   assert.match(js, /Solo · \$\{buildTeamBtnHtml\(name, 'build-team-link', 'Build team', true\)\}<\/div>/);
 });
 test('Simple sheet: the lead\'s crown shows on its row (the general Simple rule that hides .lead-badge does not win in .sa-l1)', () => {

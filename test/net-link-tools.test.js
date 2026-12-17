@@ -461,6 +461,14 @@ test('a refusal by the other install\'s limits reads in plain words, never as a 
   assert.match(line('some_new_code'), /Reason: refused \(some_new_code\)$/);   // an unknown code still shows, short and labelled
 });
 
+test('a request estimated above the whole daily cost limit says both amounts, for an agent and for a model', () => {
+  const line = (reason) => tools.buildMessage({ linkName: 'Peer', slug: 'guide', state: 'failed', reason, text: '' });
+  assert.match(line('budget_estimate-over-limit_188_100'), /Reason: One request to this agent is estimated at \$1\.88, more than this link's daily limit of \$1\.00; the other install's owner can raise the limit\.$/);
+  assert.match(line('budget_estimate-over-limit_188_100_model'), /Reason: One request to this model is estimated at \$1\.88, more than this link's daily limit of \$1\.00;/);
+  assert.match(line('budget_estimate-over-limit_5_0'), /\$0\.05, more than this link's daily limit of \$0\.00;/);
+  assert.doesNotMatch(line('budget_estimate-over-limit_188_100'), /budget_|used up/);
+});
+
 test('an answer longer than the line may hold says that it was cut', () => {
   const long = tools.buildMessage({ linkName: 'Peer', slug: 'guide', state: 'completed', text: 'a'.repeat(tools.MAX_TEXT + 600) });
   assert.match(long, /\nState: answered\nCut: only the first 16,384 characters of the answer are shown\.$/);
