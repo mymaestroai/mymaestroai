@@ -120,11 +120,12 @@ test('phone: Build team sits in the main agent\'s row (its second line) in the S
   const h = phoneHtml([A('solo', { category: 'primary' }), A('b', { category: 'primary' }), A('c', { reportsTo: 'b' })], {});
   assert.doesNotMatch(h, /tm-build"|build-team-btn/);
   assert.doesNotMatch(h, /tm-build-line|class="build-line/, 'no line of its own below the row');
-  assert.match(h, /<button class="agent-row" data-agent="solo">(?:(?!<\/button>)[\s\S])*<div class="tm-l1">(?:(?!<\/button>)[\s\S])*<\/div><div class="agent-model agent-build-sub agent-build-only"><span role="button" tabindex="0" class="build-team-link" data-build-team="solo">Build team<\/span><\/div>(?:(?!<\/button>)[\s\S])*<\/button><\/div>/, 'the link is the second line (after the name line) inside the agent-row of that agent');
-  assert.strictEqual((h.match(/data-build-team=/g) || []).length, 1, 'only the main without a team');
+  // changed: no Build team link in the phone Teams row any more (the ⋮ menu has the item)
+  assert.doesNotMatch(h, /agent-build-only|build-team-link|data-build-team/);
+  // (the old per-section order check of the link is gone with the link)
   // it sits under the "Solo agents" header, not under Teams
   const none = h.indexOf('data-tm-sec="solo"'), teams = h.indexOf('data-tm-sec="teams"');
-  assert.ok(teams >= 0 && none > teams && h.indexOf('data-build-team="solo"') > none, 'Build team only in the Solo agents section');
+  assert.ok(teams >= 0 && none > teams, 'the Solo agents section follows Teams');
   assert.ok(!/\.tm-build-line/.test(mhtml));
   const lk = body(mhtml, '.agent-build-sub .build-team-link');
   // changed (Build team polish, item 2: a clear hit area separate from the row): the invisible tap padding taken back by negative margins is a visible 32px pill
@@ -191,9 +192,9 @@ test('desktop: markup order (direct reports inside .teams-leaders after the main
   const sub = fn('teamsSubtreeHtml');
   assert.match(sub, /n\.depth === 0 \? 'teams-leaders' : 'teams-kids'/);
   const rowSrc = fn('teamsRowHtml');
-  assert.match(rowSrc, /buildTeamCtlHtml\(a, 'link', 'span'\)/, 'a small link, not the bordered button');
+  assert.doesNotMatch(rowSrc, /buildTeamCtlHtml/, 'changed: no Build team link in the row (the ⋮ menu has it)');
   assert.ok(rowSrc.indexOf('class="teams-row') < rowSrc.indexOf('<span class="teams-info">') && rowSrc.indexOf('<span class="teams-info">') < rowSrc.indexOf('${l2}'), 'the second line (the Build team link) sits inside the row (teams-info)');
-  assert.ok(rowSrc.indexOf("sec === 'solo'") > 0 && /agentWorksAlone/.test(rowSrc), 'the link is only for the Solo agents section, and not for a works-alone main');
+  assert.doesNotMatch(rowSrc, /teams-sub-build/, 'no Build team second line');
 });
 // ── page fixes after the design review: Simple indent, leaders' folds, the 160px sidebar ──
 test('Simple desktop: dot / icon / name x of every rank are the spec numbers; every icon starts at or right of its boss\'s name', () => {

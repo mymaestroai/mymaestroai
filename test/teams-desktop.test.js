@@ -309,7 +309,7 @@ test('renderTeams: nobody has a team: the empty-state box says how to start', ()
   assert.strictEqual((h.match(/Solo agents/g) || []).length, 1);
   assert.doesNotMatch(h, /No team yet/);
   assert.match(h, /Solo agents · 2</);
-  assert.strictEqual((h.match(/<span class="teams-sub teams-sub-build"><span role="button"[^>]*class="build-team-link"/g) || []).length, 2, 'one Build team link per main agent without a team, inside its second line');
+  assert.doesNotMatch(h, /build-team-link|teams-sub-build/, 'changed: no Build team link on the Solo rows any more (the row\'s ⋮ menu offers Build team)');
   assert.strictEqual((h.match(/<button/g) || []).length, 3, 'Set up teams and the two section header buttons (the headers are fold buttons now); no ⋯ on the rows, no Build Team buttons');
 });
 test('renderTeams: names are escaped, the dot follows idle / busy / question, no "Reports to" or role lines', () => {
@@ -639,9 +639,8 @@ test('Teams tab: the Build team link on the second line of an undecided "Solo ag
   w.api.renderTeams();
   const h = w.list.innerHTML;
   // changed (Teams redesign): the section header says "Solo agents", so the second line is just the link (no words before it)
-  assert.match(h, /<span class="teams-sub teams-sub-build"><span role="button"[^>]*class="build-team-link" data-build-team="solo"[^>]*>Build team<\/span><\/span>/);
-  assert.strictEqual((h.match(/data-build-team="/g) || []).length, 1, 'only the main agent without a team');
-  assert.doesNotMatch(h, /build-team-btn|tbs-prefix/, 'no separate button, no words before the link');
+  // changed: the row's second line no longer carries a Build team link; the row's ⋮ menu has the item (lib/ui-row-menu.js, test/row-menu.test.js)
+  assert.doesNotMatch(h, /build-team-link|data-build-team|teams-sub-build|build-team-btn|tbs-prefix/, 'no Build team link or button on any row');
   assert.doesNotMatch(h, /agent-menu-btn|⋯/, 'no ⋯ on the Teams rows');
   const m = world({ member: true });
   m.ctx.AGENTS = [MAIN('solo')];
@@ -654,8 +653,8 @@ test('Building…: any status entry with buildingTeamFor === name disables the B
   w.ctx.agentStatus = { lead: { busy: true, buildingTeamFor: 'solo' } };
   assert.match(w.api.buildLineHtml(w.ctx.AGENTS[0]), /class="build-team-link is-building"[^>]*aria-disabled="true"[^>]*>Building…</);
   w.api.renderTeams();
-  // changed (tonight): the Teams row's control is the in-row link (a span), disabled through aria-disabled; changed (Teams redesign): no words before it
-  assert.match(w.list.innerHTML, /teams-sub-build"><span role="button"[^>]*class="build-team-link is-building"[^>]*aria-disabled="true"[^>]*>Building…<\/span>/);
+  // changed: the Teams row has no in-row Build team link any more (the ⋮ menu item is disabled while building: row-menu.test.js)
+  assert.doesNotMatch(w.list.innerHTML, /build-team-link/);
   assert.match(w.api.buildLineHtml(w.ctx.AGENTS[1]), />Build team</, 'another agent is not building');
   // paintBuildControls retitles live controls when the field arrives or goes
   const el = fakeEl({ tagName: 'SPAN', dataset: { buildTeam: 'solo', idle: 'Build team' }, textContent: 'Build team' });
@@ -867,7 +866,7 @@ test('works alone: Teams lists it under "Solo agents · N" with the undecided on
   assert.doesNotMatch(rowOf(h, 'sam'), /data-build-team|teams-sub/);
   assert.ok(h.indexOf('Solo agents · 2') < h.indexOf('data-agent="sam"') && h.indexOf('data-agent="sam"') < h.indexOf('Shared specialists'), 'sam is inside its section');
   assert.ok(h.indexOf('Solo agents · 2') < h.indexOf('data-agent="solo"') && h.indexOf('data-agent="solo"') < h.indexOf('Shared specialists'), 'and so is solo (the lead has a team)');
-  assert.match(rowOf(h, 'solo'), /teams-sub-build"><span[^>]*data-build-team="solo"/);
+  assert.doesNotMatch(rowOf(h, 'solo'), /teams-sub-build|data-build-team/, 'changed: the undecided main has no Build team link on the row (the ⋮ menu has it)');
 });
 test('works alone: Simple Teams has the same section, and a member never sees the record (same count, no Build team)', () => {
   const w = aloneWorld(['sam'], { simple: true });
@@ -922,8 +921,7 @@ test('Build team second line is ONE line, never wrapped or split; only on an und
   w.ctx.AGENTS = [A('solo', { category: 'primary' }), A('boss', { category: 'primary' }), A('sam', { reportsTo: 'boss' })];
   w.api.renderTeams();
   const h = w.list.innerHTML;
-  assert.match(h, /<span class="teams-sub teams-sub-build"><span role="button"[^>]*data-build-team="solo"/);
-  assert.doesNotMatch(rowOf(h, 'boss'), /teams-sub-build|data-build-team/);
+  assert.doesNotMatch(h, /teams-sub-build|data-build-team/, 'changed: no Build team link on any row, solo or not');
 });
 // ── an old server: GET /api/team-setup has no 'alone' ──
 test('old server (no alone in GET /api/team-setup): the desktop rows show the normal build line, nothing throws', () => {
@@ -932,7 +930,7 @@ test('old server (no alone in GET /api/team-setup): the desktop rows show the no
   const sam = A('sam', { category: 'primary' });
   assert.match(w.api.buildLineHtml(sam), /Solo · .*Build team/);
   w.api.renderTeams();
-  assert.match(w.list.innerHTML, /teams-sub-build"><span[^>]*data-build-team="sam"/);
+  assert.doesNotMatch(w.list.innerHTML, /data-build-team/, 'changed: no row link');
   assert.doesNotMatch(w.list.innerHTML, /Working alone|No team yet/);
   assert.strictEqual(vm.runInContext("agentWorksAlone('sam')", w.ctx), false);
 });
@@ -941,7 +939,7 @@ test('item 3 (Simple, desktop): an admin\'s main agent with no team carries the 
   const w = world({ simple: true });
   w.ctx.AGENTS = [A('solo', { category: 'primary' }), A('boss', { category: 'primary' }), A('sam', { reportsTo: 'boss' })];
   w.api.renderTeams();
-  assert.match(w.list.innerHTML, /<span class="teams-sub teams-sub-build"><span role="button"[^>]*class="build-team-link"[^>]*data-build-team="solo"[^>]*onclick="buildTeamStart\('solo', event\)"/, 'the same handler and data attribute as the Teams link');
+  assert.doesNotMatch(w.list.innerHTML, /build-team-link|data-build-team/, 'changed: Simple rows carry no Build team link either (the ⋮ menu has the item)');
   const m = world({ simple: true, member: true });
   m.ctx.AGENTS = [A('solo', { category: 'primary' })];
   m.api.renderTeams();
@@ -959,7 +957,7 @@ test('item 4: the link is never split, no words before it in Teams; the containe
   const w = world();
   w.ctx.AGENTS = [A('solo', { category: 'primary' })];
   w.api.renderTeams();
-  assert.match(w.list.innerHTML, /teams-sub-build"><span role="button"[^>]*>Build team<\/span><\/span>/);
+  assert.doesNotMatch(w.list.innerHTML, /teams-sub-build|>Build team</, 'changed: no link on the row');
   assert.doesNotMatch(html, /teams-sub-build \{[^}]*white-space: normal/);
   assert.match(html, /\.teams-sub\.teams-sub-build \.build-team-link \{ white-space: nowrap; \}/);
   // the 219px rule is the All Agents row's (#agent-list shares it); measured in Chrome: its whole line needs a list of 218px

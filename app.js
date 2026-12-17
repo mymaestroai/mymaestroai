@@ -10677,12 +10677,12 @@ document.addEventListener('click', csHealthButtonClick);
       // The fold pill: a main agent with a team (open = its team shows) or a leader (open = its workers show; same store, key '@fold:<name>', open at start).
       const foldable = (isMain || leader) && n.children.length > 0;
       const pill = foldable ? teamsPillHtml(leader ? hubEsc('@fold:' + a.name) : name, n.size, open, label) : '';
-      // Second line, main rows only, in this order: replying (orange), the blue background work line, Build team (the Solo agents section, an undecided main, admins). Else none: the name is centred.
+      // Second line, main rows only, in this order: replying (orange), the blue background work line, (Build team is in the row's ⋮ menu). Else none: the name is centred.
       let l2 = '';
       if (isMain) {
         if (busyLine) l2 = `<span class="teams-sub busy">${hubEsc(busyLine)}</span>`;
         else if (bgState === 'background') l2 = `<span class="teams-sub teams-bg-line" title="${hubEsc(dotTip)}">${hubEsc(AgentDot.bgLine(bgN))}</span>`;   // the same words as the phone and Simple (AgentDot.bgLine); the full sentence is the tooltip
-        else if (sec === 'solo' && !n.children.length && agentCanBuildTeam(a, true) && !agentWorksAlone(a.name)) l2 = `<span class="teams-sub teams-sub-build">${buildTeamCtlHtml(a, 'link', 'span')}</span>`;   // the small text link of the second line stays; the ⋮ menu offers Build team too
+        // no Build team link on a Solo row: the ⋮ menu offers Build team
       }
       const live = !isMain && busyLine ? `<span class="teams-live" title="${hubEsc(busyLine)}">· ${hubEsc(busyLine)}</span>` : '';
       const kids = foldable && open;

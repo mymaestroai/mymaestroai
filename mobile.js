@@ -3299,7 +3299,7 @@ function agentRowHtml(a, opts) {
   const tmSub = tmMain
     ? (working ? `<div class="agent-model working${question ? ' question' : ''}">${esc(busyText(a.name).replace(/^⏳\s*/, ''))}</div>`
       : bgN ? `<div class="agent-bg-line" role="button" title="${esc(bgLabel)}">${esc(AgentDot.bgLine(bgN))}</div>`
-      : tm.build ? `<div class="agent-model agent-build-sub agent-build-only">${buildTeamBtnHtml(a.name, 'build-team-link', 'Build team', true)}</div>` : '')   // the small text link of the second line stays; the ⋮ menu offers Build team too
+      : '')   // no Build team link on the row: the ⋮ menu offers Build team
     : '';
   const sub = tm ? tmSub : (done
     ? '<div class="agent-model working">✓ done</div>'
@@ -22354,7 +22354,7 @@ function simpleTmLine(name, rank, build) {
   if (rank === 'main') {
     if (busy) return { sub: words, cls: 'busy', tip };
     if (n) return { sub: AgentDot.bgLine(n), cls: 'bg', tip };
-    return build ? { sub: '', build: name } : { sub: '' };   // the small text link stays on the second line; the ⋮ menu offers Build team too
+    return { sub: '' };   // no Build team link on the row; the ⋮ menu offers it
   }
   return { sub: '', live: words ? '· ' + words : '', tip };
 }

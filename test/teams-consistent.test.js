@@ -123,7 +123,10 @@ test('busy text in Teams has no hourglass anywhere: desktop strips it, the phone
 
 test('the same words on both pages: Build team, the crown, the helpers line, the Undo line and the section names', () => {
   assert.match(fnSrc(app, 'buildTeamCtlHtml'), /'Build team'/);
-  assert.match(mobile, /buildTeamBtnHtml\(a\.name, 'build-team-link', 'Build team', true\)/);
+  // changed: no Build team link on the Teams rows (phone) any more; the ⋮ menu item says 'Build team' on both pages
+  assert.doesNotMatch(fnSrc(mobile, 'agentRowHtml'), /buildTeamBtnHtml\(a\.name, 'build-team-link'/);
+  assert.doesNotMatch(fnSrc(app, 'teamsRowHtml'), /buildTeamCtlHtml/);
+  assert.match(read('lib/ui-row-menu.js'), /build: 'Build team'/);
   assert.match(fnSrc(app, 'teamsRowHtml'), /title="Lead agent">👑/);
   assert.match(fnSrc(mobile, 'agentRowHtml'), /title="Lead agent">👑/);
   assert.match(fnSrc(app, 'teamsSubtreeHtml'), /⚡ \$\{n\.helpers\} helper\$\{n\.helpers === 1 \? '' : 's'\} under /);
