@@ -422,7 +422,9 @@ async function start(flags) {
     applyDefaults(app, existingInstall);
     // Real keys: lib/sandbox.js reads settings.sandboxDefaults {member, admin}; local models are off by default and
     // their switch is `enabled` in data/local-models.json (lib/local-models.js), not a settings.json key.
-    fs.writeFileSync(path.join(app, 'data', 'settings.json'), JSON.stringify({ sandboxDefaults: { member: 'off', admin: 'off' } }, null, 2));
+    // A copy has no supervisor, so the Claude client update restart (lib/component-watch.js, exit 75) would leave it
+    // down; clientUpdateRestart 'off' only stages the update.
+    fs.writeFileSync(path.join(app, 'data', 'settings.json'), JSON.stringify({ sandboxDefaults: { member: 'off', admin: 'off' }, clientUpdateRestart: 'off' }, null, 2));
     fs.writeFileSync(path.join(app, 'data', 'local-models.json'), JSON.stringify({ enabled: false }, null, 2));
     // The setup code goes in a 0600 file the server reads (lib/welcome.js), never on a command line or in the environment.
     fs.writeFileSync(path.join(app, 'data', 'setup-token'), token + '\n', { mode: 0o600 });

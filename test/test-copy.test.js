@@ -404,3 +404,20 @@ test('help text and parseArgs show --existing-install', () => {
   assert.match(tc.USAGE, /new-install \| existing-install/);
   assert.strictEqual(tc.parseArgs(['start', '--existing-install']).flags['existing-install'], true);
 });
+
+test('the copy writes settings.json with the client update restart off (source level)', () => {
+  const src = require('fs').readFileSync(require.resolve('../scripts/test-copy.js'), 'utf8');
+  const code = src.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
+  const lines = code.split('\n').filter(l => l.includes("'settings.json'"));
+  assert.strictEqual(lines.length, 1, 'scripts/test-copy.js writes the copy settings.json exactly once');
+  assert.match(lines[0], /clientUpdateRestart: 'off'/);
+  assert.match(lines[0], /sandboxDefaults: \{ member: 'off', admin: 'off' \}/);
+});
+
+test('lib/component-watch.js reads clientUpdateRestart and off means no restart', () => {
+  const src = require('fs').readFileSync(path.join(REPO, 'lib', 'component-watch.js'), 'utf8');
+  assert.ok(src.includes("getSetting('clientUpdateRestart'"), 'component-watch reads the clientUpdateRestart setting');
+  assert.ok(src.includes("'off'"), 'component-watch knows the off value');
+  // off only stages: nothing is applied when the setting is off
+  assert.match(src, /restartSetting\(\) === 'off'.*return \{ state: 'off' \}/);
+});
