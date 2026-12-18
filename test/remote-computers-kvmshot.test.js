@@ -275,7 +275,7 @@ test('overlapping tiles: the later one wins', async () => {
 });
 
 test('two displays: selected is not the primary -> SETDISPLAY once, completes on the new frame', async () => {
-  const s = begin();
+  const s = begin({ primaryId: 2 });
   s.bin(cmdScreen(32, 24));
   s.bin(cmdTile(0, 0, solid(32, 24, RED))); // display 1 frame (complete, but wrong display)
   s.bin(cmdDisplays([1, 2], 1));
@@ -297,7 +297,7 @@ test('two displays: selected is not the primary -> SETDISPLAY once, completes on
 });
 
 test('selected 65535 with two displays and a known primary -> switch to the primary', async () => {
-  const s = begin();
+  const s = begin({ primaryId: 2 });
   s.bin(cmdDisplays([1, 2, 65535], 65535));
   s.bin(cmdInfo([{ id: 2, x: 0, y: 0, w: 32, h: 24 }, { id: 1, x: 32, y: 0, w: 32, h: 24 }]));
   assert.deepEqual([...s.ws.sent[1]], [0, 12, 0, 6, 0, 2]);
@@ -446,7 +446,7 @@ test('after settling: listeners removed, timers cleared, settles once, further t
 });
 
 test('only 2, compression, unpause, get-displays and SETDISPLAY are ever sent (no input commands)', async () => {
-  const s = begin();
+  const s = begin({ primaryId: 2 });
   s.bin(cmdScreen(32, 24));
   s.bin(cmdDisplays([1, 2], 1));
   s.bin(cmdInfo([{ id: 2, x: 0, y: 0, w: 32, h: 24 }, { id: 1, x: 32, y: 0, w: 32, h: 24 }]));
@@ -600,7 +600,7 @@ test('a socket that is already closing or closed -> EKVMCLOSED at once', async (
 });
 
 test('onPrimary: true for the primary or a single display, false otherwise', async () => {
-  const a = begin();
+  const a = begin({ primaryId: 2 });
   a.bin(cmdScreen(32, 24));
   a.bin(cmdTile(0, 0, solid(32, 24, RED)));
   a.bin(cmdDisplays([1, 2], 2));
@@ -761,7 +761,7 @@ test('frame resets: more than 4 in one capture -> EKVMBIG, and a SCREEN alone al
   assert.equal(n, 5, 'the fifth reset is the one refused');
   assert.ok(Date.now() - t0 < 1000, 'no canvas was allocated');
   // SETDISPLAY switches count too.
-  const d = begin();
+  const d = begin({ primaryId: 2 });
   d.bin(cmdScreen(32, 24));                                   // 1
   d.bin(cmdDisplays([1, 2], 1));
   d.bin(cmdInfo([{ id: 2, x: 0, y: 0, w: 32, h: 24 }, { id: 1, x: 32, y: 0, w: 32, h: 24 }]));   // 2 (switch)
@@ -811,7 +811,7 @@ test('a malformed display list (11) is ignored; a valid one is exact in size', a
 test('an observe function that turns true after the SCREEN: nothing that changes the view is sent afterwards', async () => {
   let calls = 0;
   let flip = false;
-  const s = begin({ observe: () => { calls++; return flip; } });
+  const s = begin({ primaryId: 2, observe: () => { calls++; return flip; } });
   s.bin(cmdScreen(32, 24));
   assert.ok(calls >= 2, 'asked before compression and unpause');
   assert.deepEqual(s.ws.sent.map((m) => (m === '2' ? '2' : m[1])), ['2', 5, 8, 11]);
@@ -845,7 +845,7 @@ test('an observe function that turns true after the SCREEN: nothing that changes
 });
 
 test('a same-size SCREEN after SETDISPLAY (selected is now the primary) is processed, not ignored', async () => {
-  const s = begin();
+  const s = begin({ primaryId: 2 });
   s.bin(cmdScreen(32, 24));
   s.bin(cmdTile(0, 0, solid(32, 24, RED)));
   s.bin(cmdDisplays([1, 2], 1));
@@ -871,6 +871,7 @@ test('observe mode: sends only 2, REFRESH and get-displays, never switches, and 
   a.bin(cmdDisplays([1, 2], 1));
   a.bin(cmdInfo([{ id: 2, x: 0, y: 0, w: 32, h: 24 }, { id: 1, x: 32, y: 0, w: 32, h: 24 }]));
   a.bin(cmdTile(0, 0, solid(32, 24, RED)));
+  a.timers.fire(50);   // the geometry's 0,0 entry no longer proves a main display on two screens: the grace ends it unproven
   const ra = await a.promise;
   assert.equal(ra.primaryKnown, false);
   assert.equal(ra.onPrimary, false);
@@ -879,7 +880,7 @@ test('observe mode: sends only 2, REFRESH and get-displays, never switches, and 
   assertOnlyAllowed(a.ws.sent, true);
 
   // selected is the primary: proven
-  const b = begin({ observe: true });
+  const b = begin({ primaryId: 2, observe: true });
   b.bin(cmdScreen(32, 24));
   b.bin(cmdDisplays([1, 2], 2));
   b.bin(cmdInfo([{ id: 2, x: 0, y: 0, w: 32, h: 24 }, { id: 1, x: 32, y: 0, w: 32, h: 24 }]));
@@ -905,4 +906,210 @@ test('observe mode: sends only 2, REFRESH and get-displays, never switches, and 
   assert.equal(rd.primaryKnown, false);
   assert.equal(rd.onPrimary, false);
   assert.deepEqual(d.ws.sent.map((m) => (m === '2' ? '2' : m[1])), ['2', 6, 11]);
+});
+
+// ---------- main display when no geometry entry is at 0,0 ----------
+const REAL_MONITORS = [
+  { name: '\\\\.\\DISPLAY1', primary: true, x: 0, y: 0, w: 3840, h: 2160, logical: { x: 0, y: 0, w: 2560, h: 1440 } },
+  { name: '\\\\.\\DISPLAY2', primary: false, x: -3840, y: 0, w: 3840, h: 2160, logical: { x: -2560, y: 0, w: 2560, h: 1440 } },
+];
+
+test('matchPrimary: the real layout, entries in physical units, main monitor not leftmost -> id 1', () => {
+  const entries = [{ id: 1, x: 3840, y: 0, w: 3840, h: 2160 }, { id: 2, x: 0, y: 0, w: 3840, h: 2160 }];
+  assert.equal(kvm.matchPrimary(entries, REAL_MONITORS), 1);
+});
+
+test('matchPrimary: the same layout in logical units -> id 1; in some other uniform scale -> id 1', () => {
+  assert.equal(kvm.matchPrimary([{ id: 1, x: 2560, y: 0, w: 2560, h: 1440 }, { id: 2, x: 0, y: 0, w: 2560, h: 1440 }], REAL_MONITORS), 1);
+  const plain = REAL_MONITORS.map(({ logical, ...m }) => m);   // no logical list: only the uniform scale can match
+  assert.equal(kvm.matchPrimary([{ id: 1, x: 1920, y: 0, w: 1920, h: 1080 }, { id: 2, x: 0, y: 0, w: 1920, h: 1080 }], plain), 1);
+});
+
+test('matchPrimary: entries swapped (main one at 0,0) -> the right id', () => {
+  const entries = [{ id: 1, x: 0, y: 0, w: 3840, h: 2160 }, { id: 2, x: 3840, y: 0, w: 3840, h: 2160 }];
+  const mons = [{ ...REAL_MONITORS[0], x: 3840 }, { ...REAL_MONITORS[1], x: 0 }];   // DISPLAY2 is on the left, DISPLAY1 is main on the right
+  assert.equal(kvm.matchPrimary(entries, mons), 2);
+  assert.equal(kvm.matchPrimary([{ id: 7, x: 0, y: 0, w: 3840, h: 2160 }, { id: 9, x: 3840, y: 0, w: 3840, h: 2160 }], [{ ...REAL_MONITORS[0], x: 0 }, { ...REAL_MONITORS[1], x: 3840 }]), 7);
+});
+
+test('matchPrimary: count mismatch, no main, two mains, no match -> null', () => {
+  const entries = [{ id: 1, x: 3840, y: 0, w: 3840, h: 2160 }, { id: 2, x: 0, y: 0, w: 3840, h: 2160 }];
+  assert.equal(kvm.matchPrimary(entries, REAL_MONITORS.slice(0, 1)), null);
+  assert.equal(kvm.matchPrimary(entries.slice(0, 1), REAL_MONITORS), null);
+  assert.equal(kvm.matchPrimary(entries, REAL_MONITORS.map((m) => ({ ...m, primary: false }))), null);
+  assert.equal(kvm.matchPrimary(entries, REAL_MONITORS.map((m) => ({ ...m, primary: true }))), null);
+  assert.equal(kvm.matchPrimary(entries, REAL_MONITORS.map((m) => ({ ...m, h: 1000, logical: { ...m.logical, h: 700 } }))), null);
+  assert.equal(kvm.matchPrimary(null, REAL_MONITORS), null);
+  assert.equal(kvm.matchPrimary([], []), null);
+});
+
+test('matchPrimary: identical sizes resolve by position; identical positions -> null', () => {
+  const a = { id: 5, x: 0, y: 0, w: 1920, h: 1080 };
+  const b = { id: 6, x: 1920, y: 0, w: 1920, h: 1080 };
+  const mons = (primaryIdx) => [0, 1].map((i) => ({ name: `\\\\.\\DISPLAY${i + 1}`, primary: i === primaryIdx, x: i * 1920, y: 0, w: 1920, h: 1080 }));
+  assert.equal(kvm.matchPrimary([a, b], mons(1)), 6);
+  assert.equal(kvm.matchPrimary([b, a], mons(0)), 5);
+  const same = [{ id: 5, x: 0, y: 0, w: 1920, h: 1080 }, { id: 6, x: 0, y: 0, w: 1920, h: 1080 }];
+  const mirrored = [{ name: 'a', primary: true, x: 0, y: 0, w: 1920, h: 1080 }, { name: 'b', primary: false, x: 0, y: 0, w: 1920, h: 1080 }];
+  assert.equal(kvm.matchPrimary(same, mirrored), null);
+});
+
+test('single display: the 0,0 rule is unchanged and no hint is asked', async () => {
+  let asked = 0;
+  const s = begin({ primaryHint: () => { asked++; return 1; } });
+  s.bin(cmdScreen(32, 24));
+  s.bin(cmdTile(0, 0, solid(32, 24, RED)));
+  s.bin(cmdDisplays([1], 1));
+  s.bin(cmdInfo([{ id: 1, x: 0, y: 0, w: 32, h: 24 }]));
+  const r = await s.promise;
+  assert.equal(r.onPrimary, true);
+  assert.equal(asked, 0);
+  assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 0);
+});
+
+test('primaryId: no entry at 0,0 -> SETDISPLAY to that id, onPrimary true, entries in the result', async () => {
+  const s = begin({ primaryId: 1 });
+  s.bin(cmdScreen(64, 24));
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  s.bin(cmdDisplays([65535, 1, 2], 65535));
+  s.bin(cmdInfo([{ id: 1, x: 32, y: 0, w: 32, h: 24 }, { id: 2, x: 0, y: 0, w: 32, h: 24 }].map((e) => (e.id === 2 ? { ...e, x: 5 } : e))));
+  const sets = s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12);
+  assert.equal(sets.length, 1);
+  assert.deepEqual([...sets[0]], [0, 12, 0, 6, 0, 1]);
+  s.bin(cmdScreen(32, 24));
+  s.bin(cmdTile(0, 0, solid(32, 24, BLUE)));
+  const r = await s.promise;
+  assert.equal(r.onPrimary, true);
+  assert.equal(r.display, 1);
+  assert.equal(r.displays.length, 2);
+  assert.deepEqual(r.displays[0], { id: 1, x: 32, y: 0, w: 32, h: 24 });
+  assertOnlyAllowed(s.ws.sent);
+});
+
+test('primaryHint (async) names the main display on two screens even when an entry sits at 0,0, and the capture waits for it', async () => {
+  // two screens: the 0,0 entry (id 1) proves nothing, so the hint is asked and its answer (id 2) wins
+  const s = begin({ primaryHint: async (entries) => { assert.equal(entries.length, 2); return 2; } });
+  s.bin(cmdScreen(64, 24));
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  s.bin(cmdDisplays([65535, 1, 2], 65535));
+  s.bin(cmdInfo([{ id: 1, x: 0, y: 0, w: 32, h: 24 }, { id: 2, x: 32, y: 0, w: 32, h: 24 }]));
+  assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 0, 'not switched before the hint answers');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12)[0][5], 2);
+  s.bin(cmdScreen(32, 24));
+  s.bin(cmdTile(0, 0, solid(32, 24, BLUE)));
+  assert.equal((await s.promise).display, 2);
+
+  // two top-aligned equal monitors, Windows' main one on the right; MeshCentral's geometry puts the LEFT one (id 1) at 0,0
+  const LR = [{ id: 1, x: 0, y: 0, w: 32, h: 24 }, { id: 2, x: 32, y: 0, w: 32, h: 24 }];
+  const MONS = [{ primary: false, x: 0, y: 0, w: 32, h: 24 }, { primary: true, x: 32, y: 0, w: 32, h: 24 }];
+  assert.equal(kvm.matchPrimary(LR, MONS), 2);
+  const n = begin();   // without a Windows match: the 0,0 entry is not taken as the main one
+  n.bin(cmdScreen(64, 24));
+  n.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  n.bin(cmdDisplays([65535, 1, 2], 65535));
+  n.bin(cmdInfo(LR));
+  assert.equal(n.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 0);
+  n.timers.fire(50);
+  await rejectsWith(n.promise, 'EKVMPRIMARY');
+  const o = begin();   // one display selected (the left one): onPrimary false
+  o.bin(cmdScreen(32, 24));
+  o.bin(cmdTile(0, 0, solid(32, 24, RED)));
+  o.bin(cmdDisplays([1, 2], 1));
+  o.bin(cmdInfo(LR));
+  o.timers.fire(50);
+  const ro = await o.promise;
+  assert.equal(ro.onPrimary, false);
+  assert.equal(ro.primaryKnown, false);
+  const m = begin({ primaryId: kvm.matchPrimary(LR, MONS) });   // with the match: switches to the right one
+  m.bin(cmdScreen(64, 24));
+  m.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  m.bin(cmdDisplays([65535, 1, 2], 65535));
+  m.bin(cmdInfo(LR));
+  assert.equal(m.ws.sent.filter((x) => Buffer.isBuffer(x) && x[1] === 12)[0][5], 2);
+  m.bin(cmdScreen(32, 24));
+  m.bin(cmdTile(0, 0, solid(32, 24, BLUE)));
+  const rm = await m.promise;
+  assert.equal(rm.display, 2);
+  assert.equal(rm.onPrimary, true);
+
+  const t = begin({ primaryHint: async () => 2 });
+  t.bin(cmdScreen(64, 24));
+  t.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  t.bin(cmdDisplays([65535, 1, 2], 65535));
+  t.bin(cmdInfo([{ id: 1, x: 32, y: 0, w: 32, h: 24 }, { id: 2, x: 5, y: 0, w: 32, h: 24 }]));
+  assert.equal(t.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 0, 'not switched before the hint answers');
+  await new Promise((r) => setImmediate(r));
+  const sets = t.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12);
+  assert.equal(sets.length, 1);
+  assert.equal(sets[0][5], 2);
+  t.bin(cmdScreen(32, 24));
+  t.bin(cmdTile(0, 0, solid(32, 24, BLUE)));
+  const r = await t.promise;
+  assert.equal(r.onPrimary, true);
+});
+
+test('no hint, no entry at 0,0: no switch, EKVMPRIMARY carries the entries; a single selected display gives onPrimary false', async () => {
+  const entries = [{ id: 1, x: 32, y: 0, w: 32, h: 24 }, { id: 2, x: 5, y: 0, w: 32, h: 24 }];
+  const s = begin();
+  s.bin(cmdScreen(64, 24));
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  s.bin(cmdDisplays([65535, 1, 2], 65535));
+  s.bin(cmdInfo(entries));
+  assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 0);
+  s.timers.fire(50);
+  const err = await s.promise.then(() => null, (e) => e);
+  assert.equal(err.code, 'EKVMPRIMARY');
+  assert.deepEqual(err.displays, entries);
+  const t = begin();
+  t.bin(cmdScreen(32, 24));
+  t.bin(cmdTile(0, 0, solid(32, 24, RED)));
+  t.bin(cmdDisplays([1, 2], 2));
+  t.bin(cmdInfo(entries));
+  t.timers.fire(50);
+  const r = await t.promise;
+  assert.equal(r.onPrimary, false);
+  assert.deepEqual(r.displays, entries);
+});
+
+test('a hint that fails or names an unknown id is ignored (as no hint)', async () => {
+  for (const hint of [async () => { throw new Error('x'); }, async () => 99, () => { throw new Error('y'); }]) {
+    const s = begin({ primaryHint: hint });
+    s.bin(cmdScreen(64, 24));
+    s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+    s.bin(cmdDisplays([65535, 1, 2], 65535));
+    s.bin(cmdInfo([{ id: 1, x: 32, y: 0, w: 32, h: 24 }, { id: 2, x: 5, y: 0, w: 32, h: 24 }]));
+    await new Promise((r) => setImmediate(r));
+    s.timers.fire(50);
+    await rejectsWith(s.promise, 'EKVMPRIMARY');
+    assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 0);
+  }
+});
+
+test('SETDISPLAY never answered -> EKVMSWITCH after the grace, no hang, no picture', async () => {
+  const s = begin({ primaryId: 1 });
+  s.bin(cmdScreen(64, 24));
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  s.bin(cmdDisplays([65535, 1, 2], 65535));
+  s.bin(cmdInfo([{ id: 1, x: 32, y: 0, w: 32, h: 24 }, { id: 2, x: 5, y: 0, w: 32, h: 24 }]));
+  assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12).length, 1);
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));   // old frame's late tile: ignored
+  assert.equal(s.timers.fire(50), true);   // the display-info grace (it ends nothing while the switch is awaited)
+  assert.equal(s.timers.fire(50), true);   // the switch grace
+  const err = await s.promise.then(() => null, (e) => e);
+  assert.equal(err.code, 'EKVMSWITCH');
+  assert.equal(err.message, 'the screen did not switch in time');
+  assert.equal(s.ws.closed, 1);
+});
+
+test('an answered switch cancels the switch timer', async () => {
+  const s = begin({ primaryId: 1 });
+  s.bin(cmdScreen(64, 24));
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  s.bin(cmdDisplays([65535, 1, 2], 65535));
+  s.bin(cmdInfo([{ id: 1, x: 32, y: 0, w: 32, h: 24 }, { id: 2, x: 5, y: 0, w: 32, h: 24 }]));
+  s.bin(cmdScreen(32, 24));
+  assert.equal(s.timers.fire(50), false, 'the switch timer is cleared by the new frame');
+  s.bin(cmdTile(0, 0, solid(32, 24, BLUE)));
+  assert.equal((await s.promise).onPrimary, true);
 });

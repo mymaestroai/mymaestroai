@@ -597,6 +597,10 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
     if (!win.sawOk(out)) {
       if (out.includes(win.SCREEN_CHANGED)) throw new ToolError(win.SCREEN_CHANGED);
+      if (out.includes(win.PRIMARY_CHANGED)) {   // the owner swapped the main screen after the picture: the remembered monitor list is out of date too
+        monitorCache.delete(pc.id);
+        throw new ToolError('The main screen changed since that screenshot, so nothing was clicked. Take a new screenshot.');
+      }
       throw new ToolError(`${pc.name} did not confirm the input. It may be locked, showing a secure screen, or no one is signed in.`);
     }
     return { ok: true };
@@ -618,9 +622,48 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     return summarize(pc, sys);
   }
 
+  // The screens as the computer's remote-desktop agent reported them (numbers only), so the owner can send them for diagnosis; '' when it reported none or one.
+  function layoutText(displays) {
+    if (!Array.isArray(displays) || displays.length < 2) return '';
+    const part = (d) => (d && [d.id, d.x, d.y, d.w, d.h].every(Number.isFinite) ? `screen ${d.id}: ${d.w}x${d.h} at ${d.x},${d.y}` : null);
+    const list = displays.slice(0, 8).map(part).filter(Boolean);
+    return list.length ? ` Screens as reported: ${list.join('; ')}.` : '';
+  }
+  // Windows' own list of its monitors (from parseMonitors: whole numbers only), for the same purpose; '' when there is none.
+  function monitorsText(monitors) {
+    if (!Array.isArray(monitors) || !monitors.length) return '';
+    return ` Windows lists its screens as: ${monitors.slice(0, 8).map((m) => `${m.w}x${m.h} at ${m.x},${m.y}${m.primary ? ' (main)' : ''}`).join('; ')}.`;
+  }
+  // The monitor query: ONE fixed, read-only PowerShell line (win.monitorsScript(), no argument; nothing from a tool call can reach it), asked in the user
+  // session only when a picture shows more than one screen and the main one is not confirmed. It is allowed by the screenshot's own look gate (no authorize),
+  // refused while a person has the desktop open, and logged as the tool monitor_query. Cached 10 minutes per computer; a change in the reported screens drops it.
+  const MONITOR_WAIT_MS = 15000, MONITOR_CACHE_MS = 10 * 60000, ALL_DISPLAYS_ID = 65535;
+  const monitorCache = new Map();   // pc.id -> { key, at, monitors }
+  const realDisplays = (d) => (Array.isArray(d) ? d.filter((e) => e && typeof e === 'object' && e.id !== ALL_DISPLAYS_ID) : []);
+  const displaysKey = (d) => JSON.stringify(d.map((e) => [e.id, e.x, e.y, e.w, e.h]).sort());
+  // -> { monitors: [...] | null, ran: bool, err?: string }
+  async function windowsMonitors(pc, who, displays, limit) {
+    const key = displaysKey(displays);
+    const hit = monitorCache.get(pc.id);
+    if (hit && hit.key === key && now() - hit.at <= MONITOR_CACHE_MS) return { monitors: hit.monitors, ran: false };
+    monitorCache.delete(pc.id);
+    if (desktop.forNode(pc.nodeid)) return { monitors: null, ran: false };   // a person has the desktop open: nothing is sent
+    if (limit - now() < MONITOR_WAIT_MS + 3 * SEND_MARGIN_MS) return { monitors: null, ran: false };
+    const base = sendCheck({ who, pc, deadline: limit, tool: 'screenshot', timeoutMs: MONITOR_WAIT_MS });
+    const check = () => { desktopRefuse(pc); return base(); };
+    try {
+      const out = await exclusive(pc, BUSY_AFTER_SCREEN_TIMEOUT_MS, () => runOn(pc, win.plainLine(win.monitorsScript()), 2, 2, MONITOR_WAIT_MS, check));
+      const monitors = win.parseMonitors(out);
+      if (!monitors) return { monitors: null, ran: true, err: 'unreadable answer' };
+      monitorCache.set(pc.id, { key, at: now(), monitors });
+      return { monitors, ran: true };
+    } catch (e) {
+      return { monitors: null, ran: true, err: clean(e && (e.code || e.message), 40) };
+    }
+  }
   // The picture comes through MeshCentral's remote-desktop channel with the Open desktop account (lib/kvmshot.js only views: it never sends input).
   // The websocket is opened first, then the computer's agent is asked to connect to the same tunnel id; the agent needs no busy-lock for this.
-  async function shootDesktop(pc, maxWidth, waitMs, outOfTime) {
+  async function shootDesktop(pc, maxWidth, waitMs, outOfTime, extra = {}) {
     await ensurePersonReady();
     const c = person();
     let f;
@@ -650,7 +693,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       const live = desktop.forNode(pc.nodeid);
       const timeoutMs = live ? Math.min(left, OBSERVE_WAIT_MS) : left;
       // The capture starts BEFORE the tunnel request, so the relay's first text ('c') can never arrive before its listeners are there.
-      const p = Promise.resolve(capture(ws, { maxWidth, quality: 70, timeoutMs, observe: () => !!desktop.forNode(pc.nodeid) }));   // asked again before anything is sent: a person who opens the desktop meanwhile is never disturbed
+      const p = Promise.resolve(capture(ws, { maxWidth, quality: 70, timeoutMs, observe: () => !!desktop.forNode(pc.nodeid), ...(Number.isInteger(extra.primaryId) ? { primaryId: extra.primaryId } : {}) }));   // asked again before anything is sent: a person who opens the desktop meanwhile is never disturbed
       p.catch(() => {});   // no unhandled rejection when the request below fails first
       const value = `*/meshrelay.ashx?p=2&nodeid=${pc.nodeid}&id=${tunnelid}&rauth=${f.rcookie}`;
       try { await c.request('msg', { type: 'tunnel', nodeid: pc.nodeid, value, usage: 2 }, { timeoutMs: 10000 }); } catch (e) {
@@ -664,7 +707,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
         log(`screenshot of ${pc.name} failed (${clean(code, 20)}${why ? `: ${why}` : ''})${e && typeof e.detail === 'string' ? ` [${clean(e.detail, 120)}]` : ''}`);
         const liveNow = live || desktop.forNode(pc.nodeid);   // a session may have opened during the capture
         if (code === 'EKVMTIMEOUT' && liveNow && !liveNow.unknown) throw new ToolError(`${pc.name}'s desktop is open for ${liveNow.who.name} and did not send a picture to share. Try again after their session, or ask them.`);
-        if (code === 'EKVMPRIMARY') throw new ToolError(`${pc.name} shows all its screens together and the main one could not be picked, so no picture was taken.`);
+        if (code === 'EKVMPRIMARY') throw Object.assign(new ToolError(`${pc.name} shows all its screens together and the main one could not be picked, so no picture was taken.${layoutText(e && e.displays)}`), { primaryDisplays: Array.isArray(e && e.displays) ? e.displays : [] });
+        if (code === 'EKVMSWITCH') throw new ToolError(`${pc.name}'s screen did not switch to its main display in time, so no picture was taken. Try again in a moment.`);
         if (code === 'EKVMTIMEOUT') throw new ToolError(`${pc.name} did not send a picture of its screen in time. Try again in a moment.`);
         if (code === 'EKVMCLOSED') throw new ToolError(`The connection to ${pc.name}'s screen closed before a picture arrived. Try again in a moment.`);
         throw new ToolError(why ? `${pc.name} did not send a usable picture of its screen: ${why}. Try again in a moment; if it keeps happening, tell the owner.` : `${pc.name} did not send a usable picture of its screen (${clean(code, 20)}).`);
@@ -685,16 +729,49 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const outOfTime = () => new ToolError('Call screenshot again; this call is out of time.');
     const waitMs = () => Math.min(SHOT_TIMEOUT_MS, limit - now() - SEND_MARGIN_MS);
     if (waitMs() < MIN_WAIT_MS) throw outOfTime();
-    const shot = await shootDesktop(pc, maxWidth, waitMs, outOfTime);
+    let shot = null, firstErr = null;
+    try { shot = await shootDesktop(pc, maxWidth, waitMs, outOfTime); } catch (e) { if (e && Array.isArray(e.primaryDisplays)) firstErr = e; else throw e; }
+    // More than one screen and no confirmed main one on a Windows computer: ask Windows for its monitor list (once per 10 minutes) and, when it matches
+    // the reported screens one to one, take the picture again of the main one. Anything else keeps the picture as it is (never usable to click).
+    let monitors = null, primaryName = null, screensChanged = false;   // primaryName: Windows' own name of the main screen when the picture was confirmed through the monitor list
+    const shown = realDisplays(firstErr ? firstErr.primaryDisplays : shot.displays);
+    if ((firstErr || shot.onPrimary !== true) && shown.length > 1 && isWindows(pc)) {
+      const q = await windowsMonitors(pc, who, shown, limit);
+      monitors = q.monitors;
+      let id = monitors ? require('./lib/kvmshot').matchPrimary(shown, monitors) : null;
+      if (Number.isInteger(id)) {
+        const main = monitors.find((m) => m.primary === true);
+        if (main && win.validPrimaryName(main.name)) primaryName = main.name;
+        else id = null;   // a name that is not of the exact shape is no match: the picture stays unconfirmed
+      }
+      if (q.ran) log(`monitor_query (look) on ${pc.name} for ${who}: ${q.err ? `error (${q.err})` : Number.isInteger(id) ? `matched screen ${id}` : 'no match'}`);
+      if (Number.isInteger(id)) {
+        try {
+          const second = await shootDesktop(pc, maxWidth, waitMs, outOfTime, { primaryId: id });
+          shot = second;
+          // The id was matched on the first list: if the screens the second picture reports are not exactly those (or none), the id may now be another screen.
+          const again = realDisplays(second.displays);
+          if (!again.length || displaysKey(again) !== displaysKey(shown)) {
+            screensChanged = true;
+            primaryName = null;
+            monitorCache.delete(pc.id);
+            shot = { ...second, onPrimary: false, primaryKnown: false };
+          }
+        } catch (e) { if (!shot) throw e; }
+      }
+    }
+    if (shot && primaryName && shot.onPrimary !== true) primaryName = null;
+    if (shot && isWindows(pc) && shown.length > 1 && shot.onPrimary === true && !primaryName) shot = { ...shot, onPrimary: false, primaryKnown: false };   // more than one screen: only the Windows match proves the main one
+    if (!shot) throw Object.assign(new ToolError(firstErr.message + monitorsText(monitors)), { primaryDisplays: firstErr.primaryDisplays });
     try { shots.save(pc.id, shot.jpeg); } catch (e) {   // the private copy is for troubleshooting: the agent gets its picture without it
       log('could not keep a private copy of a picture:', clean(e && (e.code || e.message), 80));
     }
     const takenAt = new Date(now()).toISOString();
     let id;
     do { id = newShotId(); } while ((shotsOf.get(who) || []).some((s) => s.id === id));
-    rememberShot(who, { id, agent: who, computerId: pc.id, width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight, sx: shot.screenWidth / shot.width, sy: shot.screenHeight / shot.height, onPrimary: shot.onPrimary === true, takenAt, at: now() });
+    rememberShot(who, { id, agent: who, computerId: pc.id, width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight, sx: shot.screenWidth / shot.width, sy: shot.screenHeight / shot.height, onPrimary: shot.onPrimary === true, ...(primaryName ? { primaryName } : {}), takenAt, at: now() });
     log(`screenshot of ${pc.name} for ${who} (${shot.width}x${shot.height}, ${shot.jpeg.length} bytes)`);
-    const meta = { shot: id, width: shot.width, height: shot.height, screen: { width: shot.screenWidth, height: shot.screenHeight }, takenAt, computer: pc.name, ...(shot.primaryKnown === false || shot.onPrimary === false ? { note: 'The main screen of this computer could not be confirmed in this picture, so it cannot be used to click.' } : {}) };
+    const meta = { shot: id, width: shot.width, height: shot.height, screen: { width: shot.screenWidth, height: shot.screenHeight }, takenAt, computer: pc.name, ...(screensChanged ? { note: `The screens of this computer changed while the picture was taken, so it cannot be used to click. Take a new screenshot.${layoutText(shot.displays)}` } : shot.primaryKnown === false || shot.onPrimary === false ? { note: `The main screen of this computer could not be confirmed in this picture, so it cannot be used to click.${layoutText(shot.displays)}${monitorsText(monitors)}` } : {}) };
     return new Rich([{ type: 'text', text: JSON.stringify(meta) }, { type: 'image', data: shot.jpeg.toString('base64'), mimeType: 'image/jpeg' }]);
   }
 
@@ -763,7 +840,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const s = useShot(who, pc, a.shot);
     needPrimary(s, pc);
     const p = toScreen(s, a.x, a.y);
-    const script = scriptOrError(() => win.clickScript({ x: p.x, y: p.y, screenWidth: s.screenWidth, screenHeight: s.screenHeight, button: a.button === undefined ? 'left' : a.button, double: a.double === undefined ? false : a.double, jitter: clickJitter() }));
+    const script = scriptOrError(() => win.clickScript({ x: p.x, y: p.y, screenWidth: s.screenWidth, screenHeight: s.screenHeight, button: a.button === undefined ? 'left' : a.button, double: a.double === undefined ? false : a.double, jitter: clickJitter(), expectedPrimary: s.primaryName }));
     await authorize(who, 'drive', pc, call, deadline, 'click', INPUT_TIMEOUT_MS);
     log(`click on ${pc.name} for ${who}`);
     return drive(pc, script, who, deadline, 'click', 'click');
@@ -801,9 +878,9 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       if (a.x === undefined || a.y === undefined) throw new ToolError('Give both x and y, or neither.');
       const s = useShot(who, pc, a.shot);
       needPrimary(s, pc);
-      where = { ...toScreen(s, a.x, a.y), screenWidth: s.screenWidth, screenHeight: s.screenHeight };
+      where = { ...toScreen(s, a.x, a.y), screenWidth: s.screenWidth, screenHeight: s.screenHeight, primaryName: s.primaryName };
     }
-    const script = scriptOrError(() => win.scrollScript({ ...where, amount: a.amount, jitter: Object.keys(where).length ? clickJitter() : 0 }));
+    const script = scriptOrError(() => win.scrollScript({ ...where, amount: a.amount, jitter: Object.keys(where).length ? clickJitter() : 0, expectedPrimary: where.primaryName }));
     await authorize(who, 'drive', pc, call, deadline, 'scroll', INPUT_TIMEOUT_MS);
     log(`scroll on ${pc.name} for ${who}`);
     return drive(pc, script, who, deadline, 'scroll', 'scroll');

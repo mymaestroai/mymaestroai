@@ -45,6 +45,7 @@ Mouse and keyboard control works on Windows only. Do not sign in to My Maestro o
 - A yes lasts as long as you set (30 minutes by default). If you say no, the agent cannot ask again straight away.
 - Act and Drive are not walled off from each other. Give Drive only to agents you would also give Act.
 - After restoring a backup, every agent asks again.
+- Look may run a fixed, read-only screen-layout check on Windows computers with more than one screen, to find the main screen; it never changes anything.
 - Everything is logged. The server also keeps what agents run and type in its own log, so a password typed there stays in that log.
 - Screenshots go to the agent in its reply. They are not written to your Maestro's shared folders. The connector keeps its own private copy (the newest 200 per computer).
 - A click must name the shot id of the screenshot the agent looked at. It works for 10 minutes and is refused if the screen size changed.

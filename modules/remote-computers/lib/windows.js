@@ -80,6 +80,12 @@ public class MMIn {
   [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
   [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION u; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [StructLayout(LayoutKind.Sequential)] public struct PT { public int x; public int y; }
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(PT pt, uint flags);
+  [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr mon, int type, out uint dx, out uint dy);
+  public static void Aware() { try { if (!SetProcessDpiAwarenessContext(new IntPtr(-4))) SetProcessDPIAware(); } catch (EntryPointNotFoundException) { SetProcessDPIAware(); } catch (DllNotFoundException) { SetProcessDPIAware(); } }
+  public static uint Dpi(int x, int y) { try { PT p = new PT(); p.x = x; p.y = y; uint dx = 0, dy = 0; if (GetDpiForMonitor(MonitorFromPoint(p, 2), 0, out dx, out dy) == 0) return dx; } catch (Exception) { } return 0; }
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll", SetLastError = true)] public static extern uint SendInput(uint n, INPUT[] inputs, int size);
   static void Send(INPUT i) { if (SendInput(1, new INPUT[] { i }, Marshal.SizeOf(typeof(INPUT))) != 1) throw new Exception("The computer did not accept the input (is a secure screen showing?)."); }
@@ -95,12 +101,27 @@ const SCREEN_CHANGED = 'The screen changed since that screenshot; take a new one
 // System.Windows.Forms is loaded once, at the front of a script that reads the live screen or the live cursor: a type name inside a statement is
 // resolved when that statement runs, so every [System.Windows.Forms...] use needs this before it.
 const LOAD_FORMS = 'Add-Type -AssemblyName System.Windows.Forms';
+// Per-monitor DPI aware (v2) FIRST in every script that reads screen bounds or moves the cursor, else on a scaled screen (150%) Bounds and SetCursorPos
+// are logical (2560x1440) while screenshots are physical (3840x2160). Falls back to SetProcessDPIAware on older Windows (inside MMIn.Aware).
+// Then the primary monitor's top-left is 0,0 and a shot of it maps 1:1 to SetCursorPos.
+const AWARE = '[MMIn]::Aware()';
 // The live primary screen must be the size it was when the screenshot was taken (the click position was worked out from that size).
 const screenCheck = (sw, sh) => [
   '$mmb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
   `if ($mmb.Width -ne ${sw} -or $mmb.Height -ne ${sh}) { throw "${SCREEN_CHANGED}" }`,
   'if ($mmx -lt 0 -or $mmy -lt 0 -or $mmx -ge $mmb.Width -or $mmy -ge $mmb.Height) { throw "That place is outside the screen." }',
 ].join('; ');
+
+// The name of the main screen as Windows prints it (\\.\DISPLAY1). It comes from the PC's own output, so only this exact shape may reach a script.
+const PRIMARY_NAME = /^\\\\\.\\DISPLAY[0-9]{1,2}$/;
+const PRIMARY_CHANGED = 'The main screen changed since that screenshot; take a new one.';
+const validPrimaryName = (name) => typeof name === 'string' && PRIMARY_NAME.test(name);
+// '' when no name is expected (a single-screen computer); else the live main screen must still be that one, checked before anything moves the cursor.
+function primaryCheck(name) {
+  if (name === undefined || name === null) return null;
+  if (!validPrimaryName(name)) throw new WindowsError('The main screen name is not one that can be checked.');
+  return `if ([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName -ne '${name}') { throw "${PRIMARY_CHANGED}" }`;
+}
 
 const head = ['$ErrorActionPreference = \'Stop\'', '$ProgressPreference = \'SilentlyContinue\''];
 const tail = ['Write-Output \'' + OK_LINE + '\''];
@@ -162,12 +183,13 @@ function approachStatements({ px, py, jitter: j = CLICK_JITTER, rnd = Math.rando
 // jitter: the random offset radius in screen pixels (0 = the exact place, a plain teleport and the old fixed pauses, no randomness). rnd: a
 // function from [0,1), default Math.random, so a test can seed it. With a radius the cursor walks a short random path to the place, the pauses
 // vary between calls, so sites that watch for perfect, evenly spaced input do not read the click as a bot.
-function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double = false, jitter: radius = CLICK_JITTER, rnd = Math.random } = {}) {
+function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double = false, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary } = {}) {
   int(x, 'x', 0, 32767); int(y, 'y', 0, 32767);
   int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767);
   if (typeof button !== 'string' || !Object.prototype.hasOwnProperty.call(BUTTONS, button)) throw new WindowsError('button must be left, right or middle.');
   if (typeof double !== 'boolean') throw new WindowsError('double must be true or false.');
   const j = jitterRadius(radius);   // checked first: a bad number throws before anything is built
+  const pcheck = primaryCheck(expectedPrimary);
   const on = j > 0;
   const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);   // one offset in [-j, +j]
   const between = (lo, hi, fixed) => (on ? lo + Math.floor(rnd() * (hi - lo + 1)) : fixed);   // a random pause, or the old fixed one
@@ -178,7 +200,7 @@ function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double 
   const moveStatements = on
     ? ['$mmcur = [System.Windows.Forms.Cursor]::Position', ...approachStatements({ px, py, jitter: j, rnd }), moveTo(px, py)]
     : [moveTo(px, py)];
-  const parts = [...(on ? [LOAD_FORMS] : []), ...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
+  const parts = [AWARE, LOAD_FORMS, ...(pcheck ? [pcheck] : []), ...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
   if (double) {
     // The second press lands a pixel away and after its own pause: two presses on one exact pixel look scripted.
     parts.push(`[MMIn]::Pause(${between(40, 119, 60)})`, moveTo(px + (rnd() < 0.5 ? -1 : 1), py), setCursor, pressOf(between(15, 54, 30)));
@@ -235,7 +257,8 @@ function keyScript({ keys } = {}) {
   return script(here(INPUT_CS), ...down, '[MMIn]::Pause(30)', ...up);
 }
 
-function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius = 0, rnd = Math.random } = {}) {
+function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius = 0, rnd = Math.random, expectedPrimary } = {}) {
+  const pcheck = primaryCheck(expectedPrimary);
   int(amount, 'amount', -20, 20);
   if (amount === 0) throw new WindowsError('amount must not be 0.');
   const move = x !== undefined || y !== undefined;
@@ -244,15 +267,41 @@ function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius 
   const on = j > 0;
   const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);
   return script(
-    here(INPUT_CS), '[void][MMIn]::SetProcessDPIAware()',
+    here(INPUT_CS), AWARE,
     // A positioned scroll reads the live screen size, so System.Windows.Forms is loaded before it (the screen check needs it).
-    ...(move ? [LOAD_FORMS, moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
+    ...(move ? [LOAD_FORMS, ...(pcheck ? [pcheck] : []), moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
     `[MMIn]::Mouse(0x0800, ${amount * 120})`,
   );
+}
+
+// One line per monitor, read-only: MON|name|primary|x|y|w|h|lx|ly|lw|lh (physical bounds after DPI awareness, then logical = physical * 96 / the monitor's
+// effective DPI; when GetDpiForMonitor fails the DPI counts as 96, so the logical values equal the physical ones), then MONOK. Nothing on the PC changes.
+const MON_OK = 'MONOK';
+function monitorsScript() {
+  const mm = (e) => `[int][Math]::Round(${e} * 96 / $mmd)`;
+  const loop = '$mmb = $mms.Bounds; $mmd = [MMIn]::Dpi($mmb.X + [int]($mmb.Width / 2), $mmb.Y + [int]($mmb.Height / 2)); if ($mmd -lt 96) { $mmd = 96 }; '
+    + `Write-Output ('MON|' + $mms.DeviceName + '|' + [int]$mms.Primary + '|' + $mmb.X + '|' + $mmb.Y + '|' + $mmb.Width + '|' + $mmb.Height + '|' + ${mm('$mmb.X')} + '|' + ${mm('$mmb.Y')} + '|' + ${mm('$mmb.Width')} + '|' + ${mm('$mmb.Height')})`;
+  return plainLine([...head, here(INPUT_CS), AWARE, LOAD_FORMS, `foreach ($mms in [System.Windows.Forms.Screen]::AllScreens) { ${loop} }`, `Write-Output '${MON_OK}'`].join('; '));
+}
+// -> [{ name, primary, x, y, w, h, logical: { x, y, w, h } }] in the order printed, or null without a MONOK line of its own, without a monitor, or on a malformed line.
+function parseMonitors(stdout) {
+  const s = String(stdout == null ? '' : stdout).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
+  const lines = s.split(/\r?\n/).map((l) => l.replace(/^PS [^>]*> ?/, ''));
+  if (!lines.includes(MON_OK)) return null;
+  const out = [];
+  for (const l of lines) {
+    if (!l.startsWith('MON|')) continue;
+    const f = l.split('|');
+    if (f.length !== 11 || !f[1] || !/^[01]$/.test(f[2]) || !f.slice(3).every((v) => /^-?\d{1,6}$/.test(v))) return null;
+    const n = f.slice(3).map(Number);
+    if (n[2] <= 0 || n[3] <= 0 || n[6] <= 0 || n[7] <= 0) return null;
+    out.push({ name: f[1], primary: f[2] === '1', x: n[0], y: n[1], w: n[2], h: n[3], logical: { x: n[4], y: n[5], w: n[6], h: n[7] } });
+  }
+  return out.length ? out : null;
 }
 
 // The shell the agent starts may echo a banner, our line and its prompt around the output, so MMOK is looked for as a line of its own
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER };
+module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER };
