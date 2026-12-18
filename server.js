@@ -3043,10 +3043,16 @@ async function handleHttpRequest(req, res) {
         }
         m = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/help$/);
         if (m && req.method === 'GET') { const q = new URL(req.url, 'http://x').searchParams; return jsonResponse(res, 200, mods.help(m[1], { step: q.get('step') || '', error: q.get('error') || '' })); }
-        m = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/(step|check|settings|enable|disable|audit)$/);
+        m = pathname.match(/^\/api\/modules\/([a-z][a-z0-9-]{1,31})\/(step|check|settings|enable|disable|audit|reload)$/);
         if (m) {
           const id = m[1], act = m[2];
           if (act === 'audit' && req.method === 'GET') return jsonResponse(res, 200, { ok: true, entries: mods.auditTail(id, 100) });
+          // A code change of an installed, running module reaches the agents only when its process starts fresh (a hub restart,
+          // or a settings save that restarts the connector). "Restart the server" on the Modules page does exactly that for one module.
+          if (act === 'reload' && req.method === 'POST') {
+            const saved = mods.restartCode(id);
+            return jsonResponse(res, 200, { ok: true, module: saved });
+          }
           if (req.method === 'POST') {
             const b = await bodyJson();
             if (act === 'step') return jsonResponse(res, 200, await mods.runStep(id, String(b.step || ''), b.input || {}));
