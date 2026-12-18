@@ -136,9 +136,30 @@ function jitterRadius(v) {
 const moveTo = (x, y) => `$mmx = ${x}; $mmy = ${y}`;
 const setCursor = '[void][MMIn]::SetCursorPos($mmx, $mmy)';
 
-// jitter: the random offset radius in screen pixels (0 = the exact place and the old fixed pauses, no randomness). rnd: a function from
-// [0,1), default Math.random, so a test can seed it. With a radius the place and the pauses vary between calls so sites that watch for
-// perfect, evenly spaced input do not read the click as a bot.
+// A short approach path from the cursor's current place to the target: 1-3 intermediate points, each with a small random sideways offset, so the
+// browser sees real mousemove events (a single SetCursorPos teleport produces none and reads as scripted). Returns the PowerShell statements,
+// starting with the current-position read. jitter: the random offset radius (0 = no randomness, one straight jump). rnd: a function from [0,1),
+// default Math.random, so a test can seed it.
+function approachStatements({ px, py, jitter: j = CLICK_JITTER, rnd = Math.random } = {}) {
+  const steps = 1 + Math.floor(rnd() * 3);   // 1-3 intermediate points ($mmcur is read by the caller, before these run)
+  const parts = [];
+  for (let k = 1; k <= steps; k++) {
+    const f = k / steps;   // fraction of the way to the target at this point (1 = the target itself)
+    const ox = Math.floor(rnd() * (2 * j + 1)) - j;   // a small sideways offset at each point
+    const oy = Math.floor(rnd() * (2 * j + 1)) - j;
+    // $mmx/$mmy are PowerShell expressions read at run time: the point is the straight line from where the cursor is now to the target,
+    // plus the offset, kept inside the screen.
+    parts.push(`$mmx = [int][Math]::Max(0, [Math]::Min(($mmcur.X + [int]((${px} - $mmcur.X) * ${f.toFixed(3)})) + ${ox}, 32767))`);
+    parts.push(`$mmy = [int][Math]::Max(0, [Math]::Min(($mmcur.Y + [int]((${py} - $mmcur.Y) * ${f.toFixed(3)})) + ${oy}, 32767))`);
+    parts.push('[void][MMIn]::SetCursorPos($mmx, $mmy)');
+    if (k < steps) parts.push(`[MMIn]::Pause(${5 + Math.floor(rnd() * 11)})`);   // a short pause between points
+  }
+  return parts;
+}
+
+// jitter: the random offset radius in screen pixels (0 = the exact place, a plain teleport and the old fixed pauses, no randomness). rnd: a
+// function from [0,1), default Math.random, so a test can seed it. With a radius the cursor walks a short random path to the place, the pauses
+// vary between calls, so sites that watch for perfect, evenly spaced input do not read the click as a bot.
 function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double = false, jitter: radius = CLICK_JITTER, rnd = Math.random } = {}) {
   int(x, 'x', 0, 32767); int(y, 'y', 0, 32767);
   int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767);
@@ -150,7 +171,11 @@ function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double 
   const between = (lo, hi, fixed) => (on ? lo + Math.floor(rnd() * (hi - lo + 1)) : fixed);   // a random pause, or the old fixed one
   const pressOf = (pauseMs) => `[MMIn]::Mouse(${BUTTONS[button][0]}, 0); [MMIn]::Pause(${pauseMs}); [MMIn]::Mouse(${BUTTONS[button][1]}, 0)`;
   const px = x + off(), py = y + off();
-  const parts = [moveTo(px, py), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
+  // The final point is always the exact target: the path is the approach, the click itself is the place asked for.
+  const moveStatements = on
+    ? ['$mmcur = [System.Windows.Forms.Cursor]::Position', ...approachStatements({ px, py, jitter: j, rnd }), moveTo(px, py)]
+    : [moveTo(px, py)];
+  const parts = [...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
   if (double) {
     // The second press lands a pixel away and after its own pause: two presses on one exact pixel look scripted.
     parts.push(`[MMIn]::Pause(${between(40, 119, 60)})`, moveTo(px + (rnd() < 0.5 ? -1 : 1), py), setCursor, pressOf(between(15, 54, 30)));

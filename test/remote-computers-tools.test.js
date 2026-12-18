@@ -564,6 +564,22 @@ test('windows: click and scroll only take whole numbers and fixed words', () => 
   for (const bad of [{ jitter: -1 }, { jitter: 51 }, { jitter: '8' }, { jitter: 1.5 }]) {
     assert.throws(() => win.clickScript({ x: 1, y: 1, ...S, ...bad }), win.WindowsError, JSON.stringify(bad));
   }
+  // The approach path: with a radius the cursor walks through 1-3 intermediate points (worked out from where it is now) before landing on
+  // the target, so the browser sees real mousemove events. Each intermediate point carries its own random offset and a short pause.
+  const withPath = win.clickScript({ x: 960, y: 540, ...S, rnd: () => Math.random() });
+  assert.match(withPath, /\$mmcur = \[System\.Windows\.Forms\.Cursor\]::Position/, 'the script reads the cursor position');
+  // The path aims at the jittered place (the exact pixel the click will land on), not necessarily at the asked one.
+  const aim = /\$mmx = \[int\]\[Math\]::Max\(0, \[Math\]::Min\(\(\$mmcur\.X \+ \[int\]\(\((\d+) - \$mmcur\.X\) \* \d\.\d\d\d\)\) \+ -?\d+, 32767\)\); \$mmy = \[int\]\[Math\]::Max\(0, \[Math\]::Min\(\(\$mmcur\.Y \+ \[int\]\(\((\d+) - \$mmcur\.Y\) \* \d\.\d\d\d\)\) \+ -?\d+, 32767\)\); \[void\]\[MMIn\]::SetCursorPos\(\$mmx, \$mmy\);/.exec(withPath);
+  assert.ok(aim, 'intermediate points on the line to the target');
+  assert.ok(Math.abs(Number(aim[1]) - 960) <= 8 && Math.abs(Number(aim[2]) - 540) <= 8, 'the path aims within the radius of the asked place');
+  assert.ok(withPath.match(/SetCursorPos\(\$mmx, \$mmy\)/g).length >= 2, 'at least the approach and the landing');
+  assert.match(withPath, new RegExp('\\$mmx = ' + aim[1] + '; \\$mmy = ' + aim[2] + '; Add-Type -AssemblyName'), 'the click itself lands on the exact target place');
+  // The path differs between calls: one random sequence always gives one path, two sequences give different ones.
+  const seeded = (a) => { let i = 0; return () => a[i++ % a.length]; };
+  const p1 = win.clickScript({ x: 960, y: 540, ...S, rnd: seeded([0.1, 0.2, 0.9, 0.05, 0.3, 0.85, 0.4]) });
+  const p2 = win.clickScript({ x: 960, y: 540, ...S, rnd: seeded([0.9, 0.8, 0.1, 0.6, 0.2, 0.05, 0.3]) });
+  assert.notStrictEqual(p1, p2, 'the path depends on the sequence, so it differs between clicks');
+  assert.doesNotMatch(win.clickScript({ x: 960, y: 540, ...S, jitter: 0 }), /\$mmcur/, 'jitter 0 stays a plain teleport, no path');
   assert.throws(() => win.scrollScript({ x: 1, y: 1, amount: 1, ...S, jitter: -1 }), win.WindowsError, 'scroll with a bad radius');
   for (const bad of [{ amount: 21 }, { amount: -21 }, { amount: 0 }, { amount: 1.5 }, { amount: '2' }, { amount: 1, x: 5 }, { amount: 1, x: 'a', y: 1 }, {}]) {
     assert.throws(() => win.scrollScript(bad), win.WindowsError, JSON.stringify(bad));
