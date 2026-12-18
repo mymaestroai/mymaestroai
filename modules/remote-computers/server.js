@@ -747,6 +747,13 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   }
   const scriptOrError = (fn) => { try { return fn(); } catch (e) { if (e instanceof win.WindowsError) throw new ToolError(e.message); throw e; } };
 
+  // The click jitter (module setting click_jitter): the random offset radius in screen pixels around the place asked for, 0 to turn it off.
+  // Read at every call so a settings change needs no restart; a missing or bad value falls back to the module default.
+  const clickJitter = () => {
+    const v = Number(settings.click_jitter);
+    return Number.isInteger(v) && v >= 0 && v <= 50 ? v : win.CLICK_JITTER;
+  };
+
   async function toolClick(a, who, call, deadline) {
     const pc = await resolve(a.computer);
     desktopRefuse(pc);
@@ -756,7 +763,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const s = useShot(who, pc, a.shot);
     needPrimary(s, pc);
     const p = toScreen(s, a.x, a.y);
-    const script = scriptOrError(() => win.clickScript({ x: p.x, y: p.y, screenWidth: s.screenWidth, screenHeight: s.screenHeight, button: a.button === undefined ? 'left' : a.button, double: a.double === undefined ? false : a.double }));
+    const script = scriptOrError(() => win.clickScript({ x: p.x, y: p.y, screenWidth: s.screenWidth, screenHeight: s.screenHeight, button: a.button === undefined ? 'left' : a.button, double: a.double === undefined ? false : a.double, jitter: clickJitter() }));
     await authorize(who, 'drive', pc, call, deadline, 'click', INPUT_TIMEOUT_MS);
     log(`click on ${pc.name} for ${who}`);
     return drive(pc, script, who, deadline, 'click', 'click');
@@ -796,7 +803,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       needPrimary(s, pc);
       where = { ...toScreen(s, a.x, a.y), screenWidth: s.screenWidth, screenHeight: s.screenHeight };
     }
-    const script = scriptOrError(() => win.scrollScript({ ...where, amount: a.amount }));
+    const script = scriptOrError(() => win.scrollScript({ ...where, amount: a.amount, jitter: Object.keys(where).length ? clickJitter() : 0 }));
     await authorize(who, 'drive', pc, call, deadline, 'scroll', INPUT_TIMEOUT_MS);
     log(`scroll on ${pc.name} for ${who}`);
     return drive(pc, script, who, deadline, 'scroll', 'scroll');

@@ -123,18 +123,39 @@ function parseThreatName(output) {
 
 const BUTTONS = { left: [0x0002, 0x0004], right: [0x0008, 0x0010], middle: [0x0020, 0x0040] };
 
-function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double = false } = {}) {
+// The default jitter radius in screen pixels for clicks and positioned scrolls: a small random offset around the place asked for.
+const CLICK_JITTER = 8;
+
+// The jitter radius: a whole number from 0 to 50 (the settings box allows 0 to 50). 0 gives the exact place with no randomness at all.
+function jitterRadius(v) {
+  if (!Number.isInteger(v) || v < 0 || v > 50) throw new WindowsError('jitter must be a whole number from 0 to 50.');
+  return v;
+}
+
+// The PowerShell for one SetCursorPos: the point is first held in $mmx/$mmy (the screen check reads them), then the cursor goes there.
+const moveTo = (x, y) => `$mmx = ${x}; $mmy = ${y}`;
+const setCursor = '[void][MMIn]::SetCursorPos($mmx, $mmy)';
+
+// jitter: the random offset radius in screen pixels (0 = the exact place and the old fixed pauses, no randomness). rnd: a function from
+// [0,1), default Math.random, so a test can seed it. With a radius the place and the pauses vary between calls so sites that watch for
+// perfect, evenly spaced input do not read the click as a bot.
+function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double = false, jitter: radius = CLICK_JITTER, rnd = Math.random } = {}) {
   int(x, 'x', 0, 32767); int(y, 'y', 0, 32767);
   int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767);
   if (typeof button !== 'string' || !Object.prototype.hasOwnProperty.call(BUTTONS, button)) throw new WindowsError('button must be left, right or middle.');
   if (typeof double !== 'boolean') throw new WindowsError('double must be true or false.');
-  const [down, up] = BUTTONS[button];
-  const press = `[MMIn]::Mouse(${down}, 0); [MMIn]::Pause(30); [MMIn]::Mouse(${up}, 0)`;
-  return script(
-    here(INPUT_CS), `$mmx = ${x}; $mmy = ${y}`, '[void][MMIn]::SetProcessDPIAware()', screenCheck(screenWidth, screenHeight),
-    '[void][MMIn]::SetCursorPos($mmx, $mmy)', '[MMIn]::Pause(40)',
-    press, ...(double ? ['[MMIn]::Pause(60)', press] : []),
-  );
+  const j = jitterRadius(radius);   // checked first: a bad number throws before anything is built
+  const on = j > 0;
+  const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);   // one offset in [-j, +j]
+  const between = (lo, hi, fixed) => (on ? lo + Math.floor(rnd() * (hi - lo + 1)) : fixed);   // a random pause, or the old fixed one
+  const pressOf = (pauseMs) => `[MMIn]::Mouse(${BUTTONS[button][0]}, 0); [MMIn]::Pause(${pauseMs}); [MMIn]::Mouse(${BUTTONS[button][1]}, 0)`;
+  const px = x + off(), py = y + off();
+  const parts = [moveTo(px, py), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
+  if (double) {
+    // The second press lands a pixel away and after its own pause: two presses on one exact pixel look scripted.
+    parts.push(`[MMIn]::Pause(${between(40, 119, 60)})`, moveTo(px + (rnd() < 0.5 ? -1 : 1), py), setCursor, pressOf(between(15, 54, 30)));
+  }
+  return script(here(INPUT_CS), ...parts);
 }
 
 function typeScript({ text } = {}) {
@@ -186,14 +207,17 @@ function keyScript({ keys } = {}) {
   return script(here(INPUT_CS), ...down, '[MMIn]::Pause(30)', ...up);
 }
 
-function scrollScript({ x, y, screenWidth, screenHeight, amount } = {}) {
+function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius = 0, rnd = Math.random } = {}) {
   int(amount, 'amount', -20, 20);
   if (amount === 0) throw new WindowsError('amount must not be 0.');
   const move = x !== undefined || y !== undefined;
   if (move) { int(x, 'x', 0, 32767); int(y, 'y', 0, 32767); int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767); }
+  const j = jitterRadius(radius);
+  const on = j > 0;
+  const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);
   return script(
     here(INPUT_CS), '[void][MMIn]::SetProcessDPIAware()',
-    ...(move ? [`$mmx = ${x}; $mmy = ${y}`, screenCheck(screenWidth, screenHeight), '[void][MMIn]::SetCursorPos($mmx, $mmy)', '[MMIn]::Pause(40)'] : []),
+    ...(move ? [moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
     `[MMIn]::Mouse(0x0800, ${amount * 120})`,
   );
 }
@@ -202,4 +226,4 @@ function scrollScript({ x, y, screenWidth, screenHeight, amount } = {}) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS };
+module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER };

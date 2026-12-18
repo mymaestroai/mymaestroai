@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Agent clicks on your other computers no longer land on one exact pixel.** Websites that watch for perfectly precise input (mouse exactness, evenly spaced pauses) could read an agent's click as a bot. Clicks and positioned scrolls on a computer's desktop now land within a small random offset of the place the agent chose (8 pixels by default), and the pauses between mouse events vary between 15 and 119 milliseconds. The new "Click randomisation (pixels)" setting on the Remote computers module (0 to 50; 0 turns it off) changes the radius, with no restart needed. Double clicks still hit the same spot twice within a pixel or two, never on one exact pixel.
+
 ## [5.13.0] - 2026-12-17
 
 Your Maestro now keeps your agents safer from tricks hidden in outside text, has a simpler agent menu and an easier way to change who reports to whom, checks commands more smartly, offers deep research, and sets itself up more smoothly the first time.

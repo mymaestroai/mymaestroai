@@ -520,20 +520,20 @@ test('windows: keys come from an allow-list; presses go modifiers first and rele
 
 test('windows: click and scroll only take whole numbers and fixed words', () => {
   const S = { screenWidth: 1920, screenHeight: 1080 };
-  const c = win.clickScript({ x: 960, y: 540, ...S });
+  const c = win.clickScript({ x: 960, y: 540, ...S, jitter: 0 });   // jitter 0: the exact place and the old fixed pauses
   assert.match(c, /\$mmx = 960; \$mmy = 540/);
   assert.match(c, /SetCursorPos/);
-  assert.match(c, /Mouse\(2, 0\); \[MMIn\]::Pause\(30\); \[MMIn\]::Mouse\(4, 0\)/);
+  assert.match(c, /Mouse\(2, 0\); \[MMIn\]::Pause\(\d+\); \[MMIn\]::Mouse\(4, 0\)/);   // down, a pause, up
   // The live primary screen has to be the size of the screenshot, or the script throws before it moves the mouse.
   assert.match(c, /if \(\$mmb\.Width -ne 1920 -or \$mmb\.Height -ne 1080\) \{ throw "The screen changed since that screenshot; take a new one\." \}/);
   assert.ok(c.indexOf('The screen changed') < c.indexOf('SetCursorPos($mmx'), 'checked before the mouse moves');
   assert.strictEqual(win.SCREEN_CHANGED, 'The screen changed since that screenshot; take a new one.');
-  const r = win.clickScript({ x: 1, y: 2, button: 'right', ...S });
+  const r = win.clickScript({ x: 1, y: 2, button: 'right', ...S, jitter: 0 });
   assert.match(r, /Mouse\(8, 0\)/);
   assert.match(r, /Mouse\(16, 0\)/);
-  assert.match(win.clickScript({ x: 1, y: 2, button: 'middle', ...S }), /Mouse\(32, 0\)/);
-  assert.strictEqual(win.clickScript({ x: 1, y: 2, double: true, ...S }).match(/Mouse\(2, 0\)/g).length, 2);
-  assert.strictEqual(win.clickScript({ x: 1, y: 2, ...S }).match(/Mouse\(2, 0\)/g).length, 1);
+  assert.match(win.clickScript({ x: 1, y: 2, button: 'middle', ...S, jitter: 0 }), /Mouse\(32, 0\)/);
+  assert.strictEqual(win.clickScript({ x: 1, y: 2, double: true, ...S, jitter: 0 }).match(/Mouse\(2, 0\)/g).length, 2);
+  assert.strictEqual(win.clickScript({ x: 1, y: 2, ...S, jitter: 0 }).match(/Mouse\(2, 0\)/g).length, 1);
   for (const bad of [{ x: 1.5, y: 1 }, { x: '1', y: 1 }, { x: -1, y: 1 }, { x: 1, y: 99999 }, { x: 1, y: 1, button: 'left; calc' }, { x: 1, y: 1, button: 'x' }, { x: 1, y: 1, double: 'yes' }, { x: NaN, y: 1 }, { y: 1 }, {}]) {
     assert.throws(() => win.clickScript({ ...S, ...bad }), win.WindowsError, JSON.stringify(bad));
   }
@@ -542,10 +542,29 @@ test('windows: click and scroll only take whole numbers and fixed words', () => 
   }
   assert.match(win.scrollScript({ amount: 3 }), /Mouse\(0x0800, 360\)/);
   assert.match(win.scrollScript({ amount: -20 }), /Mouse\(0x0800, -2400\)/);
-  assert.match(win.scrollScript({ x: 5, y: 6, amount: 1, ...S }), /\$mmx = 5; \$mmy = 6[\s\S]*throw "The screen changed since that screenshot[\s\S]*SetCursorPos/);
+  assert.match(win.scrollScript({ x: 5, y: 6, amount: 1, ...S, jitter: 0 }), /\$mmx = 5; \$mmy = 6[\s\S]*throw "The screen changed since that screenshot[\s\S]*SetCursorPos/);
   assert.doesNotMatch(win.scrollScript({ amount: 1 }), /SetCursorPos\(\$/);
   assert.doesNotMatch(win.scrollScript({ amount: 1 }), /The screen changed/, 'no position, no screen check');
   assert.throws(() => win.scrollScript({ x: 5, y: 6, amount: 1 }), win.WindowsError, 'a position needs the screen size');
+  // The click randomisation: with a radius the place and the pauses vary between calls, and stay inside the radius (default 8 pixels).
+  assert.strictEqual(win.CLICK_JITTER, 8);
+  const place = (s) => Number(/\$mmx = (\d+); \$mmy = (\d+)/.exec(s)[1]);
+  const places = new Set(), pauses = new Set();
+  for (let i = 0; i < 40; i++) {
+    const s = win.clickScript({ x: 960, y: 540, ...S, rnd: () => Math.random() });
+    const m = /\$mmx = (\d+); \$mmy = (\d+)/.exec(s);
+    places.add(`${m[1]},${m[2]}`);
+    pauses.add((/\[MMIn\]::Pause\((\d+)\)/.exec(s) || [])[1]);
+    assert.ok(Math.abs(place(s) - 960) <= 8 && Math.abs(Number(/\$mmx = \d+; \$mmy = (\d+)/.exec(s)[1]) - 540) <= 8, 'inside the radius');
+  }
+  assert.ok(places.size > 10, `the place varies between clicks (${places.size} of 40)`);
+  assert.ok(pauses.size > 5, `the pauses vary between clicks (${pauses.size} of 40)`);
+  const still = win.clickScript({ x: 960, y: 540, ...S, jitter: 0 });
+  assert.match(still, /\$mmx = 960; \$mmy = 540; [\s\S]*SetCursorPos\(\$mmx, \$mmy\); \[MMIn\]::Pause\(40\); \[MMIn\]::Mouse\(2, 0\); \[MMIn\]::Pause\(30\); \[MMIn\]::Mouse\(4, 0\)/, 'jitter 0 keeps the old exact behaviour');
+  for (const bad of [{ jitter: -1 }, { jitter: 51 }, { jitter: '8' }, { jitter: 1.5 }]) {
+    assert.throws(() => win.clickScript({ x: 1, y: 1, ...S, ...bad }), win.WindowsError, JSON.stringify(bad));
+  }
+  assert.throws(() => win.scrollScript({ x: 1, y: 1, amount: 1, ...S, jitter: -1 }), win.WindowsError, 'scroll with a bad radius');
   for (const bad of [{ amount: 21 }, { amount: -21 }, { amount: 0 }, { amount: 1.5 }, { amount: '2' }, { amount: 1, x: 5 }, { amount: 1, x: 'a', y: 1 }, {}]) {
     assert.throws(() => win.scrollScript(bad), win.WindowsError, JSON.stringify(bad));
   }
@@ -841,7 +860,7 @@ test('tools: a screenshot of a computer with several screens says so when the ca
 });
 
 test('tools: a screenshot after a click scale: the shot ids carry the new picture sizes (sx, sy) from the capture', async () => {
-  const t = setup();
+  const t = setup({ settings: { click_jitter: 0 } });   // no jitter: the click lands on the exact scaled pixel
   t.handlers.runcommands = async () => ({ result: 'MMOK\r\n' });
   t.shot.width = 1280; t.shot.height = 720; t.shot.screenWidth = 3840; t.shot.screenHeight = 2160;
   const shot = await shotOf(t);
@@ -1345,7 +1364,7 @@ test('tools: errors say what happened without the server\'s own words, a passwor
 });
 
 test('tools: click needs the shot id of a screenshot, checks the place is inside it, and scales to screen pixels', async () => {
-  const t = setup();
+  const t = setup({ settings: { click_jitter: 0 } });   // no jitter: the click lands on the exact scaled pixel
   t.handlers.runcommands = async (f) => ({ result: 'C:\\>x\r\nMMOK\r\nC:\\>exit\r\n' });
   const before = await t.call('click', { ...AGENT, computer: 'demo-pc', shot: 'abcd1234', x: 10, y: 10 });
   assert.strictEqual(before.error, 'Take a new screenshot and use its shot id.');
@@ -1426,7 +1445,7 @@ test('tools: a shot id is refused when unknown, expired (10 minutes), another ag
 });
 
 test('tools: type, key and scroll are drive tools that wait for MMOK', async () => {
-  const t = setup();
+  const t = setup({ settings: { click_jitter: 0 } });   // no jitter: the scroll lands on the exact scaled pixel
   t.handlers.runcommands = async (f) => ({ result: 'Microsoft Windows\r\nMMOK\r\nC:\\>exit\r\n' });
   const last = () => plain(t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0].fields.cmds);
   assert.deepStrictEqual(await t.call('type', { ...AGENT, computer: 'demo-pc', text: 'hello "world"; $x\nnext' }), { ok: true });
