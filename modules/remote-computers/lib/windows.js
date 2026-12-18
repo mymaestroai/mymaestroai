@@ -92,9 +92,11 @@ public class MMIn {
 const here = (cs) => `Add-Type -TypeDefinition ${psLiteral(cs.replace(/\s+/g, ' ').trim())}`;
 
 const SCREEN_CHANGED = 'The screen changed since that screenshot; take a new one.';
+// System.Windows.Forms is loaded once, at the front of a script that reads the live screen or the live cursor: a type name inside a statement is
+// resolved when that statement runs, so every [System.Windows.Forms...] use needs this before it.
+const LOAD_FORMS = 'Add-Type -AssemblyName System.Windows.Forms';
 // The live primary screen must be the size it was when the screenshot was taken (the click position was worked out from that size).
 const screenCheck = (sw, sh) => [
-  'Add-Type -AssemblyName System.Windows.Forms',
   '$mmb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
   `if ($mmb.Width -ne ${sw} -or $mmb.Height -ne ${sh}) { throw "${SCREEN_CHANGED}" }`,
   'if ($mmx -lt 0 -or $mmy -lt 0 -or $mmx -ge $mmb.Width -or $mmy -ge $mmb.Height) { throw "That place is outside the screen." }',
@@ -172,10 +174,11 @@ function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double 
   const pressOf = (pauseMs) => `[MMIn]::Mouse(${BUTTONS[button][0]}, 0); [MMIn]::Pause(${pauseMs}); [MMIn]::Mouse(${BUTTONS[button][1]}, 0)`;
   const px = x + off(), py = y + off();
   // The final point is always the exact target: the path is the approach, the click itself is the place asked for.
+  // System.Windows.Forms is loaded before either read: the cursor position (the approach path) and the live screen size.
   const moveStatements = on
     ? ['$mmcur = [System.Windows.Forms.Cursor]::Position', ...approachStatements({ px, py, jitter: j, rnd }), moveTo(px, py)]
     : [moveTo(px, py)];
-  const parts = [...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
+  const parts = [...(on ? [LOAD_FORMS] : []), ...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
   if (double) {
     // The second press lands a pixel away and after its own pause: two presses on one exact pixel look scripted.
     parts.push(`[MMIn]::Pause(${between(40, 119, 60)})`, moveTo(px + (rnd() < 0.5 ? -1 : 1), py), setCursor, pressOf(between(15, 54, 30)));
@@ -242,7 +245,8 @@ function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius 
   const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);
   return script(
     here(INPUT_CS), '[void][MMIn]::SetProcessDPIAware()',
-    ...(move ? [moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
+    // A positioned scroll reads the live screen size, so System.Windows.Forms is loaded before it (the screen check needs it).
+    ...(move ? [LOAD_FORMS, moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
     `[MMIn]::Mouse(0x0800, ${amount * 120})`,
   );
 }

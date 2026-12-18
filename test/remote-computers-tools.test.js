@@ -573,7 +573,15 @@ test('windows: click and scroll only take whole numbers and fixed words', () => 
   assert.ok(aim, 'intermediate points on the line to the target');
   assert.ok(Math.abs(Number(aim[1]) - 960) <= 8 && Math.abs(Number(aim[2]) - 540) <= 8, 'the path aims within the radius of the asked place');
   assert.ok(withPath.match(/SetCursorPos\(\$mmx, \$mmy\)/g).length >= 2, 'at least the approach and the landing');
-  assert.match(withPath, new RegExp('\\$mmx = ' + aim[1] + '; \\$mmy = ' + aim[2] + '; Add-Type -AssemblyName'), 'the click itself lands on the exact target place');
+  assert.ok(withPath.includes('$mmx = ' + aim[1] + '; $mmy = ' + aim[2] + ';'), 'the click itself lands on the exact target place');
+  // System.Windows.Forms is loaded BEFORE anything reads it: the cursor position (the approach path) and the live screen size. A type name inside
+  // a statement is resolved when that statement runs, so a use before the Add-Type throws "Unable to find type" and, with
+  // $ErrorActionPreference = 'Stop', ends the script before MMOK is printed: the click then reads as unconfirmed.
+  const firstUse = Math.min(withPath.indexOf('[System.Windows.Forms.Cursor]'), withPath.indexOf('$mmb ='));
+  const load = withPath.indexOf('Add-Type -AssemblyName System.Windows.Forms');
+  assert.ok(load >= 0, 'the click script loads System.Windows.Forms');
+  assert.ok(load < firstUse, `the assembly is loaded before the first use (load ${load}, first use ${firstUse})`);
+  assert.strictEqual((withPath.match(/Add-Type -AssemblyName/g) || []).length, 1, 'loaded once, not once per statement');
   // The path differs between calls: one random sequence always gives one path, two sequences give different ones.
   const seeded = (a) => { let i = 0; return () => a[i++ % a.length]; };
   const p1 = win.clickScript({ x: 960, y: 540, ...S, rnd: seeded([0.1, 0.2, 0.9, 0.05, 0.3, 0.85, 0.4]) });
@@ -1421,6 +1429,28 @@ test('tools: click needs the shot id of a screenshot, checks the place is inside
   assert.match(last, /\$mmb\.Width -ne 3840 -or \$mmb\.Height -ne 2160/);
   await t.call('click', { ...AGENT, computer: 'demo-pc', shot, x: 100, y: 100 });
   assert.match(plain(t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0].fields.cmds), /\$mmx = 120; \$mmy = 120[\s\S]*Width -ne 1920/);
+});
+
+// The default randomisation is on (8 pixels), and the script it builds has to run on a real computer: every System.Windows.Forms type is
+// resolved when the statement holding it runs, so the Add-Type that loads the assembly has to come first. Otherwise the first statement
+// throws "Unable to find type", $ErrorActionPreference = 'Stop' ends the script, MMOK is never printed and the click reads as unconfirmed.
+test('tools: with the click randomisation on (the default) the script loads System.Windows.Forms before its first use', async () => {
+  const t = setup();   // no click_jitter given: the module default, 8 pixels
+  t.handlers.runcommands = async () => ({ result: 'MMOK\r\n' });
+  const shot = await shotOf(t);
+  assert.deepStrictEqual(await t.call('click', { ...AGENT, computer: 'demo-pc', shot, x: 800, y: 450 }), { ok: true });
+  const script = plain(t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0].fields.cmds);
+  assert.ok(script.includes('$mmcur = [System.Windows.Forms.Cursor]::Position'), 'the cursor walks a path');
+  const load = script.indexOf('Add-Type -AssemblyName System.Windows.Forms');
+  const firstUse = Math.min(script.indexOf('[System.Windows.Forms.Cursor]'), script.indexOf('$mmb ='));
+  assert.ok(load >= 0 && load < firstUse, `the assembly is loaded before the first use (load ${load}, first use ${firstUse})`);
+  assert.strictEqual((script.match(/Add-Type -AssemblyName/g) || []).length, 1);
+  assert.match(script, /SetCursorPos\(\$mmx, \$mmy\); \[MMIn\]::Pause\(\d+\); \[MMIn\]::Mouse\(2, 0\); \[MMIn\]::Pause\(\d+\); \[MMIn\]::Mouse\(4, 0\); Write-Output 'MMOK'/, 'the click and MMOK still come last');
+  // A positioned scroll reads the live screen size too, so it loads it before the screen check.
+  assert.deepStrictEqual(await t.call('scroll', { ...AGENT, computer: 'demo-pc', shot, x: 800, y: 450, amount: 2 }), { ok: true });
+  const scrolled = plain(t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0].fields.cmds);
+  const sLoad = scrolled.indexOf('Add-Type -AssemblyName System.Windows.Forms');
+  assert.ok(sLoad >= 0 && sLoad < scrolled.indexOf('$mmb ='), 'the scroll loads the assembly before the screen check');
 });
 
 test('tools: a shot id is refused when unknown, expired (10 minutes), another agent\'s or another computer\'s; an agent keeps its last 20', async () => {
