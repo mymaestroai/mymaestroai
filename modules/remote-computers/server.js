@@ -860,7 +860,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   }
   function toScreen(s, x, y) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= s.width || y >= s.height) throw new ToolError(`x and y must be whole numbers inside that screenshot (0 to ${s.width - 1} across, 0 to ${s.height - 1} down).`);
-    return { x: Math.min(s.screenWidth - 1, Math.round(x * s.sx)), y: Math.min(s.screenHeight - 1, Math.round(y * s.sy)) };
+    return uia.shotToScreen(s, x, y);   // the one place the click mapping lives (also what the elements tool's click points are checked against)
   }
   const scriptOrError = (fn) => { try { return fn(); } catch (e) { if (e instanceof win.WindowsError) throw new ToolError(e.message); throw e; } };
 
@@ -975,6 +975,11 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const n = steps.length;
     if (!said || (said.done !== undefined && said.done !== n) || (said.failed !== undefined && !(said.failed >= 1 && said.failed <= n))) {
       throw new ToolError(`${pc.name} ran the script but did not say how far it got. Some of the steps may have run; look at the screen before you go on.`);
+    }
+    if (said.failed !== undefined && String(said.message).includes(win.PRIMARY_CHANGED)) {   // as the single click: the owner swapped the main screen mid-batch
+      monitorCache.delete(pc.id);
+      log(`batch on ${pc.name} for ${who} stopped at step ${said.failed} of ${n}: the main screen changed`);
+      throw new ToolError(`The main screen changed since that screenshot, so step ${said.failed} and the steps after it were not done${said.failed > 1 ? ` (steps 1 to ${said.failed - 1} ran)` : ''}. Take a new screenshot.`);
     }
     let result;
     if (said.failed === undefined) result = { ok: true, stepsDone: n, message: `All ${n} steps are done.` };

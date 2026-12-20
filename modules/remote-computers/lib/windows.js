@@ -340,7 +340,7 @@ function checkBatch(steps) {
   return { typed, waited };
 }
 // steps: as checkBatch, with every x and y already in SCREEN pixels of a screen of screenWidth x screenHeight (needed when a click or a positioned scroll is there).
-// expectedPrimary: Windows' name of the main screen when the picture was confirmed through the monitor list (checked once, before the first move).
+// expectedPrimary: Windows' name of the main screen when the picture was confirmed through the monitor list (checked before the first move and again as the first statement of every click and positioned scroll, since waits can run long).
 function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary } = {}) {
   checkBatch(steps);
   const j = jitterRadius(radius);
@@ -351,10 +351,10 @@ function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_
     const n = i + 1;
     let body;
     try {
-      if (s.do === 'click') body = clickBody({ x: s.x, y: s.y, screenWidth, screenHeight, button: s.button === undefined ? 'left' : s.button, double: s.double === undefined ? false : s.double, jitter: j, rnd });
+      if (s.do === 'click') body = [...(pcheck ? [pcheck] : []), ...clickBody({ x: s.x, y: s.y, screenWidth, screenHeight, button: s.button === undefined ? 'left' : s.button, double: s.double === undefined ? false : s.double, jitter: j, rnd })];   // the main screen is checked again inside the step: waits before it may have let the owner swap it
       else if (s.do === 'type') body = typeBody(s.text);
       else if (s.do === 'key') body = keyBody(s.keys);
-      else if (s.do === 'scroll') body = scrollBody({ x: s.x, y: s.y, screenWidth, screenHeight, amount: s.amount, jitter: s.x === undefined ? 0 : j, rnd });
+      else if (s.do === 'scroll') body = [...(pcheck && s.x !== undefined ? [pcheck] : []), ...scrollBody({ x: s.x, y: s.y, screenWidth, screenHeight, amount: s.amount, jitter: s.x === undefined ? 0 : j, rnd })];
       else body = [`[MMIn]::Pause(${s.ms})`];
     } catch (e) {
       if (e instanceof WindowsError) throw stepFail(n, e.message);

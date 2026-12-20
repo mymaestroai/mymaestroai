@@ -13,6 +13,7 @@ const win = require('./windows');
 
 const MAX_DEPTH = 8, MAX_LIMIT = 400, MAX_FILTER = 80, MAX_TEXT = 120, MAX_BYTES = 24 * 1024;
 const OK = 'MMUIAOK';
+const BEHIND = 'This window is behind another one: bring it to the front (click its taskbar button or use alt+tab), then read it again before clicking.';
 const WALK_MS = 9000;   // the walk stops by itself after this long: a window that answers slowly cannot hold the computer
 
 // Two Windows calls the control tree needs: the window in front and the taskbar's window.
@@ -43,7 +44,8 @@ const BODY = [
   '$mmwalker = [System.Windows.Automation.TreeWalker]::ControlViewWalker',
   '$mmclock = [System.Diagnostics.Stopwatch]::StartNew()',
   '$mmmore = $false',
-  "foreach ($mmroot in $mmroots) { Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)) } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
+  '$mmfg = [MMUia]::GetForegroundWindow().ToInt64()',
+  "foreach ($mmroot in $mmroots) { $mmfront = ($mmroot.Current.NativeWindowHandle -eq $mmfg) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
     + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; '
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; if (-not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
     + "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } }; "
@@ -84,7 +86,7 @@ function parseUia(stdout) {
     let m = /^MMUIAS (\d{1,6}) (\d{1,6})$/.exec(l);
     if (m) { out.screen = { w: Number(m[1]), h: Number(m[2]) }; continue; }
     if (l.startsWith('MMUIAW ')) {
-      try { const j = JSON.parse(l.slice(7)); out.windows.push({ title: str(j && j.t), elements: [] }); } catch { /* not one of ours */ }
+      try { const j = JSON.parse(l.slice(7)); out.windows.push({ title: str(j && j.t), front: !(j && j.a === false), elements: [] }); } catch { /* not one of ours */ }
       continue;
     }
     if (l.startsWith('MMUIA ') && out.windows.length) {
@@ -107,7 +109,27 @@ function toShot(rect, shot) {
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, v));
   const bx = clamp(Math.floor(x0 * kx), shot.width), by = clamp(Math.floor(y0 * ky), shot.height);
   const bx1 = Math.min(shot.width, Math.max(bx + 1, Math.ceil(x1 * kx))), by1 = Math.min(shot.height, Math.max(by + 1, Math.ceil(y1 * ky)));
-  return { x: bx, y: by, w: bx1 - bx, h: by1 - by, cx: clamp(Math.round(((x0 + x1) / 2) * kx), shot.width), cy: clamp(Math.round(((y0 + y1) / 2) * ky), shot.height) };
+  // The click point: the centre's shot pixel, else a neighbour within 1 px, the first whose projection through the click mapping (shotToScreen) falls
+  // inside the box [x0, x1) x [y0, y1) of the screen. Both axes are independent. null (no point) when no pixel does.
+  const pick = (centre, max, lo, hi, axis) => {
+    for (const d of [0, -1, 1]) {
+      const p = clamp(centre, max) + d;
+      if (p < 0 || p >= max) continue;
+      const s = axis === 'x' ? shotToScreen(shot, p, 0).x : shotToScreen(shot, 0, p).y;
+      if (s >= lo && s < hi) return p;
+    }
+    return null;
+  };
+  const cx = pick(Math.round(((x0 + x1) / 2) * kx), shot.width, x0, x1, 'x'), cy = pick(Math.round(((y0 + y1) / 2) * ky), shot.height, y0, y1, 'y');
+  const ok = cx !== null && cy !== null;
+  return { x: bx, y: by, w: bx1 - bx, h: by1 - by, cx: ok ? cx : null, cy: ok ? cy : null };
+}
+
+// The click mapping, in ONE place (server.js toScreen calls it after its own checks): shot pixel -> screen pixel. The scale is shot.sx / shot.sy when the
+// shot has them (a remembered shot does), else screen size / shot size.
+function shotToScreen(shot, x, y) {
+  const sx = shot.sx !== undefined ? shot.sx : shot.screenWidth / shot.width, sy = shot.sy !== undefined ? shot.sy : shot.screenHeight / shot.height;
+  return { x: Math.min(shot.screenWidth - 1, Math.round(x * sx)), y: Math.min(shot.screenHeight - 1, Math.round(y * sy)) };
 }
 
 // The text for the agent. `clean` is the server's text cleaner (control characters out, secrets hidden, cut). Cut at MAX_BYTES with a note.
@@ -117,13 +139,16 @@ function formatElements(parsed, shot, clean) {
   let n = 0, dropped = 0;
   for (const w of parsed.windows) {
     lines.push(`Window "${q(w.title)}":`);
+    const behind = w.front === false;   // another window covers it: a click point might hit the window on top, so none is given
     for (const e of w.elements) {
       const b = toShot(e, shot);
       if (!b) { dropped++; continue; }
       n++;
       const value = e.value ? ` [${q(e.value)}]` : '';
-      lines.push(`${n}. ${clean(e.type, 40) || 'Unknown'} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h}) click ${b.cx},${b.cy}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`);
+      const point = behind ? '' : b.cx === null ? ' too small to click by point' : ` click ${b.cx},${b.cy}`;
+      lines.push(`${n}. ${clean(e.type, 40) || 'Unknown'} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`);
     }
+    if (behind) lines.push(BEHIND);
   }
   if (!n) lines.push('No controls found in that window on this screenshot\'s screen.');
   const tail = [];
@@ -140,4 +165,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n };
 }
 
-module.exports = { uiaScript, filterData, parseUia, toShot, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, BEHIND, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };

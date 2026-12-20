@@ -124,7 +124,7 @@ test('uia parse: only lines in the exact shape count; the shell prompt in front 
   const p = uia.parseUia('PS C:\\> MMUIAS 1920 1080\r\nMMUIAW {"t":"A"}\r\nMMUIA {"t":"Button","n":"OK","v":"","e":true,"f":true,"x":1,"y":2,"w":3,"h":4}\r\nMMUIA {"t":"Bad","x":"1","y":2,"w":3,"h":4}\r\nMMUIA not json\r\nMMUIAMORE\r\nMMUIAOK\r\n');
   assert.deepStrictEqual(p.screen, { w: 1920, h: 1080 });
   assert.strictEqual(p.ok, true); assert.strictEqual(p.more, true);
-  assert.deepStrictEqual(p.windows, [{ title: 'A', elements: [{ type: 'Button', name: 'OK', value: '', enabled: true, focused: true, x: 1, y: 2, w: 3, h: 4 }] }]);
+  assert.deepStrictEqual(p.windows, [{ title: 'A', front: true, elements: [{ type: 'Button', name: 'OK', value: '', enabled: true, focused: true, x: 1, y: 2, w: 3, h: 4 }] }]);
   assert.strictEqual(uia.parseUia('MMUIAS 1 1\r\nMMUIAW {"t":"A"}').ok, false);
   assert.strictEqual(uia.parseUia(null).windows.length, 0);
 });
@@ -171,6 +171,67 @@ test('uia coordinates: two screens, the main one scaled to 150% (physical 3840x2
 test('uia coordinates: the shot of a 2560x1440 main screen scaled down to 1600 and an odd shot size', () => {
   assert.ok(roundTrip({ width: 1600, height: 900, screenWidth: 2560, screenHeight: 1440 }, grid(2560, 1440)) <= 1);
   assert.ok(roundTrip({ width: 1366, height: 768, screenWidth: 1366, screenHeight: 768 }, grid(1366, 768)) <= 1);
+});
+
+test('uia coordinates: the click point maps back INSIDE the control; a control no shot pixel can hit gets no point', () => {
+  const inside = (shot, r, b) => { const p = clickScreen(shot, b.cx, b.cy); return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h; };
+  // 1-px-wide and 1-px-high controls at 1:1: the point is that pixel
+  const one = { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 };
+  for (const r of [{ x: 500, y: 300, w: 1, h: 40 }, { x: 500, y: 300, w: 40, h: 1 }, { x: 0, y: 0, w: 1, h: 1 }, { x: 1919, y: 1079, w: 1, h: 1 }]) {
+    const b = uia.toShot(r, one);
+    assert.ok(b && b.cx !== null && inside(one, r, b), JSON.stringify(r));
+  }
+  assert.deepStrictEqual(uia.toShot({ x: 500, y: 300, w: 1, h: 1 }, one), { x: 500, y: 300, w: 1, h: 1, cx: 500, cy: 300 });
+  // the shot's own scale is the click tool's scale (sx, sy) when the shot has them
+  assert.deepStrictEqual(uia.shotToScreen({ width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080, sx: 1.2, sy: 1.2 }, 800, 450), clickScreen({ width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 }, 800, 450));
+  // a 2.4 scale: shot pixels 0, 1, 2, 3, 4 land on screen pixels 0, 2, 5, 7, 10; a 1-px control on screen pixel 3 or 4 is hit by no shot pixel
+  const wide = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
+  for (const x of [1, 3, 4, 6, 8, 9, 11]) {
+    const r = { x, y: 1000, w: 1, h: 30 };
+    const b = uia.toShot(r, wide);
+    const hit = [...Array(wide.width).keys()].some((px) => clickScreen(wide, px, 0).x === x);
+    assert.strictEqual(b.cx !== null, hit, `x ${x}`);
+    if (b.cx !== null) assert.ok(inside(wide, r, b), `x ${x}`);
+  }
+  const gap = uia.toShot({ x: 3, y: 1000, w: 1, h: 1 }, wide);
+  assert.ok(gap, 'the box itself is still there');
+  assert.strictEqual(clickScreen(wide, 1, 0).x, 2); assert.strictEqual(clickScreen(wide, 2, 0).x, 5);
+  assert.strictEqual(gap.cx, null, 'no point for a control no pixel reaches');
+  assert.strictEqual(gap.cy, null);
+  // every grid control of the round-trip shots, small ones too, either has an inside point or none
+  for (const [shot, w] of [[wide, 3], [{ width: 1366, height: 768, screenWidth: 1366, screenHeight: 768 }, 2]]) {
+    for (let x = 0; x < 60; x++) { const r = { x, y: 20, w, h: 20 }; const b = uia.toShot(r, shot); assert.ok(b.cx === null || inside(shot, r, b), JSON.stringify(r)); }
+  }
+});
+
+test('uia format: a control too small to click by point says so and has no click part', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
+  const parsed = { windows: [{ title: 'W', front: true, elements: [{ type: 'Separator', name: 'thin', value: '', enabled: true, focused: false, x: 3, y: 1000, w: 1, h: 1 }, { type: 'Button', name: 'ok', value: '', enabled: true, focused: false, x: 100, y: 100, w: 100, h: 40 }] }], more: false };
+  const r = uia.formatElements(parsed, shot, (s) => String(s));
+  const lines = r.text.split('\n');
+  assert.match(lines[1], /^1\. Separator "thin" \(\d+,\d+ \d+x\d+\) too small to click by point$/);
+  assert.match(lines[2], /^2\. Button "ok" .* click \d+,\d+$/);
+});
+
+test('uia script: it prints for every root window whether it is in front (the taskbar counts as in front)', () => {
+  const s = uia.uiaScript({ window: 'Notes', taskbar: true });
+  assert.match(s, /\$mmfg = \[MMUia\]::GetForegroundWindow\(\)\.ToInt64\(\)/);
+  assert.match(s, /\$mmroot\.Current\.NativeWindowHandle -eq \$mmfg\) -or \(\$mmroot\.Current\.ClassName -eq 'Shell_TrayWnd'\)/);
+  assert.match(s, /a = \[bool\]\$mmfront/);
+  for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
+  const p = uia.parseUia('MMUIAS 1 1\r\nMMUIAW {"t":"A","a":true}\r\nMMUIAW {"t":"B","a":false}\r\nMMUIAW {"t":"C"}\r\nMMUIAOK\r\n');
+  assert.deepStrictEqual(p.windows.map((w) => w.front), [true, false, true]);
+});
+
+test('uia format: a window behind another one lists its controls without click points and says to bring it forward; a window in front keeps them', () => {
+  const shot = { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 };
+  const el = { type: 'Button', name: 'Save', value: '', enabled: true, focused: false, x: 100, y: 100, w: 50, h: 20 };
+  const r = uia.formatElements({ windows: [{ title: 'Back', front: false, elements: [el] }, { title: 'Front', front: true, elements: [{ ...el, name: 'Go' }] }], more: false }, shot, (s) => String(s));
+  assert.deepStrictEqual(r.text.split('\n'), [
+    'Window "Back":', '1. Button "Save" (100,100 50x20)', uia.BEHIND,
+    'Window "Front":', '2. Button "Go" (100,100 50x20) click 125,110',
+  ]);
+  assert.strictEqual(uia.BEHIND, 'This window is behind another one: bring it to the front (click its taskbar button or use alt+tab), then read it again before clicking.');
 });
 
 // ── the tool ─────────────────────────────────────────────────────────────────────────────────────

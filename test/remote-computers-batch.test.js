@@ -122,13 +122,13 @@ test('batch script: the click and positioned scroll move like the single ones (t
   assert.throws(() => win.batchScript({ steps: [{ do: 'click', x: 1, y: 1 }], screenWidth: 0, screenHeight: 5 }), win.WindowsError);
 });
 
-test('batch script: the main-screen name is checked ONCE, after the DPI call and the Forms load, before the first move', () => {
+test('batch script: the main-screen name is checked at the start AND as the first statement of every click and positioned scroll, before its first move', () => {
   const name = '\\\\.\\DISPLAY2';
   const s = plain(win.batchScript({
     steps: [{ do: 'click', x: 5, y: 5 }, { do: 'scroll', amount: 2, x: 8, y: 8 }, { do: 'click', x: 6, y: 6, double: true }], screenWidth: 100, screenHeight: 100, expectedPrimary: name,
   }));
   const hits = s.match(/PrimaryScreen\.DeviceName/g) || [];
-  assert.strictEqual(hits.length, 1);
+  assert.strictEqual(hits.length, 4, 'the start, two clicks and one positioned scroll');
   const at = s.indexOf(`PrimaryScreen.DeviceName -ne '${name}'`);
   assert.ok(at > s.indexOf('[MMIn]::Aware()'));
   assert.ok(at > s.indexOf('Add-Type -AssemblyName System.Windows.Forms'));
@@ -137,7 +137,17 @@ test('batch script: the main-screen name is checked ONCE, after the DPI call and
     assert.ok(i < 0 || at < i, `before the first ${first}`);
   }
   assert.ok(s.includes(win.PRIMARY_CHANGED));
-  assert.ok(!blocksOf(s).some((b) => b.includes('DeviceName')), 'not inside any step');
+  const check = `if ([System.Windows.Forms.Screen]::PrimaryScreen.DeviceName -ne '${name}') { throw "${win.PRIMARY_CHANGED}" }`;
+  const blocks = blocksOf(s);
+  assert.strictEqual(blocks.length, 3);
+  for (const b of blocks) {
+    assert.ok(b.startsWith(check), 'the check is the first statement of the step');
+    for (const first of ['[MMIn]::SetCursorPos', '$mmx =', '$mmcur', 'Forms.Cursor]::Position']) { const i = b.indexOf(first); assert.ok(i < 0 || i > check.length, `before the first ${first}`); }
+    assert.strictEqual((b.match(/DeviceName/g) || []).length, 1);
+  }
+  // a type, key, wait or plain scroll step does not move the cursor: no check there
+  const mixed = blocksOf(win.batchScript({ steps: [{ do: 'wait', ms: 5 }, { do: 'type', text: 'a' }, { do: 'key', keys: 'enter' }, { do: 'scroll', amount: 1 }, { do: 'click', x: 5, y: 5 }], screenWidth: 100, screenHeight: 100, expectedPrimary: name }));
+  assert.deepStrictEqual(mixed.map((b) => b.includes('DeviceName')), [false, false, false, false, true]);
   // no name expected (a single screen): no check at all; a name of another shape never reaches the line
   assert.doesNotMatch(win.batchScript({ steps: [{ do: 'click', x: 5, y: 5 }], screenWidth: 100, screenHeight: 100 }), /DeviceName/);
   assert.throws(() => win.batchScript({ steps: [{ do: 'click', x: 5, y: 5 }], screenWidth: 100, screenHeight: 100, expectedPrimary: "x'; calc; '" }), win.WindowsError);
@@ -463,7 +473,7 @@ test('batch tool: levels: a look caller is refused for every step kind, an act c
   assert.strictEqual(t.runs().length, 1);
 });
 
-test('batch tool: the main-screen check is in the script ONCE, before the first move; PRIMARY_CHANGED refuses, drops the monitor list and takes no picture', async () => {
+test('batch tool: the main-screen check is in the script at the start and in every click and positioned scroll, before the first move; PRIMARY_CHANGED refuses, drops the monitor list and takes no picture', async () => {
   const t = setup();
   t.shot.displays = MQ_DISPLAYS; t.shot.onPrimary = false; t.shot.primaryKnown = false; t.shot.afterId = { onPrimary: true };
   const monitors = win.plainLine(win.monitorsScript());
@@ -475,7 +485,7 @@ test('batch tool: the main-screen check is in the script ONCE, before the first 
   const ok = await t.call('batch', { ...AGENT, computer: 'demo-pc', shot: r.shot, screenshot: false, steps });
   assert.strictEqual(ok.ok, true);
   const s = plain(t.runs().filter((c) => c.fields.cmds !== monitors).slice(-1)[0].fields.cmds);
-  assert.strictEqual((s.match(/PrimaryScreen\.DeviceName/g) || []).length, 1, 'once');
+  assert.strictEqual((s.match(/PrimaryScreen\.DeviceName/g) || []).length, 4, 'the start plus two clicks and one positioned scroll');
   const at = s.indexOf("PrimaryScreen.DeviceName -ne '\\\\.\\DISPLAY1'");
   assert.ok(at > 0, 'the name Windows gave for its main screen');
   assert.ok(at > s.indexOf('[MMIn]::Aware()') && at > s.indexOf('Add-Type -AssemblyName System.Windows.Forms'));
@@ -491,6 +501,15 @@ test('batch tool: the main-screen check is in the script ONCE, before the first 
   assert.strictEqual(queries(), 1);
   await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
   assert.strictEqual(queries(), 2, 'the monitor list was dropped');
+  // the owner swaps the main screen in the middle (after step 3): the step's own check fails, the script goes on to say so with the end marker
+  const mid = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  t.handlers.runcommands = async (f) => (f.cmds === monitors ? { result: MQ_OUT } : { result: `STEP 4 FAILED: ${win.PRIMARY_CHANGED}\r\nMMOK\r\n` });
+  const q2 = queries(), c2 = t.captures.length;
+  const four = await t.call('batch', { ...AGENT, computer: 'demo-pc', shot: mid.shot, steps: [{ do: 'key', keys: 'a' }, { do: 'wait', ms: 5 }, { do: 'type', text: 'x' }, { do: 'click', x: 30, y: 30 }, { do: 'key', keys: 'b' }] });
+  assert.match(four.error, /main screen changed since that screenshot.*step 4 and the steps after it were not done \(steps 1 to 3 ran\).*Take a new screenshot/);
+  assert.strictEqual(t.captures.length, c2, 'no picture after it');
+  await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(queries(), q2 + 1, 'the monitor list was dropped again');
 });
 
 test('batch tool: a failing step is reported as that step, the steps after it are not claimed, and a picture still follows', async () => {
