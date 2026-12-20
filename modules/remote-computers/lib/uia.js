@@ -33,6 +33,21 @@ function filterData(text) {
   return `-join [char[]]@(${codes.join(',')})`;
 }
 
+// The click point is chosen ON THE PC and hit-tested there ($mmpick, only for controls of the window in front). Candidates: the shot pixel of the box's centre
+// and its neighbours within 1 px (each axis: 0, -1, +1; x outer, y inner), each projected to the screen with the click mapping (min(screen-1, floor(p * scale
+// + 0.5)), which is JavaScript's Math.round for these values; NOT [Math]::Round, which rounds half to even). The first candidate whose projection is inside
+// the box (clipped to the main screen) and whose screen point is the control itself or something inside it (AutomationElement.FromPoint, then up the parents,
+// at most 30 steps) is the point; a control another window covers there gets none. FromPoint failing means no point. The 9 s clock bounds it all.
+const PICK = '$mmpick = { param($e, $r) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [Math]::Max(0, [int]$r.Y); $x1 = [Math]::Min($mmscw, [int]$r.X + [int]$r.Width); $y1 = [Math]::Min($mmsch, [int]$r.Y + [int]$r.Height); '
+  + 'if ($x1 -le $x0 -or $y1 -le $y0) { return $null }; '
+  + '$kx = [double]$mmshw / [double]$mmscw; $ky = [double]$mmshh / [double]$mmsch; '
+  + '$ccx = [Math]::Max(0, [Math]::Min($mmshw - 1, [int][Math]::Floor(([double]($x0 + $x1) / 2) * $kx + 0.5))); $ccy = [Math]::Max(0, [Math]::Min($mmshh - 1, [int][Math]::Floor(([double]($y0 + $y1) / 2) * $ky + 0.5))); '
+  + 'foreach ($dx in @(0, -1, 1)) { $px = $ccx + $dx; if ($px -lt 0 -or $px -ge $mmshw) { continue }; $sxp = [int][Math]::Min($mmscw - 1, [Math]::Floor([double]$px * $mmsx + 0.5)); if ($sxp -lt $x0 -or $sxp -ge $x1) { continue }; '
+  + 'foreach ($dy in @(0, -1, 1)) { $py = $ccy + $dy; if ($py -lt 0 -or $py -ge $mmshh) { continue }; $syp = [int][Math]::Min($mmsch - 1, [Math]::Floor([double]$py * $mmsy + 0.5)); if ($syp -lt $y0 -or $syp -ge $y1) { continue }; '
+  + 'if ($mmclock.ElapsedMilliseconds -ge ' + WALK_MS + ') { return $null }; '
+  + '$hit = $null; try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($sxp, $syp))) } catch { $hit = $null }; '
+  + '$a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { return @($px, $py) }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ } } }; return $null }';
+
 // The fixed part. $mmcut cuts a text to MAX_TEXT characters; the walk is breadth first over the control view.
 const BODY = [
   `$mmcut = { param($s) if ($s -eq $null) { '' } elseif ($s.Length -gt ${MAX_TEXT}) { $s.Substring(0, ${MAX_TEXT}) } else { [string]$s } }`,
@@ -45,11 +60,13 @@ const BODY = [
   '$mmclock = [System.Diagnostics.Stopwatch]::StartNew()',
   '$mmmore = $false',
   '$mmfg = [MMUia]::GetForegroundWindow().ToInt64()',
+  PICK,
   "foreach ($mmroot in $mmroots) { $mmfront = ($mmroot.Current.NativeWindowHandle -eq $mmfg) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
     + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; '
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; if (-not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
     + "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } }; "
     + "$mmo = [ordered]@{ t = ($mmc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
+    + "if ($mmfront -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1] } }; "
     + "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); $mmn++ } } catch { }; "
     + 'if ($mmd -lt $mmdepth) { try { $mmk = $mmwalker.GetFirstChild($mme); while ($mmk -ne $null) { $mmq.Enqueue(@($mmk, ($mmd + 1))); $mmk = $mmwalker.GetNextSibling($mmk) } } catch { } } }; '
     + "if ($mmq.Count -gt 0) { $mmmore = $true } }",
@@ -59,8 +76,18 @@ const BODY = [
 
 // depth 1-8 and limit 10-400 are whole numbers (checked here), window is data (see filterData), taskbar a boolean, expectedPrimary the main screen's name
 // when the screenshot said one (the same check the click makes: the live main screen must still be that one).
-function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, expectedPrimary } = {}) {
+// sx, sy (the shot's scale, 0 to 16, up to 6 decimals), shotWidth, shotHeight, screenWidth, screenHeight (whole numbers 1-32767) are the shot's mapping: the
+// PC picks and hit-tests each click point with it (see PICK).
+const scale = (v, name) => {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 16) throw new win.WindowsError(`${name} must be a number above 0 and at most 16.`);
+  const t = v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
+  if (!/^\d{1,2}(\.\d{1,6})?$/.test(t) || Number(t) <= 0) throw new win.WindowsError(`${name} must be a number above 0 and at most 16.`);
+  return t;
+};
+function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, expectedPrimary, sx = 1, sy = 1, shotWidth = 1920, shotHeight = 1080, screenWidth = 1920, screenHeight = 1080 } = {}) {
   int(depth, 'depth', 1, MAX_DEPTH); int(limit, 'limit', 10, MAX_LIMIT);
+  const mapping = [`$mmsx = [double]${scale(sx, 'sx')}`, `$mmsy = [double]${scale(sy, 'sy')}`, `$mmshw = ${int(shotWidth, 'shotWidth', 1, 32767)}`, `$mmshh = ${int(shotHeight, 'shotHeight', 1, 32767)}`,
+    `$mmscw = ${int(screenWidth, 'screenWidth', 1, 32767)}`, `$mmsch = ${int(screenHeight, 'screenHeight', 1, 32767)}`];
   if (typeof taskbar !== 'boolean') throw new win.WindowsError('taskbar must be true or false.');
   const data = filterData(filter);
   const pcheck = win.primaryCheck(expectedPrimary);
@@ -68,14 +95,15 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
     ...win.head, "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
     win.here(win.INPUT_CS), win.here(UIA_CS), win.AWARE, win.LOAD_FORMS, ...(pcheck ? [pcheck] : []),
     'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
-    `$mmdepth = ${depth}`, `$mmlimit = ${limit}`, `$mmtray = ${taskbar ? '$true' : '$false'}`, `$mmfilter = ${data === "''" ? "''" : `(${data})`}`,
+    `$mmdepth = ${depth}`, `$mmlimit = ${limit}`, `$mmtray = ${taskbar ? '$true' : '$false'}`, `$mmfilter = ${data === "''" ? "''" : `(${data})`}`, ...mapping,
     ...BODY,
   ].join('; '));
 }
 
 // The computer's answer -> { screen: {w,h}|null, windows: [{ title, elements: [{type,name,value,enabled,focused,x,y,w,h}] }], more, ok }.
 // A line counts only in the exact shape this script prints; the shell's prompt in front of a line is removed.
-function parseUia(stdout) {
+// cx, cy (the point the PC chose and hit-tested, shot pixels) are kept only as whole numbers (inside the shot when `shot` is given); formatElements checks them again.
+function parseUia(stdout, shot) {
   const s = String(stdout == null ? '' : stdout).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
   const out = { screen: null, windows: [], more: false, ok: false };
   const str = (v) => (typeof v === 'string' ? v : '');
@@ -92,7 +120,10 @@ function parseUia(stdout) {
     if (l.startsWith('MMUIA ') && out.windows.length) {
       let j; try { j = JSON.parse(l.slice(6)); } catch { continue; }
       if (!j || typeof j !== 'object' || ![j.x, j.y, j.w, j.h].every(Number.isInteger)) continue;
-      out.windows[out.windows.length - 1].elements.push({ type: str(j.t), name: str(j.n), value: str(j.v), enabled: j.e !== false, focused: j.f === true, x: j.x, y: j.y, w: j.w, h: j.h });
+      const el = { type: str(j.t), name: str(j.n), value: str(j.v), enabled: j.e !== false, focused: j.f === true, x: j.x, y: j.y, w: j.w, h: j.h };
+      const okc = (v, max) => Number.isInteger(v) && v >= 0 && (!shot || v < max);
+      if (okc(j.cx, shot && shot.width) && okc(j.cy, shot && shot.height)) { el.cx = j.cx; el.cy = j.cy; }
+      out.windows[out.windows.length - 1].elements.push(el);
     }
   }
   return out;
@@ -109,20 +140,15 @@ function toShot(rect, shot) {
   const clamp = (v, max) => Math.max(0, Math.min(max - 1, v));
   const bx = clamp(Math.floor(x0 * kx), shot.width), by = clamp(Math.floor(y0 * ky), shot.height);
   const bx1 = Math.min(shot.width, Math.max(bx + 1, Math.ceil(x1 * kx))), by1 = Math.min(shot.height, Math.max(by + 1, Math.ceil(y1 * ky)));
-  // The click point: the centre's shot pixel, else a neighbour within 1 px, the first whose projection through the click mapping (shotToScreen) falls
-  // inside the box [x0, x1) x [y0, y1) of the screen. Both axes are independent. null (no point) when no pixel does.
-  const pick = (centre, max, lo, hi, axis) => {
-    for (const d of [0, -1, 1]) {
-      const p = clamp(centre, max) + d;
-      if (p < 0 || p >= max) continue;
-      const s = axis === 'x' ? shotToScreen(shot, p, 0).x : shotToScreen(shot, 0, p).y;
-      if (s >= lo && s < hi) return p;
-    }
-    return null;
-  };
-  const cx = pick(Math.round(((x0 + x1) / 2) * kx), shot.width, x0, x1, 'x'), cy = pick(Math.round(((y0 + y1) / 2) * ky), shot.height, y0, y1, 'y');
-  const ok = cx !== null && cy !== null;
-  return { x: bx, y: by, w: bx1 - bx, h: by1 - by, cx: ok ? cx : null, cy: ok ? cy : null };
+  // No click point here: the computer chooses and hit-tests it (PICK); formatElements only checks it.
+  return { x: bx, y: by, w: bx1 - bx, h: by1 - by };
+}
+
+// Is the shot pixel (cx, cy), projected with the click mapping, inside the rectangle's part on the main screen?
+function pointInside(rect, shot, cx, cy) {
+  if (!Number.isInteger(cx) || !Number.isInteger(cy) || cx < 0 || cy < 0 || cx >= shot.width || cy >= shot.height) return false;
+  const p = shotToScreen(shot, cx, cy);
+  return p.x >= Math.max(0, rect.x) && p.x < Math.min(shot.screenWidth, rect.x + rect.w) && p.y >= Math.max(0, rect.y) && p.y < Math.min(shot.screenHeight, rect.y + rect.h);
 }
 
 // The click mapping, in ONE place (server.js toScreen calls it after its own checks): shot pixel -> screen pixel. The scale is shot.sx / shot.sy when the
@@ -145,7 +171,7 @@ function formatElements(parsed, shot, clean) {
       if (!b) { dropped++; continue; }
       n++;
       const value = e.value ? ` [${q(e.value)}]` : '';
-      const point = behind ? '' : b.cx === null ? ' too small to click by point' : ` click ${b.cx},${b.cy}`;
+      const point = behind ? '' : pointInside(e, shot, e.cx, e.cy) ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
       lines.push(`${n}. ${clean(e.type, 40) || 'Unknown'} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`);
     }
     if (behind) lines.push(BEHIND);
@@ -165,4 +191,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n };
 }
 
-module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, BEHIND, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };

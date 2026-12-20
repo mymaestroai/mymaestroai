@@ -77,7 +77,7 @@ const filterOf = (script) => {
   return m[1] === "''" ? '' : String.fromCharCode(...m[2].split(',').map(Number));
 };
 // The script with the checked numbers and the filter's data taken out: what is left is the constant.
-const skeleton = (script) => script.replace(/\$mmdepth = \d+/, '$mmdepth = N').replace(/\$mmlimit = \d+/, '$mmlimit = N').replace(/\$mmtray = \$(true|false)/, '$mmtray = B').replace(/\$mmfilter = (''|\(-join \[char\[\]\]@\([0-9,]+\)\)); /, '$mmfilter = F; ');
+const skeleton = (script) => script.replace(/\$mmdepth = \d+/, '$mmdepth = N').replace(/\$mmlimit = \d+/, '$mmlimit = N').replace(/\$mmtray = \$(true|false)/, '$mmtray = B').replace(/\$mmsx = \[double\][\d.]+; \$mmsy = \[double\][\d.]+; \$mmshw = \d+; \$mmshh = \d+; \$mmscw = \d+; \$mmsch = \d+; /, '$mmmap = M; ').replace(/\$mmfilter = (''|\(-join \[char\[\]\]@\([0-9,]+\)\)); /, '$mmfilter = F; ');
 
 test('uia script: one plain line, a constant except the numbers, the taskbar flag and the filter data', () => {
   const base = uia.uiaScript({});
@@ -133,12 +133,32 @@ test('uia parse: only lines in the exact shape count; the shell prompt in front 
 // What a click at shot pixel (x, y) does: server.js toScreen, with the shot's scale.
 const clickScreen = (s, x, y) => ({ x: Math.min(s.screenWidth - 1, Math.round(x * (s.screenWidth / s.width))), y: Math.min(s.screenHeight - 1, Math.round(y * (s.screenHeight / s.height))) });
 
+// A model of what the script's $mmpick does on the PC when nothing covers the control (the hit test always succeeds): the candidates in the script's order.
+// toShot no longer chooses a point; the PC does and Node only checks it (uia.pointInside).
+function pcPick(r, shot, hit = () => true) {
+  const sw = shot.screenWidth, sh = shot.screenHeight;
+  const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y), x1 = Math.min(sw, r.x + r.w), y1 = Math.min(sh, r.y + r.h);
+  if (x1 <= x0 || y1 <= y0) return null;
+  const kx = shot.width / sw, ky = shot.height / sh;
+  const ccx = Math.max(0, Math.min(shot.width - 1, Math.round(((x0 + x1) / 2) * kx))), ccy = Math.max(0, Math.min(shot.height - 1, Math.round(((y0 + y1) / 2) * ky)));
+  const scale = (s, axis) => (axis === 'x' ? (s.sx !== undefined ? s.sx : sw / s.width) : (s.sy !== undefined ? s.sy : sh / s.height));
+  for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) {
+    const px = ccx + dx, py = ccy + dy;
+    if (px < 0 || px >= shot.width || py < 0 || py >= shot.height) continue;
+    const sx = Math.min(sw - 1, Math.floor(px * scale(shot, 'x') + 0.5)), sy = Math.min(sh - 1, Math.floor(py * scale(shot, 'y') + 0.5));
+    if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1) continue;
+    if (hit(sx, sy)) return { cx: px, cy: py };
+  }
+  return null;
+}
+
 function roundTrip(shot, rects) {
   let worst = 0;
   for (const r of rects) {
-    const b = uia.toShot(r, shot);
+    const b = pcPick(r, shot);
     assert.ok(b, JSON.stringify(r));
     assert.ok(b.cx >= 0 && b.cx < shot.width && b.cy >= 0 && b.cy < shot.height, 'the point is inside the shot');
+    assert.ok(uia.pointInside(r, shot, b.cx, b.cy), 'Node accepts it');
     const back = clickScreen({ ...shot }, b.cx, b.cy);
     const x0 = Math.max(0, r.x), x1 = Math.min(shot.screenWidth, r.x + r.w), y0 = Math.max(0, r.y), y1 = Math.min(shot.screenHeight, r.y + r.h);
     worst = Math.max(worst, Math.abs(back.x - (x0 + x1) / 2), Math.abs(back.y - (y0 + y1) / 2));
@@ -150,8 +170,10 @@ const grid = (sw, sh) => { const out = []; for (let x = 0; x + 40 <= sw; x += 97
 test('uia coordinates: one screen at 100%, shot smaller than the screen: the point a click would use is the element centre within 1 pixel', () => {
   const shot = { width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 };
   assert.ok(roundTrip(shot, grid(1920, 1080)) <= 1, 'within 1 px');
-  assert.deepStrictEqual(uia.toShot({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { x: 0, y: 0, w: 1600, h: 900, cx: 800, cy: 450 });
-  assert.deepStrictEqual(uia.toShot({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { x: 120, y: 60, w: 240, h: 120, cx: 240, cy: 120 }, 'a 1:1 shot gives the rectangle as it is');
+  assert.deepStrictEqual(uia.toShot({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { x: 0, y: 0, w: 1600, h: 900 });
+  assert.deepStrictEqual(pcPick({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { cx: 800, cy: 450 });
+  assert.deepStrictEqual(uia.toShot({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { x: 120, y: 60, w: 240, h: 120 }, 'a 1:1 shot gives the rectangle as it is');
+  assert.deepStrictEqual(pcPick({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { cx: 240, cy: 120 });
 });
 
 test('uia coordinates: two screens, the main one scaled to 150% (physical 3840x2160): the boxes of the main screen convert, the other screen is dropped', () => {
@@ -161,8 +183,10 @@ test('uia coordinates: two screens, the main one scaled to 150% (physical 3840x2
   for (const r of [{ x: 3840, y: 0, w: 200, h: 50 }, { x: 4000, y: 100, w: 200, h: 50 }, { x: -1920, y: 0, w: 1920, h: 1080 }, { x: -300, y: 10, w: 299, h: 50 }, { x: 0, y: -1080, w: 500, h: 1080 }, { x: 0, y: 2160, w: 500, h: 50 }]) assert.strictEqual(uia.toShot(r, shot), null, JSON.stringify(r));
   // A box that crosses the edge keeps its part on the main screen: its point is inside that part.
   const cut = uia.toShot({ x: 3740, y: 100, w: 200, h: 100 }, shot);
-  assert.deepStrictEqual(cut, { x: 1870, y: 50, w: 50, h: 50, cx: 1895, cy: 75 });
-  assert.deepStrictEqual(clickScreen(shot, cut.cx, cut.cy), { x: 3790, y: 150 });
+  assert.deepStrictEqual(cut, { x: 1870, y: 50, w: 50, h: 50 });
+  const cutPt = pcPick({ x: 3740, y: 100, w: 200, h: 100 }, shot);
+  assert.deepStrictEqual(cutPt, { cx: 1895, cy: 75 });
+  assert.deepStrictEqual(clickScreen(shot, cutPt.cx, cutPt.cy), { x: 3790, y: 150 });
   // A narrower shot than half the screen (the picture is scaled by 2.4): the point is within half a shot pixel of the centre, the most a shot can say.
   const narrow = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
   assert.ok(roundTrip(narrow, grid(3840, 2160)) <= 2.4 / 2 + 0.5);
@@ -178,39 +202,88 @@ test('uia coordinates: the click point maps back INSIDE the control; a control n
   // 1-px-wide and 1-px-high controls at 1:1: the point is that pixel
   const one = { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 };
   for (const r of [{ x: 500, y: 300, w: 1, h: 40 }, { x: 500, y: 300, w: 40, h: 1 }, { x: 0, y: 0, w: 1, h: 1 }, { x: 1919, y: 1079, w: 1, h: 1 }]) {
-    const b = uia.toShot(r, one);
-    assert.ok(b && b.cx !== null && inside(one, r, b), JSON.stringify(r));
+    const b = pcPick(r, one);
+    assert.ok(b && inside(one, r, b) && uia.pointInside(r, one, b.cx, b.cy), JSON.stringify(r));
   }
-  assert.deepStrictEqual(uia.toShot({ x: 500, y: 300, w: 1, h: 1 }, one), { x: 500, y: 300, w: 1, h: 1, cx: 500, cy: 300 });
+  assert.deepStrictEqual(uia.toShot({ x: 500, y: 300, w: 1, h: 1 }, one), { x: 500, y: 300, w: 1, h: 1 });
+  assert.deepStrictEqual(pcPick({ x: 500, y: 300, w: 1, h: 1 }, one), { cx: 500, cy: 300 });
   // the shot's own scale is the click tool's scale (sx, sy) when the shot has them
   assert.deepStrictEqual(uia.shotToScreen({ width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080, sx: 1.2, sy: 1.2 }, 800, 450), clickScreen({ width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 }, 800, 450));
   // a 2.4 scale: shot pixels 0, 1, 2, 3, 4 land on screen pixels 0, 2, 5, 7, 10; a 1-px control on screen pixel 3 or 4 is hit by no shot pixel
   const wide = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
   for (const x of [1, 3, 4, 6, 8, 9, 11]) {
     const r = { x, y: 1000, w: 1, h: 30 };
-    const b = uia.toShot(r, wide);
+    const b = pcPick(r, wide);
     const hit = [...Array(wide.width).keys()].some((px) => clickScreen(wide, px, 0).x === x);
-    assert.strictEqual(b.cx !== null, hit, `x ${x}`);
-    if (b.cx !== null) assert.ok(inside(wide, r, b), `x ${x}`);
+    if (b) assert.ok(inside(wide, r, b), `x ${x}`);
+    if (!hit) assert.strictEqual(b, null, `x ${x}`);
   }
-  const gap = uia.toShot({ x: 3, y: 1000, w: 1, h: 1 }, wide);
-  assert.ok(gap, 'the box itself is still there');
+  const gapRect = { x: 3, y: 1000, w: 1, h: 1 };
+  assert.ok(uia.toShot(gapRect, wide), 'the box itself is still there');
   assert.strictEqual(clickScreen(wide, 1, 0).x, 2); assert.strictEqual(clickScreen(wide, 2, 0).x, 5);
-  assert.strictEqual(gap.cx, null, 'no point for a control no pixel reaches');
-  assert.strictEqual(gap.cy, null);
+  assert.strictEqual(pcPick(gapRect, wide), null, 'no point for a control no pixel reaches');
   // every grid control of the round-trip shots, small ones too, either has an inside point or none
   for (const [shot, w] of [[wide, 3], [{ width: 1366, height: 768, screenWidth: 1366, screenHeight: 768 }, 2]]) {
-    for (let x = 0; x < 60; x++) { const r = { x, y: 20, w, h: 20 }; const b = uia.toShot(r, shot); assert.ok(b.cx === null || inside(shot, r, b), JSON.stringify(r)); }
+    for (let x = 0; x < 60; x++) { const r = { x, y: 20, w, h: 20 }; const b = pcPick(r, shot); assert.ok(b === null || inside(shot, r, b), JSON.stringify(r)); }
   }
 });
 
-test('uia format: a control too small to click by point says so and has no click part', () => {
+test('uia format: a control without a point from the PC (covered or too small) says so; the point printed is only the PC\'s, re-checked by Node', () => {
   const shot = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
-  const parsed = { windows: [{ title: 'W', front: true, elements: [{ type: 'Separator', name: 'thin', value: '', enabled: true, focused: false, x: 3, y: 1000, w: 1, h: 1 }, { type: 'Button', name: 'ok', value: '', enabled: true, focused: false, x: 100, y: 100, w: 100, h: 40 }] }], more: false };
-  const r = uia.formatElements(parsed, shot, (s) => String(s));
-  const lines = r.text.split('\n');
-  assert.match(lines[1], /^1\. Separator "thin" \(\d+,\d+ \d+x\d+\) too small to click by point$/);
-  assert.match(lines[2], /^2\. Button "ok" .* click \d+,\d+$/);
+  const base = { value: '', enabled: true, focused: false };
+  const ok = pcPick({ x: 100, y: 100, w: 100, h: 40 }, shot);
+  const parsed = { windows: [{ title: 'W', front: true, elements: [
+    { ...base, type: 'Separator', name: 'thin', x: 3, y: 1000, w: 1, h: 1 },
+    { ...base, type: 'Button', name: 'ok', x: 100, y: 100, w: 100, h: 40, cx: ok.cx, cy: ok.cy },
+    { ...base, type: 'Button', name: 'outside', x: 100, y: 100, w: 100, h: 40, cx: 800, cy: 450 },
+    { ...base, type: 'Button', name: 'nonint', x: 100, y: 100, w: 100, h: 40, cx: 1.5, cy: 2 },
+    { ...base, type: 'Button', name: 'covered', x: 100, y: 100, w: 100, h: 40 },
+  ] }], more: false };
+  const lines = uia.formatElements(parsed, shot, (s) => String(s)).text.split('\n');
+  assert.match(lines[1], /^1\. Separator "thin" \(\d+,\d+ \d+x\d+\) covered or too small to click by point$/);
+  assert.strictEqual(lines[2].endsWith(` click ${ok.cx},${ok.cy}`), true, lines[2]);
+  for (const i of [3, 4, 5]) { assert.match(lines[i], /covered or too small to click by point$/, lines[i]); assert.doesNotMatch(lines[i], / click \d/); }
+});
+
+test('uia parse: cx and cy are kept only as whole numbers inside the shot', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 };
+  const line = (extra) => `MMUIAS 1920 1080\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA ${JSON.stringify({ t: 'Button', n: 'b', x: 1, y: 2, w: 3, h: 4, ...extra })}\r\nMMUIAOK\r\n`;
+  const el = (extra, s = shot) => uia.parseUia(line(extra), s).windows[0].elements[0];
+  assert.strictEqual(el({ cx: 10, cy: 20 }).cx, 10);
+  assert.strictEqual(el({ cx: 10, cy: 20 }).cy, 20);
+  for (const bad of [{ cx: 1600, cy: 5 }, { cx: 5, cy: 900 }, { cx: -1, cy: 5 }, { cx: 1.5, cy: 5 }, { cx: '5', cy: 5 }, { cx: 5 }, { cy: 5 }]) assert.ok(!('cx' in el(bad)) && !('cy' in el(bad)), JSON.stringify(bad));
+  assert.strictEqual(el({ cx: 1599, cy: 899 }).cx, 1599);
+});
+
+test('uia script: the shot mapping (sx, sy, shot and screen sizes) is validated and is the only thing besides depth, limit, taskbar and filter that varies', () => {
+  const base = uia.uiaScript({});
+  const full = uia.uiaScript({ sx: 2.4, sy: 2.4, shotWidth: 1600, shotHeight: 900, screenWidth: 3840, screenHeight: 2160 });
+  assert.match(full, /\$mmsx = \[double\]2\.4; \$mmsy = \[double\]2\.4; \$mmshw = 1600; \$mmshh = 900; \$mmscw = 3840; \$mmsch = 2160; /);
+  assert.strictEqual(skeleton(full), skeleton(base), 'only the numbers differ');
+  assert.match(uia.uiaScript({ sx: 1.234567891, sy: 16 }), /\$mmsx = \[double\]1\.234568; \$mmsy = \[double\]16; /, 'up to 6 decimals');
+  for (const sx of [NaN, 0, -1, 17, 16.5, Infinity, '1.2', null, true, 1e-9]) assert.throws(() => uia.uiaScript({ sx }), /sx must be a number above 0 and at most 16/, String(sx));
+  for (const sy of [NaN, 0, 17, '2', null]) assert.throws(() => uia.uiaScript({ sy }), /sy must be a number/, String(sy));
+  for (const k of ['shotWidth', 'shotHeight', 'screenWidth', 'screenHeight']) {
+    for (const v of [NaN, 0, 32768, 1.5, '100', null, -5, Infinity]) assert.throws(() => uia.uiaScript({ [k]: v }), new RegExp(`${k} must be a whole number from 1 to 32767`), `${k} ${String(v)}`);
+    assert.doesNotThrow(() => uia.uiaScript({ [k]: 1 })); assert.doesNotThrow(() => uia.uiaScript({ [k]: 32767 }));
+  }
+  for (const re of FORBIDDEN) assert.doesNotMatch(full, re);
+  assert.ok(full.length < win.MAX_LINE);
+});
+
+test('uia script: the PC hit-tests the click point (FromPoint, Automation::Compare, floor-based rounding) for controls of the window in front only', () => {
+  const s = uia.uiaScript({});
+  assert.match(s, /\[System\.Windows\.Automation\.AutomationElement\]::FromPoint\(/);
+  assert.match(s, /\[System\.Windows\.Automation\.Automation\]::Compare\(/);
+  assert.match(s, /\[Math\]::Floor\(\[double\]\$px \* \$mmsx \+ 0\.5\)/);
+  assert.match(s, /\[Math\]::Floor\(\[double\]\$py \* \$mmsy \+ 0\.5\)/);
+  assert.doesNotMatch(s, /\[Math\]::Round|\[System\.Math\]::Round/, 'no banker\'s rounding for the projection');
+  assert.match(s, /\$steps -lt 30/);
+  assert.match(s, /if \(\$mmfront -and \$mmclock\.ElapsedMilliseconds -lt 9000\) \{ \$mmcp = & \$mmpick \$mme \$mmr;/);
+  assert.match(s, /\$mmo\['cx'\] = \[int\]\$mmcp\[0\]; \$mmo\['cy'\] = \[int\]\$mmcp\[1\]/);
+  assert.match(s, /try \{ \$hit = \[System\.Windows\.Automation\.AutomationElement\]::FromPoint\(.*\} catch \{ \$hit = \$null \}/);
+  // the candidate order of the model in these tests is the script's: 0, -1, +1 for x (outer) and y (inner)
+  assert.match(s, /foreach \(\$dx in @\(0, -1, 1\)\).*foreach \(\$dy in @\(0, -1, 1\)\)/);
 });
 
 test('uia script: it prints for every root window whether it is in front (the taskbar counts as in front)', () => {
@@ -226,7 +299,7 @@ test('uia script: it prints for every root window whether it is in front (the ta
 test('uia format: a window behind another one lists its controls without click points and says to bring it forward; a window in front keeps them', () => {
   const shot = { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 };
   const el = { type: 'Button', name: 'Save', value: '', enabled: true, focused: false, x: 100, y: 100, w: 50, h: 20 };
-  const r = uia.formatElements({ windows: [{ title: 'Back', front: false, elements: [el] }, { title: 'Front', front: true, elements: [{ ...el, name: 'Go' }] }], more: false }, shot, (s) => String(s));
+  const r = uia.formatElements({ windows: [{ title: 'Back', front: false, elements: [{ ...el, cx: 125, cy: 110 }] }, { title: 'Front', front: true, elements: [{ ...el, name: 'Go', cx: 125, cy: 110 }] }], more: false }, shot, (s) => String(s));
   assert.deepStrictEqual(r.text.split('\n'), [
     'Window "Back":', '1. Button "Save" (100,100 50x20)', uia.BEHIND,
     'Window "Front":', '2. Button "Go" (100,100 50x20) click 125,110',
@@ -240,7 +313,7 @@ const BTN = { t: 'Button', n: 'Save', x: 960, y: 540, w: 120, h: 60 };
 test('elements tool: look level, one fixed line as the user, text in the pixels of the shot, logged', async () => {
   const t = setup();
   const id = await shotOf(t);
-  answering(t, answer(1920, 1080, [BTN, { t: 'Edit', n: 'Name', v: 'Ann', x: 0, y: 0, w: 192, h: 108, f: true }, { t: 'Button', n: 'Delete', e: false, x: 1920, y: 0, w: 100, h: 40 }, { t: 'Button', n: 'Half', x: 1900, y: 1000, w: 100, h: 100 }]));
+  answering(t, answer(1920, 1080, [{ ...BTN, cx: 850, cy: 475 }, { t: 'Edit', n: 'Name', v: 'Ann', x: 0, y: 0, w: 192, h: 108, f: true, cx: 80, cy: 45 }, { t: 'Button', n: 'Delete', e: false, x: 1920, y: 0, w: 100, h: 40 }, { t: 'Button', n: 'Half', x: 1900, y: 1000, w: 100, h: 100, cx: 1592, cy: 867 }]));
   const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
   const lines = r.text.split('\n');
   assert.strictEqual(lines[0], 'Window "Notes":');
@@ -251,7 +324,8 @@ test('elements tool: look level, one fixed line as the user, text in the pixels 
   const run = t.runs().at(-1);
   assert.strictEqual(run.fields.type, 2);
   assert.strictEqual(run.fields.runAsUser, 2, 'in the signed-in user\'s session');
-  assert.strictEqual(run.fields.cmds, uia.uiaScript({ depth: 4, limit: 150, taskbar: false }));
+  assert.strictEqual(run.fields.cmds, uia.uiaScript({ depth: 4, limit: 150, taskbar: false, sx: 1.2, sy: 1.2, shotWidth: 1600, shotHeight: 900, screenWidth: 1920, screenHeight: 1080 }));
+  assert.match(run.fields.cmds, /\$mmsx = \[double\]1\.2; \$mmsy = \[double\]1\.2; \$mmshw = 1600; \$mmshh = 900; \$mmscw = 1920; \$mmsch = 1080; /, 'the shot\'s numbers are in the script');
   assert.deepStrictEqual(t.gateCalls.filter((g) => g.need !== 'look'), [], 'look level only: never an act or drive approval');
   assert.ok(t.gateCalls.some((g) => g.need === 'look' && g.pc === 'demo-pc'));
   assert.deepStrictEqual(t.logs.filter((l) => /^elements/.test(l)), ['elements (look) on demo-pc for sam: 3 elements']);
@@ -261,8 +335,9 @@ test('elements tool: the point it gives is the point a click uses (two-screen la
   const t = setup();
   Object.assign(t.shot, { width: 1920, height: 1080, screenWidth: 3840, screenHeight: 2160 });
   const id = await shotOf(t);
-  answering(t, answer(3840, 2160, [{ t: 'Button', n: 'Right screen', x: 4000, y: 100, w: 200, h: 50 }, { t: 'Button', n: 'Go', x: 2000, y: 1000, w: 300, h: 100 }]));
+  answering(t, answer(3840, 2160, [{ t: 'Button', n: 'Right screen', x: 4000, y: 100, w: 200, h: 50 }, { t: 'Button', n: 'Go', x: 2000, y: 1000, w: 300, h: 100, cx: 1075, cy: 525 }]));
   const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
+  assert.match(t.runs().at(-1).fields.cmds, /\$mmsx = \[double\]2; \$mmsy = \[double\]2; \$mmshw = 1920; \$mmshh = 1080; \$mmscw = 3840; \$mmsch = 2160; /);
   assert.doesNotMatch(r.text, /Right screen/);
   const m = /^1\. Button "Go" \((\d+),(\d+) (\d+)x(\d+)\) click (\d+),(\d+)$/m.exec(r.text);
   assert.ok(m, r.text);

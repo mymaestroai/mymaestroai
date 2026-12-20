@@ -798,7 +798,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const s = useShot(who, pc, a.shot);
     needPrimary(s, pc);
     const filter = typeof a.window === 'string' ? a.window.trim() : undefined;
-    const line = scriptOrError(() => uia.uiaScript({ depth, limit, window: filter, taskbar: a.taskbar === true, expectedPrimary: s.primaryName }));
+    const line = scriptOrError(() => uia.uiaScript({ depth, limit, window: filter, taskbar: a.taskbar === true, expectedPrimary: s.primaryName, sx: s.sx !== undefined ? s.sx : s.screenWidth / s.width, sy: s.sy !== undefined ? s.sy : s.screenHeight / s.height, shotWidth: s.width, shotHeight: s.height, screenWidth: s.screenWidth, screenHeight: s.screenHeight }));
     await authorize(who, 'look', pc, call, deadline, 'elements', UIA_WAIT_MS);
     const failed = (e) => { log(`elements (look) on ${pc.name} for ${who}: error (${clean(e && (e.code || e.message), 40)})`); return e; };
     let raw;
@@ -806,7 +806,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const out = raw.split(line).join('');   // the shell may echo the line
     if (win.blockedByAntivirus(out)) throw failed(await avBlocked(pc, 'request', deadline));
     if (out.includes(win.PRIMARY_CHANGED)) { monitorCache.delete(pc.id); throw failed(new ToolError('The main screen changed since that screenshot. Take a new screenshot.')); }
-    const parsed = uia.parseUia(out);
+    const parsed = uia.parseUia(out, s);
     if (!parsed.ok) throw failed(new ToolError(`${pc.name} did not give the list of controls. It may be locked, showing a secure screen, or no one is signed in.`));
     if (!parsed.screen || parsed.screen.w !== s.screenWidth || parsed.screen.h !== s.screenHeight) throw failed(new ToolError(win.SCREEN_CHANGED));
     if (!parsed.windows.length) throw failed(new ToolError(filter ? `No window on ${pc.name} has "${clean(filter, 80)}" in its title.` : `${pc.name} has no window in front to read.`));
