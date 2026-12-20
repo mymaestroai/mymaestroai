@@ -77,7 +77,7 @@ const filterOf = (script) => {
   return m[1] === "''" ? '' : String.fromCharCode(...m[2].split(',').map(Number));
 };
 // The script with the checked numbers and the filter's data taken out: what is left is the constant.
-const skeleton = (script) => script.replace(/\$mmdepth = \d+/, '$mmdepth = N').replace(/\$mmlimit = \d+/, '$mmlimit = N').replace(/\$mmtray = \$(true|false)/, '$mmtray = B').replace(/\$mmsx = \[double\][\d.]+; \$mmsy = \[double\][\d.]+; \$mmshw = \d+; \$mmshh = \d+; \$mmscw = \d+; \$mmsch = \d+; /, '$mmmap = M; ').replace(/\$mmfilter = (''|\(-join \[char\[\]\]@\([0-9,]+\)\)); /, '$mmfilter = F; ');
+const skeleton = (script) => script.replace(/\$mmdepth = \d+/, '$mmdepth = N').replace(/\$mmlimit = \d+/, '$mmlimit = N').replace(/\$mmtray = \$(true|false)/, '$mmtray = B').replace(/\$mmsx = \[double\]::Parse\('[^']+', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmsy = \[double\]::Parse\('[^']+', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmshw = \d+; \$mmshh = \d+; \$mmscw = \d+; \$mmsch = \d+; /, '$mmmap = M; ').replace(/\$mmfilter = (''|\(-join \[char\[\]\]@\([0-9,]+\)\)); /, '$mmfilter = F; ');
 
 test('uia script: one plain line, a constant except the numbers, the taskbar flag and the filter data', () => {
   const base = uia.uiaScript({});
@@ -135,19 +135,27 @@ const clickScreen = (s, x, y) => ({ x: Math.min(s.screenWidth - 1, Math.round(x 
 
 // A model of what the script's $mmpick does on the PC when nothing covers the control (the hit test always succeeds): the candidates in the script's order.
 // toShot no longer chooses a point; the PC does and Node only checks it (uia.pointInside).
+// The scale the script carries: parsed from its emitted text (the exact String(v), InvariantCulture), as the PC does.
+function scriptScale(shot) {
+  const s = uia.uiaScript({ sx: shot.sx !== undefined ? shot.sx : shot.screenWidth / shot.width, sy: shot.sy !== undefined ? shot.sy : shot.screenHeight / shot.height, shotWidth: shot.width, shotHeight: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight });
+  const m = /\$mmsx = \[double\]::Parse\('([^']+)', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmsy = \[double\]::Parse\('([^']+)'/.exec(s);
+  assert.ok(m, 'the scale is in the script');
+  return { sx: Number(m[1]), sy: Number(m[2]) };
+}
 function pcPick(r, shot, hit = () => true) {
   const sw = shot.screenWidth, sh = shot.screenHeight;
   const x0 = Math.max(0, r.x), y0 = Math.max(0, r.y), x1 = Math.min(sw, r.x + r.w), y1 = Math.min(sh, r.y + r.h);
   if (x1 <= x0 || y1 <= y0) return null;
   const kx = shot.width / sw, ky = shot.height / sh;
   const ccx = Math.max(0, Math.min(shot.width - 1, Math.round(((x0 + x1) / 2) * kx))), ccy = Math.max(0, Math.min(shot.height - 1, Math.round(((y0 + y1) / 2) * ky)));
-  const scale = (s, axis) => (axis === 'x' ? (s.sx !== undefined ? s.sx : sw / s.width) : (s.sy !== undefined ? s.sy : sh / s.height));
+  const sc = scriptScale(shot);
+  const scale = (s, axis) => (axis === 'x' ? sc.sx : sc.sy);
   for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) {
     const px = ccx + dx, py = ccy + dy;
     if (px < 0 || px >= shot.width || py < 0 || py >= shot.height) continue;
     const sx = Math.min(sw - 1, Math.floor(px * scale(shot, 'x') + 0.5)), sy = Math.min(sh - 1, Math.floor(py * scale(shot, 'y') + 0.5));
     if (sx < x0 || sx >= x1 || sy < y0 || sy >= y1) continue;
-    if (hit(sx, sy)) return { cx: px, cy: py };
+    if (hit(sx, sy)) return { cx: px, cy: py, hx: sx, hy: sy };
   }
   return null;
 }
@@ -171,9 +179,9 @@ test('uia coordinates: one screen at 100%, shot smaller than the screen: the poi
   const shot = { width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 };
   assert.ok(roundTrip(shot, grid(1920, 1080)) <= 1, 'within 1 px');
   assert.deepStrictEqual(uia.toShot({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { x: 0, y: 0, w: 1600, h: 900 });
-  assert.deepStrictEqual(pcPick({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { cx: 800, cy: 450 });
+  assert.deepStrictEqual(pcPick({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { cx: 800, cy: 450, hx: 960, hy: 540 });
   assert.deepStrictEqual(uia.toShot({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { x: 120, y: 60, w: 240, h: 120 }, 'a 1:1 shot gives the rectangle as it is');
-  assert.deepStrictEqual(pcPick({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { cx: 240, cy: 120 });
+  assert.deepStrictEqual(pcPick({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { cx: 240, cy: 120, hx: 240, hy: 120 });
 });
 
 test('uia coordinates: two screens, the main one scaled to 150% (physical 3840x2160): the boxes of the main screen convert, the other screen is dropped', () => {
@@ -185,7 +193,7 @@ test('uia coordinates: two screens, the main one scaled to 150% (physical 3840x2
   const cut = uia.toShot({ x: 3740, y: 100, w: 200, h: 100 }, shot);
   assert.deepStrictEqual(cut, { x: 1870, y: 50, w: 50, h: 50 });
   const cutPt = pcPick({ x: 3740, y: 100, w: 200, h: 100 }, shot);
-  assert.deepStrictEqual(cutPt, { cx: 1895, cy: 75 });
+  assert.deepStrictEqual(cutPt, { cx: 1895, cy: 75, hx: 3790, hy: 150 });
   assert.deepStrictEqual(clickScreen(shot, cutPt.cx, cutPt.cy), { x: 3790, y: 150 });
   // A narrower shot than half the screen (the picture is scaled by 2.4): the point is within half a shot pixel of the centre, the most a shot can say.
   const narrow = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
@@ -206,7 +214,7 @@ test('uia coordinates: the click point maps back INSIDE the control; a control n
     assert.ok(b && inside(one, r, b) && uia.pointInside(r, one, b.cx, b.cy), JSON.stringify(r));
   }
   assert.deepStrictEqual(uia.toShot({ x: 500, y: 300, w: 1, h: 1 }, one), { x: 500, y: 300, w: 1, h: 1 });
-  assert.deepStrictEqual(pcPick({ x: 500, y: 300, w: 1, h: 1 }, one), { cx: 500, cy: 300 });
+  assert.deepStrictEqual(pcPick({ x: 500, y: 300, w: 1, h: 1 }, one), { cx: 500, cy: 300, hx: 500, hy: 300 });
   // the shot's own scale is the click tool's scale (sx, sy) when the shot has them
   assert.deepStrictEqual(uia.shotToScreen({ width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080, sx: 1.2, sy: 1.2 }, 800, 450), clickScreen({ width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 }, 800, 450));
   // a 2.4 scale: shot pixels 0, 1, 2, 3, 4 land on screen pixels 0, 2, 5, 7, 10; a 1-px control on screen pixel 3 or 4 is hit by no shot pixel
@@ -234,15 +242,16 @@ test('uia format: a control without a point from the PC (covered or too small) s
   const ok = pcPick({ x: 100, y: 100, w: 100, h: 40 }, shot);
   const parsed = { windows: [{ title: 'W', front: true, elements: [
     { ...base, type: 'Separator', name: 'thin', x: 3, y: 1000, w: 1, h: 1 },
-    { ...base, type: 'Button', name: 'ok', x: 100, y: 100, w: 100, h: 40, cx: ok.cx, cy: ok.cy },
-    { ...base, type: 'Button', name: 'outside', x: 100, y: 100, w: 100, h: 40, cx: 800, cy: 450 },
-    { ...base, type: 'Button', name: 'nonint', x: 100, y: 100, w: 100, h: 40, cx: 1.5, cy: 2 },
+    { ...base, type: 'Button', name: 'ok', x: 100, y: 100, w: 100, h: 40, cx: ok.cx, cy: ok.cy, hx: ok.hx, hy: ok.hy },
+    { ...base, type: 'Button', name: 'outside', x: 100, y: 100, w: 100, h: 40, cx: 800, cy: 450, hx: 1600, hy: 900 },
+    { ...base, type: 'Button', name: 'nonint', x: 100, y: 100, w: 100, h: 40, cx: 1.5, cy: 2, hx: 3, hy: 4 },
     { ...base, type: 'Button', name: 'covered', x: 100, y: 100, w: 100, h: 40 },
+    { ...base, type: 'Button', name: 'nohit', x: 100, y: 100, w: 100, h: 40, cx: ok.cx, cy: ok.cy },
   ] }], more: false };
   const lines = uia.formatElements(parsed, shot, (s) => String(s)).text.split('\n');
   assert.match(lines[1], /^1\. Separator "thin" \(\d+,\d+ \d+x\d+\) covered or too small to click by point$/);
   assert.strictEqual(lines[2].endsWith(` click ${ok.cx},${ok.cy}`), true, lines[2]);
-  for (const i of [3, 4, 5]) { assert.match(lines[i], /covered or too small to click by point$/, lines[i]); assert.doesNotMatch(lines[i], / click \d/); }
+  for (const i of [3, 4, 5, 6]) { assert.match(lines[i], /covered or too small to click by point$/, lines[i]); assert.doesNotMatch(lines[i], / click \d/); }
 });
 
 test('uia parse: cx and cy are kept only as whole numbers inside the shot', () => {
@@ -258,10 +267,10 @@ test('uia parse: cx and cy are kept only as whole numbers inside the shot', () =
 test('uia script: the shot mapping (sx, sy, shot and screen sizes) is validated and is the only thing besides depth, limit, taskbar and filter that varies', () => {
   const base = uia.uiaScript({});
   const full = uia.uiaScript({ sx: 2.4, sy: 2.4, shotWidth: 1600, shotHeight: 900, screenWidth: 3840, screenHeight: 2160 });
-  assert.match(full, /\$mmsx = \[double\]2\.4; \$mmsy = \[double\]2\.4; \$mmshw = 1600; \$mmshh = 900; \$mmscw = 3840; \$mmsch = 2160; /);
+  assert.match(full, /\$mmsx = \[double\]::Parse\('2\.4', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmsy = \[double\]::Parse\('2\.4', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmshw = 1600; \$mmshh = 900; \$mmscw = 3840; \$mmsch = 2160; /);
   assert.strictEqual(skeleton(full), skeleton(base), 'only the numbers differ');
-  assert.match(uia.uiaScript({ sx: 1.234567891, sy: 16 }), /\$mmsx = \[double\]1\.234568; \$mmsy = \[double\]16; /, 'up to 6 decimals');
-  for (const sx of [NaN, 0, -1, 17, 16.5, Infinity, '1.2', null, true, 1e-9]) assert.throws(() => uia.uiaScript({ sx }), /sx must be a number above 0 and at most 16/, String(sx));
+  assert.match(uia.uiaScript({ sx: 1.234567891, sy: 16 }), /\$mmsx = \[double\]::Parse\('1\.234567891', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmsy = \[double\]::Parse\('16', /, 'the exact value, not rounded');
+  for (const sx of [NaN, 0, -1, 17, 16.5, Infinity, 1e400, -Infinity, '1.2', null, true]) assert.throws(() => uia.uiaScript({ sx }), /sx must be a number above 0 and at most 16/, String(sx));
   for (const sy of [NaN, 0, 17, '2', null]) assert.throws(() => uia.uiaScript({ sy }), /sy must be a number/, String(sy));
   for (const k of ['shotWidth', 'shotHeight', 'screenWidth', 'screenHeight']) {
     for (const v of [NaN, 0, 32768, 1.5, '100', null, -5, Infinity]) assert.throws(() => uia.uiaScript({ [k]: v }), new RegExp(`${k} must be a whole number from 1 to 32767`), `${k} ${String(v)}`);
@@ -299,7 +308,7 @@ test('uia script: it prints for every root window whether it is in front (the ta
 test('uia format: a window behind another one lists its controls without click points and says to bring it forward; a window in front keeps them', () => {
   const shot = { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 };
   const el = { type: 'Button', name: 'Save', value: '', enabled: true, focused: false, x: 100, y: 100, w: 50, h: 20 };
-  const r = uia.formatElements({ windows: [{ title: 'Back', front: false, elements: [{ ...el, cx: 125, cy: 110 }] }, { title: 'Front', front: true, elements: [{ ...el, name: 'Go', cx: 125, cy: 110 }] }], more: false }, shot, (s) => String(s));
+  const r = uia.formatElements({ windows: [{ title: 'Back', front: false, elements: [{ ...el, cx: 125, cy: 110, hx: 125, hy: 110 }] }, { title: 'Front', front: true, elements: [{ ...el, name: 'Go', cx: 125, cy: 110, hx: 125, hy: 110 }] }], more: false }, shot, (s) => String(s));
   assert.deepStrictEqual(r.text.split('\n'), [
     'Window "Back":', '1. Button "Save" (100,100 50x20)', uia.BEHIND,
     'Window "Front":', '2. Button "Go" (100,100 50x20) click 125,110',
@@ -313,7 +322,7 @@ const BTN = { t: 'Button', n: 'Save', x: 960, y: 540, w: 120, h: 60 };
 test('elements tool: look level, one fixed line as the user, text in the pixels of the shot, logged', async () => {
   const t = setup();
   const id = await shotOf(t);
-  answering(t, answer(1920, 1080, [{ ...BTN, cx: 850, cy: 475 }, { t: 'Edit', n: 'Name', v: 'Ann', x: 0, y: 0, w: 192, h: 108, f: true, cx: 80, cy: 45 }, { t: 'Button', n: 'Delete', e: false, x: 1920, y: 0, w: 100, h: 40 }, { t: 'Button', n: 'Half', x: 1900, y: 1000, w: 100, h: 100, cx: 1592, cy: 867 }]));
+  answering(t, answer(1920, 1080, [{ ...BTN, cx: 850, cy: 475, hx: 1020, hy: 570 }, { t: 'Edit', n: 'Name', v: 'Ann', x: 0, y: 0, w: 192, h: 108, f: true, cx: 80, cy: 45, hx: 96, hy: 54 }, { t: 'Button', n: 'Delete', e: false, x: 1920, y: 0, w: 100, h: 40 }, { t: 'Button', n: 'Half', x: 1900, y: 1000, w: 100, h: 100, cx: 1592, cy: 867, hx: 1910, hy: 1040 }]));
   const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
   const lines = r.text.split('\n');
   assert.strictEqual(lines[0], 'Window "Notes":');
@@ -325,7 +334,7 @@ test('elements tool: look level, one fixed line as the user, text in the pixels 
   assert.strictEqual(run.fields.type, 2);
   assert.strictEqual(run.fields.runAsUser, 2, 'in the signed-in user\'s session');
   assert.strictEqual(run.fields.cmds, uia.uiaScript({ depth: 4, limit: 150, taskbar: false, sx: 1.2, sy: 1.2, shotWidth: 1600, shotHeight: 900, screenWidth: 1920, screenHeight: 1080 }));
-  assert.match(run.fields.cmds, /\$mmsx = \[double\]1\.2; \$mmsy = \[double\]1\.2; \$mmshw = 1600; \$mmshh = 900; \$mmscw = 1920; \$mmsch = 1080; /, 'the shot\'s numbers are in the script');
+  assert.match(run.fields.cmds, /\$mmsx = \[double\]::Parse\('1\.2', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmsy = \[double\]::Parse\('1\.2', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmshw = 1600; \$mmshh = 900; \$mmscw = 1920; \$mmsch = 1080; /, 'the shot\'s numbers are in the script');
   assert.deepStrictEqual(t.gateCalls.filter((g) => g.need !== 'look'), [], 'look level only: never an act or drive approval');
   assert.ok(t.gateCalls.some((g) => g.need === 'look' && g.pc === 'demo-pc'));
   assert.deepStrictEqual(t.logs.filter((l) => /^elements/.test(l)), ['elements (look) on demo-pc for sam: 3 elements']);
@@ -335,9 +344,9 @@ test('elements tool: the point it gives is the point a click uses (two-screen la
   const t = setup();
   Object.assign(t.shot, { width: 1920, height: 1080, screenWidth: 3840, screenHeight: 2160 });
   const id = await shotOf(t);
-  answering(t, answer(3840, 2160, [{ t: 'Button', n: 'Right screen', x: 4000, y: 100, w: 200, h: 50 }, { t: 'Button', n: 'Go', x: 2000, y: 1000, w: 300, h: 100, cx: 1075, cy: 525 }]));
+  answering(t, answer(3840, 2160, [{ t: 'Button', n: 'Right screen', x: 4000, y: 100, w: 200, h: 50 }, { t: 'Button', n: 'Go', x: 2000, y: 1000, w: 300, h: 100, cx: 1075, cy: 525, hx: 2150, hy: 1050 }]));
   const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
-  assert.match(t.runs().at(-1).fields.cmds, /\$mmsx = \[double\]2; \$mmsy = \[double\]2; \$mmshw = 1920; \$mmshh = 1080; \$mmscw = 3840; \$mmsch = 2160; /);
+  assert.match(t.runs().at(-1).fields.cmds, /\$mmsx = \[double\]::Parse\('2', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmsy = \[double\]::Parse\('2', \[System\.Globalization\.CultureInfo\]::InvariantCulture\); \$mmshw = 1920; \$mmshh = 1080; \$mmscw = 3840; \$mmsch = 2160; /);
   assert.doesNotMatch(r.text, /Right screen/);
   const m = /^1\. Button "Go" \((\d+),(\d+) (\d+)x(\d+)\) click (\d+),(\d+)$/m.exec(r.text);
   assert.ok(m, r.text);
@@ -440,4 +449,55 @@ test('elements tool: the tool list entry is a look-level tool with a plain descr
   assert.deepStrictEqual(Object.keys(t.inputSchema.properties).sort(), ['computer', 'depth', 'limit', 'shot', 'taskbar', 'window']);
   assert.deepStrictEqual([t.inputSchema.properties.depth.minimum, t.inputSchema.properties.depth.maximum, t.inputSchema.properties.limit.minimum, t.inputSchema.properties.limit.maximum, t.inputSchema.properties.window.maxLength], [1, 8, 10, 400, 80]);
   assert.doesNotMatch(t.description, /asks the owner/);
+});
+
+test('uia scale: the exact scale is sent, so the PC hit-tests the pixel the click lands on (1366-px screen, 1200-px shot)', () => {
+  const shot = { width: 1200, height: 675, screenWidth: 1366, screenHeight: 768 };
+  const sx = 1366 / 1200, sy = 768 / 675;
+  assert.strictEqual(Math.round(300 * 1366 / 1200), 342);
+  assert.notStrictEqual(Math.floor(300 * Number(sx.toFixed(6)) + 0.5), 342, 'the 6-decimal scale gave 341: the old bug');
+  const s = uia.uiaScript({ sx, sy, shotWidth: 1200, shotHeight: 675, screenWidth: 1366, screenHeight: 768 });
+  assert.ok(s.includes(`[double]::Parse('${String(sx)}', [System.Globalization.CultureInfo]::InvariantCulture)`), 'String(sx) and InvariantCulture in the script');
+  assert.ok(s.includes(`[double]::Parse('${String(sy)}', [System.Globalization.CultureInfo]::InvariantCulture)`));
+  const sc = scriptScale(shot);
+  assert.strictEqual(Math.floor(300 * sc.sx + 0.5), 342, 'the script\'s projection');
+  assert.strictEqual(uia.shotToScreen({ ...shot, sx, sy }, 300, 100).x, 342, 'the click');
+  assert.strictEqual(uia.shotToScreen(shot, 300, 100).x, 342, 'the click without a remembered scale');
+  // a 1-pixel-wide control at screen x=342 is picked at shot x=300 and the point is published with the PC's own hit pixel
+  const r = { x: 342, y: 100, w: 1, h: 10 };
+  const b = pcPick(r, shot);
+  assert.ok(b && b.hx === 342 && b.cx === 300, JSON.stringify(b));
+  const el = { type: 'Button', name: 'thin', value: '', enabled: true, focused: false, ...r, ...b };
+  assert.match(uia.formatElements({ windows: [{ title: 'W', front: true, elements: [el] }], more: false }, shot, (t) => String(t)).text, / click 300,\d+$/);
+});
+
+test('uia scale: refuses what is not a plain numeric scale', () => {
+  for (const v of [NaN, Infinity, -Infinity, 1e400, -1, 0, 17, '2', '1e400', null, {}, [2]]) assert.throws(() => uia.uiaScript({ sx: v }), /sx must be a number above 0 and at most 16/, String(v));
+  for (const v of [NaN, 1e400, -0.5, 'x']) assert.throws(() => uia.uiaScript({ sy: v }), /sy must be a number above 0 and at most 16/, String(v));
+  for (const v of [1, 2.4, 1.5e-7, 16, 0.1 + 0.2]) assert.match(uia.uiaScript({ sx: v }), /\$mmsx = \[double\]::Parse\('\d+(\.\d+)?(e[+-]?\d+)?', \[System\.Globalization\.CultureInfo\]::InvariantCulture\)/, String(v));
+});
+
+test('uia format: the point is printed only when the PC hit-tested exactly the pixel the click lands on', () => {
+  const shot = { width: 1200, height: 675, screenWidth: 1366, screenHeight: 768 };
+  const base = { type: 'Button', name: 'b', value: '', enabled: true, focused: false, x: 330, y: 110, w: 30, h: 10 };
+  const text = (e) => uia.formatElements({ windows: [{ title: 'W', front: true, elements: [e] }], more: false }, shot, (t) => String(t)).text.split('\n')[1];
+  const p = uia.shotToScreen(shot, 300, 100);
+  assert.deepStrictEqual(p, { x: 342, y: 114 });
+  assert.match(text({ ...base, cx: 300, cy: 100, hx: 342, hy: 114 }), / click 300,100$/, 'matching hx, hy: the point');
+  assert.match(text({ ...base, cx: 300, cy: 100, hx: 341, hy: 114 }), /covered or too small to click by point$/, 'the old off-by-one pixel');
+  assert.match(text({ ...base, cx: 300, cy: 100, hx: 342, hy: 113 }), /covered or too small to click by point$/);
+  assert.match(text({ ...base, cx: 300, cy: 100 }), /covered or too small to click by point$/, 'no hit pixel');
+  // matching, but outside the box: no point either
+  assert.match(text({ ...base, x: 400, cx: 300, cy: 100, hx: 342, hy: 114 }), /covered or too small to click by point$/);
+});
+
+test('uia parse: hx and hy are kept only as whole numbers inside the screen', () => {
+  const shot = { width: 1200, height: 675, screenWidth: 1366, screenHeight: 768 };
+  const line = (extra) => `MMUIAS 1366 768\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA ${JSON.stringify({ t: 'Button', n: 'b', x: 1, y: 2, w: 3, h: 4, ...extra })}\r\nMMUIAOK\r\n`;
+  const el = (extra) => uia.parseUia(line(extra), shot).windows[0].elements[0];
+  assert.strictEqual(el({ cx: 300, cy: 100, hx: 342, hy: 114 }).hx, 342);
+  assert.strictEqual(el({ cx: 300, cy: 100, hx: 342, hy: 114 }).hy, 114);
+  for (const bad of [{ hx: 1366, hy: 5 }, { hx: 5, hy: 768 }, { hx: -1, hy: 5 }, { hx: 1.5, hy: 5 }, { hx: '5', hy: 5 }, { hx: 5 }, { hy: 5 }]) assert.ok(!('hx' in el(bad)) && !('hy' in el(bad)), JSON.stringify(bad));
+  assert.match(uia.uiaScript({}), /return @\(\$px, \$py, \$sxp, \$syp\)/);
+  assert.match(uia.uiaScript({}), /\$mmo\['hx'\] = \[int\]\$mmcp\[2\]; \$mmo\['hy'\] = \[int\]\$mmcp\[3\]/);
 });

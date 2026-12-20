@@ -46,7 +46,7 @@ const PICK = '$mmpick = { param($e, $r) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [
   + 'foreach ($dy in @(0, -1, 1)) { $py = $ccy + $dy; if ($py -lt 0 -or $py -ge $mmshh) { continue }; $syp = [int][Math]::Min($mmsch - 1, [Math]::Floor([double]$py * $mmsy + 0.5)); if ($syp -lt $y0 -or $syp -ge $y1) { continue }; '
   + 'if ($mmclock.ElapsedMilliseconds -ge ' + WALK_MS + ') { return $null }; '
   + '$hit = $null; try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($sxp, $syp))) } catch { $hit = $null }; '
-  + '$a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { return @($px, $py) }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ } } }; return $null }';
+  + '$a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { return @($px, $py, $sxp, $syp) }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ } } }; return $null }';
 
 // The fixed part. $mmcut cuts a text to MAX_TEXT characters; the walk is breadth first over the control view.
 const BODY = [
@@ -66,7 +66,7 @@ const BODY = [
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; if (-not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
     + "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } }; "
     + "$mmo = [ordered]@{ t = ($mmc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
-    + "if ($mmfront -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1] } }; "
+    + "if ($mmfront -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
     + "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); $mmn++ } } catch { }; "
     + 'if ($mmd -lt $mmdepth) { try { $mmk = $mmwalker.GetFirstChild($mme); while ($mmk -ne $null) { $mmq.Enqueue(@($mmk, ($mmd + 1))); $mmk = $mmwalker.GetNextSibling($mmk) } } catch { } } }; '
     + "if ($mmq.Count -gt 0) { $mmmore = $true } }",
@@ -76,17 +76,17 @@ const BODY = [
 
 // depth 1-8 and limit 10-400 are whole numbers (checked here), window is data (see filterData), taskbar a boolean, expectedPrimary the main screen's name
 // when the screenshot said one (the same check the click makes: the live main screen must still be that one).
-// sx, sy (the shot's scale, 0 to 16, up to 6 decimals), shotWidth, shotHeight, screenWidth, screenHeight (whole numbers 1-32767) are the shot's mapping: the
+// sx, sy (the shot's scale, above 0 to 16, sent exactly as String(v) and parsed with InvariantCulture), shotWidth, shotHeight, screenWidth, screenHeight (whole numbers 1-32767) are the shot's mapping: the
 // PC picks and hit-tests each click point with it (see PICK).
 const scale = (v, name) => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0 || v > 16) throw new win.WindowsError(`${name} must be a number above 0 and at most 16.`);
-  const t = v.toFixed(6).replace(/0+$/, '').replace(/\.$/, '');
-  if (!/^\d{1,2}(\.\d{1,6})?$/.test(t) || Number(t) <= 0) throw new win.WindowsError(`${name} must be a number above 0 and at most 16.`);
-  return t;
+  const t = String(v);   // the exact value: the click uses it unrounded, so the hit test must too
+  if (!/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(t)) throw new win.WindowsError(`${name} must be a numeric scale.`);
+  return `[double]::Parse('${t}', [System.Globalization.CultureInfo]::InvariantCulture)`;   // a comma-decimal Windows locale must not break it
 };
 function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, expectedPrimary, sx = 1, sy = 1, shotWidth = 1920, shotHeight = 1080, screenWidth = 1920, screenHeight = 1080 } = {}) {
   int(depth, 'depth', 1, MAX_DEPTH); int(limit, 'limit', 10, MAX_LIMIT);
-  const mapping = [`$mmsx = [double]${scale(sx, 'sx')}`, `$mmsy = [double]${scale(sy, 'sy')}`, `$mmshw = ${int(shotWidth, 'shotWidth', 1, 32767)}`, `$mmshh = ${int(shotHeight, 'shotHeight', 1, 32767)}`,
+  const mapping = [`$mmsx = ${scale(sx, 'sx')}`, `$mmsy = ${scale(sy, 'sy')}`, `$mmshw = ${int(shotWidth, 'shotWidth', 1, 32767)}`, `$mmshh = ${int(shotHeight, 'shotHeight', 1, 32767)}`,
     `$mmscw = ${int(screenWidth, 'screenWidth', 1, 32767)}`, `$mmsch = ${int(screenHeight, 'screenHeight', 1, 32767)}`];
   if (typeof taskbar !== 'boolean') throw new win.WindowsError('taskbar must be true or false.');
   const data = filterData(filter);
@@ -123,6 +123,8 @@ function parseUia(stdout, shot) {
       const el = { type: str(j.t), name: str(j.n), value: str(j.v), enabled: j.e !== false, focused: j.f === true, x: j.x, y: j.y, w: j.w, h: j.h };
       const okc = (v, max) => Number.isInteger(v) && v >= 0 && (!shot || v < max);
       if (okc(j.cx, shot && shot.width) && okc(j.cy, shot && shot.height)) { el.cx = j.cx; el.cy = j.cy; }
+      // hx, hy: the screen pixel the PC hit-tested for that point; formatElements compares it with the click mapping
+      if (okc(j.hx, shot && shot.screenWidth) && okc(j.hy, shot && shot.screenHeight)) { el.hx = j.hx; el.hy = j.hy; }
       out.windows[out.windows.length - 1].elements.push(el);
     }
   }
@@ -158,6 +160,13 @@ function shotToScreen(shot, x, y) {
   return { x: Math.min(shot.screenWidth - 1, Math.round(x * sx)), y: Math.min(shot.screenHeight - 1, Math.round(y * sy)) };
 }
 
+// Did the PC hit-test exactly the screen pixel the click will land on? Both the shot point and the hit pixel must be whole numbers.
+function hitMatches(e, shot) {
+  if (![e.cx, e.cy, e.hx, e.hy].every(Number.isInteger)) return false;
+  const p = shotToScreen(shot, e.cx, e.cy);
+  return p.x === e.hx && p.y === e.hy;
+}
+
 // The text for the agent. `clean` is the server's text cleaner (control characters out, secrets hidden, cut). Cut at MAX_BYTES with a note.
 function formatElements(parsed, shot, clean) {
   const q = (s) => clean(s, MAX_TEXT).replace(/"/g, "'");
@@ -171,7 +180,7 @@ function formatElements(parsed, shot, clean) {
       if (!b) { dropped++; continue; }
       n++;
       const value = e.value ? ` [${q(e.value)}]` : '';
-      const point = behind ? '' : pointInside(e, shot, e.cx, e.cy) ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
+      const point = behind ? '' : hitMatches(e, shot) && pointInside(e, shot, e.cx, e.cy) ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
       lines.push(`${n}. ${clean(e.type, 40) || 'Unknown'} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`);
     }
     if (behind) lines.push(BEHIND);
