@@ -111,7 +111,7 @@ test('the manifest, setup and check load through the hub loader', () => {
   assert.strictEqual(typeof m.code.checks.server, 'function');
   assert.strictEqual(m.hasGuide, true);
   assert.deepStrictEqual(mf.tools, {
-    computers: 'read', info: 'read', screenshot: 'read', run: 'write', click: 'write', type: 'write', key: 'write', scroll: 'write',
+    computers: 'read', info: 'read', screenshot: 'read', elements: 'read', run: 'write', click: 'write', type: 'write', key: 'write', scroll: 'write', batch: 'write',
     health: 'hub', start: 'hub', installer_link: 'hub', computers_status: 'hub',
     desktop_sessions: 'hub', desktop_open: 'hub', desktop_endpoint: 'hub', desktop_connect: 'hub', desktop_end: 'hub',
   });

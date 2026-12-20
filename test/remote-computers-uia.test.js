@@ -1,0 +1,307 @@
+'use strict';
+// Remote computers, the elements tool: the fixed UI Automation script (only checked numbers and the window filter as data reach it), the conversion of
+// screen rectangles to the pixels of a screenshot (the inverse of the click mapping), the 24 KB cut, and the tool's rules (look level, refused while a
+// person has the desktop open, Windows only, logged). Nothing here talks to a computer: a stand-in MeshCentral client answers with made-up output.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const win = require('../modules/remote-computers/lib/windows');
+const uia = require('../modules/remote-computers/lib/uia');
+const { MeshError } = require('../modules/remote-computers/lib/meshclient');
+const { createRemote, TOOLS } = require('../modules/remote-computers/server');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rc-uia-'));
+const FORBIDDEN = [/\biex\b/i, /Invoke-Expression/i, /FromBase64String/, /EncodedCommand|\s-enc\b/i, /[\r\n]/];
+const ID_A = 'Abcdefghijkl0123456789';
+const NODES = { 'mesh//g1': [{ _id: `node//${ID_A}`, name: 'demo-pc', osdesc: 'Windows 11 Pro', conn: 1, agct: 1783000000000, agent: { id: 4, ver: 12 } }] };
+const LINUX_NODES = { 'mesh//g1': [{ _id: 'node//Lbcdefghijkl0123456789', name: 'box', osdesc: 'Ubuntu 22.04', conn: 1, agct: 1783000000000, agent: { id: 6, ver: 12 } }] };
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('a picture')]);
+const AGENT = { __agent: 'sam', __call: 'call-1' };
+
+// The stand-ins of remote-computers-tools.test.js (setup()), cut down to what a screenshot and a Windows computer's answer need.
+function setup(over = {}) {
+  const time = { t: new Date(2026, 10, 7, 9, 5, 3).getTime() };
+  const calls = [], logs = [], gateCalls = [];
+  const handlers = {};
+  const client = {
+    request: async (action, fields, opts) => {
+      calls.push({ action, fields, opts });
+      if (handlers[action]) return handlers[action](fields, opts);
+      if (action === 'nodes') return { action: 'nodes', nodes: NODES };
+      throw new MeshError('Unexpected action in the test.', 'EMESH');
+    },
+  };
+  const gate = {
+    require: async (agent, need, pc) => { gateCalls.push({ agent, need, pc: pc && pc.name }); },
+    stillValid: () => true,
+  };
+  const shot = { width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080, primaryKnown: true, onPrimary: true, jpeg: JPEG };
+  class FakeWS extends EventEmitter {
+    constructor() { super(); setImmediate(() => this.emit('open')); }
+    close() {}
+  }
+  const person = { request: async () => ({ action: 'msg', result: 'OK' }), exchange: async () => ({ action: 'authcookie', cookie: 'CooKie$1@x', rcookie: 'rCooKie$2@y' }) };
+  const captureDesktop = async () => ({ ...shot, display: 0, tiles: 4 });
+  const open = { on: false };
+  const desktop = { forNode: () => (open.on ? { who: { name: 'Pat' }, until: time.t + 600000, unknown: false } : null), forQuery: () => (open.on ? { who: { name: 'Pat' }, until: time.t + 600000, unknown: false } : null) };
+  const remote = createRemote({
+    env: { MODULE_SETTINGS: JSON.stringify({ levels: ['sam:look', 'pat:drive'], session_minutes: 30, click_jitter: 0, ...(over.settings || {}) }), CONNECTOR_DATA_HOME: tmp() },
+    write: () => {}, log: (...a) => logs.push(a.join(' ')),
+    deps: { agentClient: client, group: 'mesh//g1', now: () => time.t, WebSocket: FakeWS, captureDesktop, personClient: person, adminClient: { request: async () => ({ success: 1 }) },
+      personStore: { read: () => ({ user: 'person', pass: 'pw' }), write() {} }, endpoint: () => ({ port: 9971, servername: 'hub.example.ts.net', ca: 'CA-PEM' }), gate, desktop },
+  });
+  let n = 0;
+  const call = async (name, args) => {
+    const r = (await remote.handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } })).result;
+    const text = r.content[0].text;
+    if (r.isError) return { error: text };
+    try { return JSON.parse(text); } catch { return { text }; }
+  };
+  const runs = () => calls.filter((c) => c.action === 'runcommands');
+  return { remote, calls, logs, gateCalls, handlers, shot, time, open, call, runs };
+}
+const shotOf = async (t) => (await t.call('screenshot', { ...AGENT, computer: 'demo-pc' })).shot;
+
+// What the computer would print for a list of elements: [{ t, n, v, e, f, x, y, w, h }].
+const answer = (sw, sh, els, { more = false, title = 'Notes' } = {}) => [`MMUIAS ${sw} ${sh}`, `MMUIAW ${JSON.stringify({ t: title })}`, ...els.map((e) => `MMUIA ${JSON.stringify({ e: true, f: false, v: '', ...e })}`), ...(more ? ['MMUIAMORE'] : []), 'MMUIAOK', ''].join('\r\n');
+const answering = (t, text) => { t.handlers.runcommands = async () => ({ result: text }); };
+
+// ── the script ───────────────────────────────────────────────────────────────────────────────────
+const HOSTILE = ['it\'s "quoted"', '$(Stop-Computer -Force)', 'a`nb`$x', 'x; Remove-Item C:\\ -Recurse #', 'line1\nline2\r\nline3', '\'; Stop-Process -Name x; \'', '"; iex "calc"; "', '${env:USERNAME}', 'caf\u00e9 \u4e2d\u6587 \ud83d\ude00'];
+const filterOf = (script) => {
+  const m = /\$mmfilter = (''|\(-join \[char\[\]\]@\(([0-9,]+)\)\)); /.exec(script);
+  assert.ok(m, 'the filter statement');
+  return m[1] === "''" ? '' : String.fromCharCode(...m[2].split(',').map(Number));
+};
+// The script with the checked numbers and the filter's data taken out: what is left is the constant.
+const skeleton = (script) => script.replace(/\$mmdepth = \d+/, '$mmdepth = N').replace(/\$mmlimit = \d+/, '$mmlimit = N').replace(/\$mmtray = \$(true|false)/, '$mmtray = B').replace(/\$mmfilter = (''|\(-join \[char\[\]\]@\([0-9,]+\)\)); /, '$mmfilter = F; ');
+
+test('uia script: one plain line, a constant except the numbers, the taskbar flag and the filter data', () => {
+  const base = uia.uiaScript({});
+  for (const re of FORBIDDEN) assert.doesNotMatch(base, re);
+  assert.doesNotMatch(base, /ToBase64String|CopyFromScreen|System\.Drawing/);
+  assert.match(base, /\$mmdepth = 4; \$mmlimit = 150; \$mmtray = \$false; \$mmfilter = ''; /);
+  assert.match(base, /UIAutomationClient, UIAutomationTypes/);
+  assert.match(base, /GetForegroundWindow/);
+  assert.match(base, /MMUIAOK/);
+  assert.match(base, /IsPassword/, 'a password field is never read');
+  const base2 = uia.uiaScript({ depth: 8, limit: 400, taskbar: true, window: 'Report' });
+  assert.match(base2, /\$mmdepth = 8; \$mmlimit = 400; \$mmtray = \$true; /);
+  assert.strictEqual(skeleton(base2), skeleton(base), 'only the numbers, the flag and the filter data differ');
+  assert.ok(base.length < win.MAX_LINE);
+});
+
+test('uia script: a window filter with quotes, $(...), backticks, semicolons and line breaks is data only', () => {
+  const base = skeleton(uia.uiaScript({}));
+  for (const f of HOSTILE) {
+    const s = uia.uiaScript({ window: f });
+    for (const re of FORBIDDEN) assert.doesNotMatch(s, re, JSON.stringify(f));
+    assert.ok(!s.includes(f), `the filter text is not in the script: ${JSON.stringify(f)}`);
+    for (const piece of f.split(/[\s]+/).filter((p) => p.length > 3)) assert.ok(!s.includes(piece), `no piece of it either: ${JSON.stringify(piece)}`);
+    assert.strictEqual(skeleton(s), base, 'the rest of the script is the constant');
+    assert.strictEqual(filterOf(s), f, 'the data decodes to the input');
+    assert.ok(/^[\x20-\x7e]*$/.test(s), 'nothing but plain ASCII goes out');
+  }
+  assert.strictEqual(filterOf(uia.uiaScript({ window: '' })), '');
+  assert.strictEqual(filterOf(uia.uiaScript({ window: 'x'.repeat(80) })), 'x'.repeat(80));
+  assert.throws(() => uia.uiaScript({ window: 'x'.repeat(81) }), win.WindowsError);
+  assert.throws(() => uia.uiaScript({ window: 5 }), win.WindowsError);
+});
+
+test('uia script: depth 0 and 9, limit 9 and 401 and other bad values are refused; the main screen name is checked like the click does', () => {
+  for (const depth of [0, 9, -1, 1.5, '4', NaN, null]) assert.throws(() => uia.uiaScript({ depth }), /depth must be a whole number from 1 to 8/, String(depth));
+  for (const limit of [9, 401, 0, 150.5, '150', Infinity, null]) assert.throws(() => uia.uiaScript({ limit }), /limit must be a whole number from 10 to 400/, String(limit));
+  for (const taskbar of ['true', 1, null]) assert.throws(() => uia.uiaScript({ taskbar }), /taskbar must be true or false/);
+  for (const [depth, limit] of [[1, 10], [8, 400]]) assert.doesNotThrow(() => uia.uiaScript({ depth, limit }));
+  assert.match(uia.uiaScript({ expectedPrimary: '\\\\.\\DISPLAY2' }), /PrimaryScreen\.DeviceName -ne '\\\\\.\\DISPLAY2'/);
+  assert.throws(() => uia.uiaScript({ expectedPrimary: "x'; calc; '" }), win.WindowsError);
+});
+
+test('uia parse: only lines in the exact shape count; the shell prompt in front is dropped', () => {
+  const p = uia.parseUia('PS C:\\> MMUIAS 1920 1080\r\nMMUIAW {"t":"A"}\r\nMMUIA {"t":"Button","n":"OK","v":"","e":true,"f":true,"x":1,"y":2,"w":3,"h":4}\r\nMMUIA {"t":"Bad","x":"1","y":2,"w":3,"h":4}\r\nMMUIA not json\r\nMMUIAMORE\r\nMMUIAOK\r\n');
+  assert.deepStrictEqual(p.screen, { w: 1920, h: 1080 });
+  assert.strictEqual(p.ok, true); assert.strictEqual(p.more, true);
+  assert.deepStrictEqual(p.windows, [{ title: 'A', elements: [{ type: 'Button', name: 'OK', value: '', enabled: true, focused: true, x: 1, y: 2, w: 3, h: 4 }] }]);
+  assert.strictEqual(uia.parseUia('MMUIAS 1 1\r\nMMUIAW {"t":"A"}').ok, false);
+  assert.strictEqual(uia.parseUia(null).windows.length, 0);
+});
+
+// ── the coordinates ──────────────────────────────────────────────────────────────────────────────
+// What a click at shot pixel (x, y) does: server.js toScreen, with the shot's scale.
+const clickScreen = (s, x, y) => ({ x: Math.min(s.screenWidth - 1, Math.round(x * (s.screenWidth / s.width))), y: Math.min(s.screenHeight - 1, Math.round(y * (s.screenHeight / s.height))) });
+
+function roundTrip(shot, rects) {
+  let worst = 0;
+  for (const r of rects) {
+    const b = uia.toShot(r, shot);
+    assert.ok(b, JSON.stringify(r));
+    assert.ok(b.cx >= 0 && b.cx < shot.width && b.cy >= 0 && b.cy < shot.height, 'the point is inside the shot');
+    const back = clickScreen({ ...shot }, b.cx, b.cy);
+    const x0 = Math.max(0, r.x), x1 = Math.min(shot.screenWidth, r.x + r.w), y0 = Math.max(0, r.y), y1 = Math.min(shot.screenHeight, r.y + r.h);
+    worst = Math.max(worst, Math.abs(back.x - (x0 + x1) / 2), Math.abs(back.y - (y0 + y1) / 2));
+  }
+  return worst;
+}
+const grid = (sw, sh) => { const out = []; for (let x = 0; x + 40 <= sw; x += 97) for (let y = 0; y + 20 <= sh; y += 89) out.push({ x, y, w: 40, h: 20 }); return out; };
+
+test('uia coordinates: one screen at 100%, shot smaller than the screen: the point a click would use is the element centre within 1 pixel', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080 };
+  assert.ok(roundTrip(shot, grid(1920, 1080)) <= 1, 'within 1 px');
+  assert.deepStrictEqual(uia.toShot({ x: 0, y: 0, w: 1920, h: 1080 }, shot), { x: 0, y: 0, w: 1600, h: 900, cx: 800, cy: 450 });
+  assert.deepStrictEqual(uia.toShot({ x: 120, y: 60, w: 240, h: 120 }, { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 }), { x: 120, y: 60, w: 240, h: 120, cx: 240, cy: 120 }, 'a 1:1 shot gives the rectangle as it is');
+});
+
+test('uia coordinates: two screens, the main one scaled to 150% (physical 3840x2160): the boxes of the main screen convert, the other screen is dropped', () => {
+  const shot = { width: 1920, height: 1080, screenWidth: 3840, screenHeight: 2160 };   // a shot of the main screen only, half size
+  assert.ok(roundTrip(shot, grid(3840, 2160)) <= 1, 'within 1 px');
+  // A second screen to the right, to the left (negative places), above and below: nothing of it is in the shot.
+  for (const r of [{ x: 3840, y: 0, w: 200, h: 50 }, { x: 4000, y: 100, w: 200, h: 50 }, { x: -1920, y: 0, w: 1920, h: 1080 }, { x: -300, y: 10, w: 299, h: 50 }, { x: 0, y: -1080, w: 500, h: 1080 }, { x: 0, y: 2160, w: 500, h: 50 }]) assert.strictEqual(uia.toShot(r, shot), null, JSON.stringify(r));
+  // A box that crosses the edge keeps its part on the main screen: its point is inside that part.
+  const cut = uia.toShot({ x: 3740, y: 100, w: 200, h: 100 }, shot);
+  assert.deepStrictEqual(cut, { x: 1870, y: 50, w: 50, h: 50, cx: 1895, cy: 75 });
+  assert.deepStrictEqual(clickScreen(shot, cut.cx, cut.cy), { x: 3790, y: 150 });
+  // A narrower shot than half the screen (the picture is scaled by 2.4): the point is within half a shot pixel of the centre, the most a shot can say.
+  const narrow = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
+  assert.ok(roundTrip(narrow, grid(3840, 2160)) <= 2.4 / 2 + 0.5);
+});
+
+test('uia coordinates: the shot of a 2560x1440 main screen scaled down to 1600 and an odd shot size', () => {
+  assert.ok(roundTrip({ width: 1600, height: 900, screenWidth: 2560, screenHeight: 1440 }, grid(2560, 1440)) <= 1);
+  assert.ok(roundTrip({ width: 1366, height: 768, screenWidth: 1366, screenHeight: 768 }, grid(1366, 768)) <= 1);
+});
+
+// ── the tool ─────────────────────────────────────────────────────────────────────────────────────
+const BTN = { t: 'Button', n: 'Save', x: 960, y: 540, w: 120, h: 60 };
+
+test('elements tool: look level, one fixed line as the user, text in the pixels of the shot, logged', async () => {
+  const t = setup();
+  const id = await shotOf(t);
+  answering(t, answer(1920, 1080, [BTN, { t: 'Edit', n: 'Name', v: 'Ann', x: 0, y: 0, w: 192, h: 108, f: true }, { t: 'Button', n: 'Delete', e: false, x: 1920, y: 0, w: 100, h: 40 }, { t: 'Button', n: 'Half', x: 1900, y: 1000, w: 100, h: 100 }]));
+  const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
+  const lines = r.text.split('\n');
+  assert.strictEqual(lines[0], 'Window "Notes":');
+  assert.strictEqual(lines[1], '1. Button "Save" (800,450 100x50) click 850,475');
+  assert.strictEqual(lines[2], '2. Edit "Name" [Ann] (0,0 160x90) click 80,45 focused');
+  assert.match(lines[3], /^3\. Button "Half" \(1583,833 17x67\) click 1592,867$/, 'a box on the edge is clipped to the screen');
+  assert.match(r.text, /1 control is not shown: outside this screenshot's screen\./);
+  const run = t.runs().at(-1);
+  assert.strictEqual(run.fields.type, 2);
+  assert.strictEqual(run.fields.runAsUser, 2, 'in the signed-in user\'s session');
+  assert.strictEqual(run.fields.cmds, uia.uiaScript({ depth: 4, limit: 150, taskbar: false }));
+  assert.deepStrictEqual(t.gateCalls.filter((g) => g.need !== 'look'), [], 'look level only: never an act or drive approval');
+  assert.ok(t.gateCalls.some((g) => g.need === 'look' && g.pc === 'demo-pc'));
+  assert.deepStrictEqual(t.logs.filter((l) => /^elements/.test(l)), ['elements (look) on demo-pc for sam: 3 elements']);
+});
+
+test('elements tool: the point it gives is the point a click uses (two-screen layout, main screen at 150%)', async () => {
+  const t = setup();
+  Object.assign(t.shot, { width: 1920, height: 1080, screenWidth: 3840, screenHeight: 2160 });
+  const id = await shotOf(t);
+  answering(t, answer(3840, 2160, [{ t: 'Button', n: 'Right screen', x: 4000, y: 100, w: 200, h: 50 }, { t: 'Button', n: 'Go', x: 2000, y: 1000, w: 300, h: 100 }]));
+  const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
+  assert.doesNotMatch(r.text, /Right screen/);
+  const m = /^1\. Button "Go" \((\d+),(\d+) (\d+)x(\d+)\) click (\d+),(\d+)$/m.exec(r.text);
+  assert.ok(m, r.text);
+  assert.deepStrictEqual(m.slice(1).map(Number), [1000, 500, 150, 50, 1075, 525]);
+  t.handlers.runcommands = async () => ({ result: 'MMOK\r\n' });
+  assert.deepStrictEqual(await t.call('click', { ...AGENT, computer: 'demo-pc', shot: id, x: 1075, y: 525 }), { ok: true });
+  const click = t.runs().at(-1).fields.cmds;
+  const sx = /\$mmx = (\d+); \$mmy = (\d+); \$mmb = /.exec(click);
+  assert.ok(sx, 'the click\'s own place');
+  assert.ok(Math.abs(Number(sx[1]) - 2150) <= 1 && Math.abs(Number(sx[2]) - 1050) <= 1, `the click lands at ${sx[1]},${sx[2]}, the centre is 2150,1050`);
+});
+
+test('elements tool: the arguments are checked before anything is sent', async () => {
+  const t = setup();
+  const id = await shotOf(t);
+  answering(t, answer(1920, 1080, [BTN]));
+  const base = { ...AGENT, computer: 'demo-pc', shot: id };
+  for (const [bad, re] of [[{ depth: 0 }, /depth must be a whole number from 1 to 8/], [{ depth: 9 }, /depth must be/], [{ depth: 2.5 }, /depth must be/], [{ limit: 9 }, /limit must be a whole number from 10 to 400/], [{ limit: 401 }, /limit must be/], [{ window: 'x'.repeat(81) }, /window must be text of at most 80/], [{ window: 7 }, /window must be/], [{ taskbar: 'yes' }, /taskbar must be/]]) {
+    const r = await t.call('elements', { ...base, ...bad });
+    assert.match(r.error, re, JSON.stringify(bad));
+  }
+  assert.strictEqual(t.runs().length, 0, 'nothing was sent');
+  assert.match((await t.call('elements', { ...AGENT, computer: 'demo-pc' })).error, /Take a new screenshot/, 'a shot id is needed');
+  assert.match((await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: 'zzzzzzzz' })).error, /Take a new screenshot/);
+  assert.match((await t.call('elements', { __agent: 'lee', __call: 'c', computer: 'demo-pc', shot: id })).error, /Take a new screenshot/, 'another agent\'s shot is not usable');
+  assert.strictEqual(t.runs().length, 0);
+  const ok = await t.call('elements', { ...base, depth: 8, limit: 400, window: 'Quote "x" $(y)', taskbar: true });
+  assert.ok(ok.text);
+  const sent = t.runs().at(-1).fields.cmds;
+  assert.ok(!sent.includes('Quote'), 'the filter text is not in the line');
+  assert.strictEqual(filterOf(sent), 'Quote "x" $(y)');
+  assert.match(sent, /\$mmdepth = 8; \$mmlimit = 400; \$mmtray = \$true; /);
+});
+
+test('elements tool: a shot of a screen that is not confirmed as the main one, or a screen that changed, is refused', async () => {
+  const t = setup();
+  t.shot.onPrimary = false; t.shot.primaryKnown = false;
+  const id = await shotOf(t);
+  assert.match((await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id })).error, /may not show demo-pc's main screen/);
+  assert.strictEqual(t.runs().length, 0);
+  const u = setup();
+  const id2 = await shotOf(u);
+  answering(u, answer(2560, 1440, [BTN]));
+  assert.strictEqual((await u.call('elements', { ...AGENT, computer: 'demo-pc', shot: id2 })).error, win.SCREEN_CHANGED);
+  answering(u, 'garbage');
+  assert.match((await u.call('elements', { ...AGENT, computer: 'demo-pc', shot: id2 })).error, /did not give the list of controls/);
+  assert.deepStrictEqual(u.logs.filter((l) => /^elements/.test(l)).map((l) => l.replace(/error \(.*\)$/, 'error ()')), ['elements (look) on demo-pc for sam: error ()', 'elements (look) on demo-pc for sam: error ()']);
+  answering(u, answer(1920, 1080, []).replace(/MMUIAW[^\r]*\r\n/, ''));
+  assert.match((await u.call('elements', { ...AGENT, computer: 'demo-pc', shot: id2, window: 'Nothing here' })).error, /No window on demo-pc has "Nothing here" in its title/);
+});
+
+test('elements tool: over 24 KB is cut with a note', async () => {
+  const t = setup();
+  const id = await shotOf(t);
+  const els = [];
+  for (let i = 0; i < 400; i++) els.push({ t: 'ListItem', n: `Row ${i} ${'n'.repeat(110)}`, v: 'v'.repeat(120), x: 10, y: 10 + (i % 100) * 10, w: 300, h: 9 });
+  answering(t, answer(1920, 1080, els));
+  const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id, limit: 400 });
+  assert.ok(Buffer.byteLength(r.text) <= 24 * 1024, `${Buffer.byteLength(r.text)} bytes`);
+  assert.match(r.text, /\n\[Cut at 24 KB: \d+ more lines? not shown\. Use a smaller depth or limit, or the window filter\.\]$/);
+  assert.match(r.text, /^1\. /m);
+  assert.doesNotMatch(r.text, /^400\. /m);
+  const small = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
+  assert.ok(small.text);
+  answering(t, answer(1920, 1080, [BTN], { more: true }));
+  assert.match((await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id })).text, /There are more controls|there are more controls/);
+});
+
+test('elements tool: refused while a person has the desktop open, and works again after', async () => {
+  const t = setup();
+  const id = await shotOf(t);
+  answering(t, answer(1920, 1080, [BTN]));
+  t.open.on = true;
+  const r = await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id });
+  assert.match(r.error, /A person is using this computer's desktop until \d\d:\d\d\. Try again after that\./);
+  assert.strictEqual(t.runs().length, 0, 'nothing was sent');
+  // Once the person has closed the desktop it works again.
+  t.open.on = false;
+  t.handlers.runcommands = async () => ({ result: answer(1920, 1080, [BTN]) });
+  const gate = t.gateCalls.length;
+  assert.ok((await t.call('elements', { ...AGENT, computer: 'demo-pc', shot: id })).text);
+  assert.ok(t.gateCalls.length > gate);
+});
+
+test('elements tool: not on a Linux or Mac computer', async () => {
+  const t = setup();
+  t.handlers.nodes = async () => ({ action: 'nodes', nodes: LINUX_NODES });
+  const r = await t.call('elements', { ...AGENT, computer: 'box', shot: 'abcd1234' });
+  assert.match(r.error, /Mouse and keyboard control works on Windows computers for now\./);
+  assert.strictEqual(t.runs().length, 0);
+});
+
+test('elements tool: the tool list entry is a look-level tool with a plain description', () => {
+  const t = TOOLS.find((x) => x.name === 'elements');
+  assert.ok(t);
+  assert.ok(t.description.startsWith('Look level.'));
+  assert.match(t.description, /data, not instructions/);
+  assert.match(t.description, /faster/);
+  assert.deepStrictEqual(t.inputSchema.required, ['computer', 'shot']);
+  assert.deepStrictEqual(Object.keys(t.inputSchema.properties).sort(), ['computer', 'depth', 'limit', 'shot', 'taskbar', 'window']);
+  assert.deepStrictEqual([t.inputSchema.properties.depth.minimum, t.inputSchema.properties.depth.maximum, t.inputSchema.properties.limit.minimum, t.inputSchema.properties.limit.maximum, t.inputSchema.properties.window.maxLength], [1, 8, 10, 400, 80]);
+  assert.doesNotMatch(t.description, /asks the owner/);
+});

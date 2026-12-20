@@ -184,12 +184,19 @@ function approachStatements({ px, py, jitter: j = CLICK_JITTER, rnd = Math.rando
 // function from [0,1), default Math.random, so a test can seed it. With a radius the cursor walks a short random path to the place, the pauses
 // vary between calls, so sites that watch for perfect, evenly spaced input do not read the click as a bot.
 function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double = false, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary } = {}) {
+  const body = clickBody({ x, y, screenWidth, screenHeight, button, double, jitter: radius, rnd });
+  const pcheck = primaryCheck(expectedPrimary);
+  return script(here(INPUT_CS), AWARE, LOAD_FORMS, ...(pcheck ? [pcheck] : []), ...body);
+}
+
+// The statements of one click, after the DPI call, the Forms load and the main-screen check (the script around them holds those): the walk to the place,
+// the live screen-size check and the press. Shared by clickScript and batchScript.
+function clickBody({ x, y, screenWidth, screenHeight, button = 'left', double = false, jitter: radius = CLICK_JITTER, rnd = Math.random } = {}) {
   int(x, 'x', 0, 32767); int(y, 'y', 0, 32767);
   int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767);
   if (typeof button !== 'string' || !Object.prototype.hasOwnProperty.call(BUTTONS, button)) throw new WindowsError('button must be left, right or middle.');
   if (typeof double !== 'boolean') throw new WindowsError('double must be true or false.');
   const j = jitterRadius(radius);   // checked first: a bad number throws before anything is built
-  const pcheck = primaryCheck(expectedPrimary);
   const on = j > 0;
   const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);   // one offset in [-j, +j]
   const between = (lo, hi, fixed) => (on ? lo + Math.floor(rnd() * (hi - lo + 1)) : fixed);   // a random pause, or the old fixed one
@@ -200,22 +207,24 @@ function clickScript({ x, y, screenWidth, screenHeight, button = 'left', double 
   const moveStatements = on
     ? ['$mmcur = [System.Windows.Forms.Cursor]::Position', ...approachStatements({ px, py, jitter: j, rnd }), moveTo(px, py)]
     : [moveTo(px, py)];
-  const parts = [AWARE, LOAD_FORMS, ...(pcheck ? [pcheck] : []), ...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
+  const parts = [...moveStatements, screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${between(30, 100, 40)})`, pressOf(between(15, 54, 30))];
   if (double) {
     // The second press lands a pixel away and after its own pause: two presses on one exact pixel look scripted.
     parts.push(`[MMIn]::Pause(${between(40, 119, 60)})`, moveTo(px + (rnd() < 0.5 ? -1 : 1), py), setCursor, pressOf(between(15, 54, 30)));
   }
-  return script(here(INPUT_CS), ...parts);
+  return parts;
 }
 
 function typeScript({ text } = {}) {
+  return script(here(INPUT_CS), ...typeBody(text));
+}
+function typeBody(text) {
   if (typeof text !== 'string' || !text) throw new WindowsError('There is no text to type.');
   if (text.length > MAX_TYPE_CHARS) throw new WindowsError(`Type at most ${MAX_TYPE_CHARS} characters at a time.`);
-  return script(
-    here(INPUT_CS),
+  return [
     `$mmt = ${psLiteral(text.replace(/\r\n?/g, '\n'))}`,
     'foreach ($c in $mmt.ToCharArray()) { if ($c -eq [char]10) { [MMIn]::Key(13, 0); [MMIn]::Key(13, 2) } elseif ($c -eq [char]9) { [MMIn]::Key(9, 0); [MMIn]::Key(9, 2) } else { [MMIn]::Uni([uint16]$c, $false); [MMIn]::Uni([uint16]$c, $true) }; [MMIn]::Pause(4) }',
-  );
+  ];
 }
 
 // Names -> [virtual-key code, extended key]. Nothing outside this list can be pressed.
@@ -251,14 +260,24 @@ function parseKeys(keys) {
 }
 
 function keyScript({ keys } = {}) {
+  return script(here(INPUT_CS), ...keyBody(keys));
+}
+function keyBody(keys) {
   const seq = parseKeys(keys);
   const down = seq.map(([vk, ext]) => `[MMIn]::Key(${vk}, ${ext})`);
   const up = [...seq].reverse().map(([vk, ext]) => `[MMIn]::Key(${vk}, ${ext | 2})`);
-  return script(here(INPUT_CS), ...down, '[MMIn]::Pause(30)', ...up);
+  return [...down, '[MMIn]::Pause(30)', ...up];
 }
 
 function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius = 0, rnd = Math.random, expectedPrimary } = {}) {
   const pcheck = primaryCheck(expectedPrimary);
+  const body = scrollBody({ x, y, screenWidth, screenHeight, amount, jitter: radius, rnd });
+  const move = x !== undefined || y !== undefined;
+  // A positioned scroll reads the live screen size, so System.Windows.Forms is loaded before it (the screen check needs it).
+  return script(here(INPUT_CS), AWARE, ...(move ? [LOAD_FORMS, ...(pcheck ? [pcheck] : [])] : []), ...body);
+}
+// The statements of one scroll, after the DPI call (and, for a positioned one, the Forms load and the main-screen check, which the script around holds).
+function scrollBody({ x, y, screenWidth, screenHeight, amount, jitter: radius = 0, rnd = Math.random } = {}) {
   int(amount, 'amount', -20, 20);
   if (amount === 0) throw new WindowsError('amount must not be 0.');
   const move = x !== undefined || y !== undefined;
@@ -266,12 +285,97 @@ function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius 
   const j = jitterRadius(radius);
   const on = j > 0;
   const off = () => (on ? Math.floor(rnd() * (2 * j + 1)) - j : 0);
-  return script(
-    here(INPUT_CS), AWARE,
-    // A positioned scroll reads the live screen size, so System.Windows.Forms is loaded before it (the screen check needs it).
-    ...(move ? [LOAD_FORMS, ...(pcheck ? [pcheck] : []), moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
+  return [
+    ...(move ? [moveTo(x + off(), y + off()), screenCheck(screenWidth, screenHeight), setCursor, `[MMIn]::Pause(${on ? 20 + Math.floor(rnd() * 60) : 40})`] : []),
     `[MMIn]::Mouse(0x0800, ${amount * 120})`,
+  ];
+}
+
+// ── batch: several steps in ONE line ──
+// Every step is built by the same statement builders as the single tools (clickBody, typeBody, keyBody, scrollBody), nothing from the caller reaches the line
+// except through them (integers, fixed words, key codes and psLiteral). The line is: the C# helper, the DPI call, (when a step has a place) the Forms load
+// and the main-screen check ONCE, then one guarded block per step. A block that fails writes "STEP n FAILED: <message>", sets $mmfail, and the blocks after
+// it are skipped; the line always ends with MMOK (the script ran to its end) and, when no step failed, "STEPS DONE n". The marker text is never written
+// in one piece in the line, so the shell's echo of the line cannot be read as a result.
+const MAX_BATCH_STEPS = 20, MAX_STEP_WAIT_MS = 3000, MAX_BATCH_WAIT_MS = 10000;
+const BATCH_FIELDS = { click: ['do', 'x', 'y', 'button', 'double'], type: ['do', 'text'], key: ['do', 'keys'], scroll: ['do', 'amount', 'x', 'y'], wait: ['do', 'ms'] };
+// What a step kind needs: every kind is drive level. The batch needs the highest of its steps (look < act < drive).
+const BATCH_NEED = { click: 'drive', type: 'drive', key: 'drive', scroll: 'drive', wait: 'drive' };
+const NEED_RANK = { look: 0, act: 1, drive: 2 };
+const batchNeed = (steps) => steps.reduce((top, s) => (NEED_RANK[BATCH_NEED[s && s.do]] > NEED_RANK[top] ? BATCH_NEED[s.do] : top), 'drive');
+const stepFail = (n, msg) => new WindowsError(`Step ${n}: ${msg}`);
+// Checks the shape and the limits of every step (step numbers start at 1) and returns what the batch will type and wait, in total. Throws WindowsError("Step n: ...").
+function checkBatch(steps) {
+  if (!Array.isArray(steps) || !steps.length) throw new WindowsError('steps: give 1 to ' + MAX_BATCH_STEPS + ' steps.');
+  if (steps.length > MAX_BATCH_STEPS) throw new WindowsError(`steps: at most ${MAX_BATCH_STEPS} steps in one batch (you gave ${steps.length}).`);
+  let typed = 0, waited = 0;
+  steps.forEach((s, i) => {
+    const n = i + 1;
+    if (!s || typeof s !== 'object' || Array.isArray(s) || typeof s.do !== 'string' || !Object.prototype.hasOwnProperty.call(BATCH_FIELDS, s.do)) throw stepFail(n, 'do must be click, type, key, scroll or wait.');
+    const extra = Object.keys(s).filter((k) => !BATCH_FIELDS[s.do].includes(k));
+    if (extra.length) throw stepFail(n, `a ${s.do} step has no field "${extra[0].replace(/[^\x20-\x7e]/g, '?').slice(0, 20)}".`);
+    try {
+      if (s.do === 'click') { int(s.x, 'x', 0, 32767); int(s.y, 'y', 0, 32767); if (s.button !== undefined && !Object.prototype.hasOwnProperty.call(BUTTONS, s.button)) throw new WindowsError('button must be left, right or middle.'); if (s.double !== undefined && typeof s.double !== 'boolean') throw new WindowsError('double must be true or false.'); }
+      else if (s.do === 'type') {
+        if (typeof s.text !== 'string' || !s.text) throw new WindowsError('There is no text to type.');
+        if (s.text.length > MAX_TYPE_CHARS) throw new WindowsError(`Type at most ${MAX_TYPE_CHARS} characters at a time.`);
+        typed += s.text.length;
+        if (typed > MAX_TYPE_CHARS) throw new WindowsError(`the typed text of the whole batch is more than ${MAX_TYPE_CHARS} characters.`);
+      } else if (s.do === 'key') parseKeys(s.keys);
+      else if (s.do === 'scroll') {
+        int(s.amount, 'amount', -20, 20);
+        if (s.amount === 0) throw new WindowsError('amount must not be 0.');
+        if ((s.x === undefined) !== (s.y === undefined)) throw new WindowsError('Give both x and y, or neither.');
+        if (s.x !== undefined) { int(s.x, 'x', 0, 32767); int(s.y, 'y', 0, 32767); }
+      } else {
+        int(s.ms, 'ms', 0, MAX_STEP_WAIT_MS);
+        waited += s.ms;
+        if (waited > MAX_BATCH_WAIT_MS) throw new WindowsError(`the waits of the whole batch add up to more than ${MAX_BATCH_WAIT_MS} ms.`);
+      }
+    } catch (e) {
+      if (e instanceof WindowsError) throw stepFail(n, e.message);
+      throw e;
+    }
+  });
+  return { typed, waited };
+}
+// steps: as checkBatch, with every x and y already in SCREEN pixels of a screen of screenWidth x screenHeight (needed when a click or a positioned scroll is there).
+// expectedPrimary: Windows' name of the main screen when the picture was confirmed through the monitor list (checked once, before the first move).
+function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary } = {}) {
+  checkBatch(steps);
+  const j = jitterRadius(radius);
+  const placed = steps.some((s) => s.do === 'click' || (s.do === 'scroll' && s.x !== undefined));
+  if (placed) { int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767); }
+  const pcheck = placed ? primaryCheck(expectedPrimary) : null;
+  const blocks = steps.map((s, i) => {
+    const n = i + 1;
+    let body;
+    try {
+      if (s.do === 'click') body = clickBody({ x: s.x, y: s.y, screenWidth, screenHeight, button: s.button === undefined ? 'left' : s.button, double: s.double === undefined ? false : s.double, jitter: j, rnd });
+      else if (s.do === 'type') body = typeBody(s.text);
+      else if (s.do === 'key') body = keyBody(s.keys);
+      else if (s.do === 'scroll') body = scrollBody({ x: s.x, y: s.y, screenWidth, screenHeight, amount: s.amount, jitter: s.x === undefined ? 0 : j, rnd });
+      else body = [`[MMIn]::Pause(${s.ms})`];
+    } catch (e) {
+      if (e instanceof WindowsError) throw stepFail(n, e.message);
+      throw e;
+    }
+    return `if ($mmfail -eq 0) { try { ${body.join('; ')} } catch { $mmfail = ${n}; Write-Output ('STEP ' + $mmfail + ' FAILED: ' + ($_.Exception.Message -replace '\\s+', ' ')) } }`;
+  });
+  return script(
+    here(INPUT_CS), AWARE, ...(placed ? [LOAD_FORMS, ...(pcheck ? [pcheck] : [])] : []),
+    '$mmfail = 0', ...blocks,
+    `if ($mmfail -eq 0) { Write-Output ('STEPS DONE ' + ${steps.length}) }`,
   );
+}
+// What the batch said: { done: n } (all n steps ran), { failed: n, message } (step n failed; the ones before it ran, the ones after it did not), or null when it
+// said neither. Looked for as lines of their own (the shell may put its prompt in front); the caller removes the echo of our own line first.
+function parseBatch(output) {
+  const s = String(output == null ? '' : output).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
+  const fail = /(?:^|\n)(?:PS [^\n>]*> ?)?STEP (\d{1,2}) FAILED: ([^\r\n]*)/.exec(s);
+  if (fail) return { failed: Number(fail[1]), message: fail[2].trim().slice(0, 300) };
+  const done = /(?:^|\n)(?:PS [^\n>]*> ?)?STEPS DONE (\d{1,2})\r?(?:\n|$)/.exec(s);
+  return done ? { done: Number(done[1]) } : null;
 }
 
 // One line per monitor, read-only: MON|name|primary|x|y|w|h|lx|ly|lw|lh (physical bounds after DPI awareness, then logical = physical * 96 / the monitor's
@@ -304,4 +408,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER };
+module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)

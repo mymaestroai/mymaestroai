@@ -29,8 +29,8 @@
   ],
   "levels": { "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"], "policy": "approval_policy" } },
   "tools": {
-    "computers": "read", "info": "read", "screenshot": "read",
-    "run": "write", "click": "write", "type": "write", "key": "write", "scroll": "write",
+    "computers": "read", "info": "read", "screenshot": "read", "elements": "read",
+    "run": "write", "click": "write", "type": "write", "key": "write", "scroll": "write", "batch": "write",
     "health": "hub", "start": "hub", "installer_link": "hub", "computers_status": "hub",
     "desktop_sessions": "hub", "desktop_open": "hub", "desktop_endpoint": "hub", "desktop_connect": "hub", "desktop_end": "hub"
   },

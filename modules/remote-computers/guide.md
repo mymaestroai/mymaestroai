@@ -50,6 +50,15 @@ Mouse and keyboard control works on Windows only. Do not sign in to My Maestro o
 - Screenshots go to the agent in its reply. They are not written to your Maestro's shared folders. The connector keeps its own private copy (the newest 200 per computer).
 - A click must name the shot id of the screenshot the agent looked at. It works for 10 minutes and is refused if the screen size changed.
 
+## Working fast
+
+- Read the window as text first with `elements`. Give it the shot id of your latest screenshot. It lists the buttons, fields and menus, with the point to click for each, in that screenshot's pixels. That is faster and more exact than reading a picture.
+- Do several steps in one go with `batch`. It takes up to 20 steps (click, type, key, scroll, wait) on one shot id. The steps run in order on the computer, with one screenshot at the end. If a step fails, `batch` stops there and says which step it was. Look at the screen before going on.
+- Take a screenshot to confirm a result, not before every single click.
+- Where the task allows, use `run` (Act level) instead of clicking through windows. For example, create, copy or read a file with a command rather than through a program's menus.
+- `elements` and `batch` work on Windows computers. The same levels and approvals apply as for the single tools. `batch` is Drive level. `elements` is Look level. Neither works while a person has the desktop open.
+- A lead may hand the hands-on clicking to a faster, cheaper worker (Sonnet or Haiku) with a clear brief, and keep the deciding.
+
 ## When something goes wrong
 
 - **"Reinstall needed. Run Set it up again.":** the server program is missing. Run Set it up again.
