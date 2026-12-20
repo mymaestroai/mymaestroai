@@ -1102,6 +1102,34 @@ test('SETDISPLAY never answered -> EKVMSWITCH after the grace, no hang, no pictu
   assert.equal(s.ws.closed, 1);
 });
 
+test('switchGraceMs: a switch answered after the display-info grace but within the switch wait succeeds; without it the switch wait stays the info grace', async () => {
+  const LIST = [{ id: 1, x: 0, y: 0, w: 32, h: 24 }, { id: 2, x: 32, y: 0, w: 32, h: 24 }];   // the main one is NOT at 0,0 in Windows terms, but id 1 sits at 0,0: the hint still wins
+  const s = begin({ primaryId: 2, switchGraceMs: 3000 });
+  s.bin(cmdScreen(64, 24));
+  s.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  s.bin(cmdDisplays([65535, 1, 2], 65535));
+  s.bin(cmdInfo(LIST));
+  assert.equal(s.ws.sent.filter((m) => Buffer.isBuffer(m) && m[1] === 12)[0][5], 2, 'switched as soon as the display list is known');
+  assert.ok(s.timers.list.some((t) => t.ms === 3000 && !t.cleared), 'the switch wait is 3000 ms');
+  assert.equal(s.timers.list.filter((t) => t.ms === 50 && !t.cleared && t.fired).length, 0);
+  s.timers.fire(50);   // the info grace passes: the slow computer is still being waited for
+  s.bin(cmdScreen(32, 24));   // the answer, late but inside the switch wait
+  s.bin(cmdTile(0, 0, solid(32, 24, BLUE)));
+  const r = await s.promise;
+  assert.equal(r.display, 2);
+  assert.equal(r.onPrimary, true);
+  assert.equal(s.timers.list.filter((t) => t.ms === 3000 && !t.cleared).length, 0, 'the switch timer was cancelled');
+  // the same wait ends with EKVMSWITCH when nothing comes
+  const f = begin({ primaryId: 2, switchGraceMs: 3000 });
+  f.bin(cmdScreen(64, 24));
+  f.bin(cmdTile(0, 0, solid(64, 24, RED)));
+  f.bin(cmdDisplays([65535, 1, 2], 65535));
+  f.bin(cmdInfo(LIST));
+  f.timers.fire(50);
+  assert.equal(f.timers.fire(3000), true);
+  await rejectsWith(f.promise, 'EKVMSWITCH');
+});
+
 test('an answered switch cancels the switch timer', async () => {
   const s = begin({ primaryId: 1 });
   s.bin(cmdScreen(64, 24));

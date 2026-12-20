@@ -52,8 +52,9 @@ Mouse and keyboard control works on Windows only. Do not sign in to My Maestro o
 
 ## Working fast
 
-- Read the window as text first with `elements`. Give it the shot id of your latest screenshot. It lists the buttons, fields and menus, with the point to click for each, in that screenshot's pixels. That is faster and more exact than reading a picture.
-- Do several steps in one go with `batch`. It takes up to 20 steps (click, type, key, scroll, wait) on one shot id. The steps run in order on the computer, with one screenshot at the end. If a step fails, `batch` stops there and says which step it was. Look at the screen before going on.
+- Read the window as text first with `elements`. Give it the shot id of your latest screenshot. It lists the buttons, fields and menus, with the point to click for each, in that screenshot's pixels. Use the named control's point. Do not guess from the picture. That is faster and more exact.
+- Do several steps in one go with `batch`. It takes up to 20 steps (click, type, key, scroll, wait) on one shot id. The steps run in order on the computer, with one screenshot at the end. Put more steps in one batch: several clicks, typing and keys. Do not send many small batches. If a step fails, `batch` stops there and says which step it was. Look at the screen before going on.
+- `batch` already returns a screenshot at the end. Do not take another screenshot after a batch.
 - Take a screenshot to confirm a result, not before every single click.
 - Where the task allows, use `run` (Act level) instead of clicking through windows. For example, create, copy or read a file with a command rather than through a program's menus.
 - `elements` and `batch` work on Windows computers. The same levels and approvals apply as for the single tools. `batch` is Drive level. `elements` is Look level. Neither works while a person has the desktop open.

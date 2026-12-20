@@ -52,10 +52,10 @@ const evalLiteral = (src) => {
   assert.strictEqual(i, src.length);
   return out;
 };
-// The literal the type statements hold: "$mmt = <literal>; foreach (...".
+// The literal the type statements hold: "$mmt = <literal>; [MMIn]::TypeText($mmt)".
 const typedLiteral = (script) => {
   const at = script.indexOf('$mmt = ') + 7;
-  return evalLiteral(script.slice(at, script.indexOf('; foreach ($c in $mmt.ToCharArray())', at)));
+  return evalLiteral(script.slice(at, script.indexOf('; [MMIn]::TypeText($mmt)', at)));
 };
 // The script's step blocks (the text of each guarded block, in order).
 const blocksOf = (script) => script.split('if ($mmfail -eq 0) { try { ').slice(1);
@@ -77,7 +77,7 @@ test('batch script: ONE plain line; the steps are in the given order, each in it
   const blocks = blocksOf(s);
   assert.strictEqual(blocks.length, 7);
   assert.match(blocks[0], /\$mmx = 10; \$mmy = 20;.*SetCursorPos.*Mouse\(2, 0\).*Mouse\(4, 0\)/);
-  assert.match(blocks[1], /\$mmt = 'abc'; foreach/);
+  assert.match(blocks[1], /\$mmt = 'abc'; \[MMIn\]::TypeText\(\$mmt\)/);
   assert.match(blocks[2], /Key\(116, 0\).*Key\(116, 2\)/);
   assert.match(blocks[3], /\$mmx = 30; \$mmy = 40;.*Mouse\(0x0800, -240\)/);
   assert.match(blocks[4], /^\[MMIn\]::Mouse\(0x0800, 360\)/);
@@ -159,13 +159,13 @@ test('batch script: typed text goes through the same literal as the type tool an
     const single = win.typeScript({ text });
     assert.strictEqual(typedLiteral(s), text.replace(/\r\n?/g, '\n'), 'the line gives back exactly the text');
     assert.strictEqual(typedLiteral(single), typedLiteral(s));
-    const lit = s.slice(s.indexOf('$mmt = ') + 7, s.indexOf('; foreach ($c in $mmt.ToCharArray())'));
+    const lit = s.slice(s.indexOf('$mmt = ') + 7, s.indexOf('; [MMIn]::TypeText($mmt)'));
     assert.ok(single.includes(lit), 'the very literal the type tool builds');
     if (/[^\x20-\x7e]/.test(text)) assert.ok(!s.includes(text), 'not raw');
     assert.ok(!s.includes(text.replace(/\r\n?/g, '\n').slice(0, 12)) || !/[^\x20-\x7e]/.test(text.slice(0, 12)), 'no raw piece with a line break or a non-ASCII character');
   }
   const bad = win.batchScript({ steps: [{ do: 'type', text: "'; calc; '" }], ...S });
-  assert.ok(bad.includes("$mmt = '''; calc; '''; foreach"), 'a quote is doubled inside the literal, the text stays inside it');
+  assert.ok(bad.includes("$mmt = '''; calc; '''; [MMIn]::TypeText"), 'a quote is doubled inside the literal, the text stays inside it');
 });
 
 test('batch script: the caps and every step are checked, with the step number, before anything is built', () => {

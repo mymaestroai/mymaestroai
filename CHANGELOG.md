@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Screenshots of computers with several screens are quicker and always show the main screen.** Your Maestro now remembers which screen is the main one and takes one picture instead of two, and typing on Windows computers is faster. A picture that can't be switched to the main screen in time is reported as an error instead of showing all screens squeezed together. "Run as user" commands on Windows are refused when the computer would really run them with system rights.
+
 - **Faster desktop control on Windows computers.** Your Maestro's agents can now read a window as a list of its buttons and fields instead of studying a picture, and do up to 20 clicks, keys and typing steps in one go with one screenshot at the end, under the same levels and approvals as before.
 
 - **Your Maestro can click on Windows computers with more than one screen.** Your Maestro can now click on a Windows computer even when the main screen is not the leftmost one or the screens are scaled (for example 150%). To find the main screen, a screenshot may run a fixed, read-only check of the computer's screen layout; clicks are refused whenever the main screen can't be confirmed or has changed since the picture.

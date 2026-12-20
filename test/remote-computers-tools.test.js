@@ -533,20 +533,43 @@ test('windows: typed text travels only as a quoted literal (never decoded, never
   const nasty = 'He said "hi" & \'bye\'; $env:USERNAME `n $(calc) | whoami > x\r\nline2\t☃😀 %PATH% ^& \\ ‘q’';
   const s = win.typeScript({ text: nasty });
   const norm = nasty.replace(/\r\n?/g, '\n');
-  const m = /\$mmt = (.*?); foreach \(\$c in \$mmt\.ToCharArray\(\)\) \{/.exec(s);
-  assert.ok(m, 'the literal sits in one statement before the loop');
+  const m = /\$mmt = (.*?); \[MMIn\]::TypeText\(\$mmt\)/.exec(s);
+  assert.ok(m, 'the literal sits in one statement before the call');
   assert.strictEqual(evalLiteral(m[1]), norm);
   plain(win.plainLine(s));
   assert.doesNotMatch(s, /[‘-‛]/, 'no raw curly quote in the line');
-  assert.strictEqual(evalLiteral(/\$mmt = (.*?); foreach/.exec(win.typeScript({ text: 'a\r\nb\rc' }))[1]), 'a\nb\nc');
-  assert.match(s, /\[MMIn\]::Key\(13, 0\)/, 'a new line is Enter');
-  assert.ok(s.endsWith("[MMIn]::Pause(4) }; Write-Output 'MMOK'"));
+  assert.strictEqual(evalLiteral(/\$mmt = (.*?); \[MMIn\]::TypeText/.exec(win.typeScript({ text: 'a\r\nb\rc' }))[1]), 'a\nb\nc');
+  assert.ok(s.includes('[MMIn]::TypeText($mmt)'), 'the typing loop runs inside the compiled C#');
+  assert.doesNotMatch(s, /foreach \(\$c in/, 'no PowerShell loop over the characters');
+  assert.ok(s.endsWith("[MMIn]::TypeText($mmt); Write-Output 'MMOK'"));
   // Limits.
   assert.doesNotThrow(() => win.typeScript({ text: 'a'.repeat(2000) }));
   assert.throws(() => win.typeScript({ text: 'a'.repeat(2001) }), win.WindowsError);
   assert.throws(() => win.typeScript({ text: '' }), win.WindowsError);
   assert.throws(() => win.typeScript({ text: 5 }), win.WindowsError);
   assert.throws(() => win.typeScript({}), win.WindowsError);
+});
+
+test('windows: TypeText does the typing loop inside the compiled C# class, with a precise Stopwatch wait', () => {
+  const cs = win.INPUT_CS;
+  assert.ok(cs.includes('public static void TypeText(string s)'), 'the method is in MMIn');
+  assert.ok(!cs.includes('//'), 'no comments in INPUT_CS (here() collapses whitespace)');
+  const m = /public static void TypeText\(string s\) \{([\s\S]*?)\}\s*public static void Pause/.exec(cs);
+  assert.ok(m, 'TypeText is found in the class');
+  assert.ok(m[1].includes('c == (char)10) { Key(13, 0); Key(13, 2);'), 'a new line is Enter');
+  assert.ok(m[1].includes('c == (char)9) { Key(9, 0); Key(9, 2);'), 'a tab is Tab');
+  // What reaches the PC: here() turns every run of whitespace into one space, so a whitespace char literal would become ' ' (every space pressed Enter).
+  const sent = win.typeScript({ text: 'a b' });
+  assert.ok(sent.includes('if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); }'), 'Enter and Tab compare by code in the script sent');
+  assert.doesNotMatch(sent, /c == '+\s*'+\)/, 'no whitespace char literal in the script sent');
+  assert.ok(m[1].includes('Uni(c, false); Uni(c, true);'), 'other characters go through Uni');
+  assert.ok(m[1].includes('System.Diagnostics.Stopwatch'), 'a Stopwatch busy-wait');
+  assert.ok(m[1].includes('w.Elapsed.TotalMilliseconds < 3'), 'about 3 ms per character');
+  assert.ok(m[1].includes('Thread.SpinWait('), 'spin, not sleep');
+  assert.doesNotMatch(m[1], /Thread\.Sleep/, 'no Thread.Sleep inside TypeText');
+  const s = win.typeScript({ text: 'hi' });
+  assert.ok(s.includes('[MMIn]::TypeText($mmt)'));
+  assert.doesNotMatch(s, /foreach/);
 });
 
 test('windows: keys come from an allow-list; presses go modifiers first and release in reverse; unknown names are refused', () => {
@@ -698,10 +721,11 @@ function setup(over = {}) {
   };
   const captureDesktop = async (ws, opts) => {
     captures.push({ ws, opts });
+    if (shot.hook) { const r = await shot.hook(opts, captures.length); if (r) return r; }
     if (shot.failWith) throw shot.failWith;
     if (shot.failDisplays) throw Object.assign(new Error('x'), { name: 'KvmError', code: shot.failDisplays.code, displays: shot.failDisplays.displays });
     if (shot.fail) throw Object.assign(new Error('capture failed'), { code: shot.fail });
-    return { width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight, jpeg: shot.jpeg, primaryKnown: Number.isInteger(opts.primaryId) && shot.afterId ? shot.afterId.onPrimary : shot.primaryKnown, onPrimary: Number.isInteger(opts.primaryId) && shot.afterId ? shot.afterId.onPrimary : shot.onPrimary, display: 0, ...((Number.isInteger(opts.primaryId) && shot.afterId && 'displays' in shot.afterId ? shot.afterId.displays : shot.displays) ? { displays: Number.isInteger(opts.primaryId) && shot.afterId && 'displays' in shot.afterId ? shot.afterId.displays : shot.displays } : {}), tiles: 4 };
+    return { width: shot.width, height: shot.height, screenWidth: shot.screenWidth, screenHeight: shot.screenHeight, jpeg: shot.jpeg, primaryKnown: Number.isInteger(opts.primaryId) && shot.afterId ? shot.afterId.onPrimary : shot.primaryKnown, onPrimary: Number.isInteger(opts.primaryId) && shot.afterId ? shot.afterId.onPrimary : shot.onPrimary, display: Number.isInteger(opts.primaryId) ? opts.primaryId : 0, ...((Number.isInteger(opts.primaryId) && shot.afterId && 'displays' in shot.afterId ? shot.afterId.displays : shot.displays) ? { displays: Number.isInteger(opts.primaryId) && shot.afterId && 'displays' in shot.afterId ? shot.afterId.displays : shot.displays } : {}), tiles: 4 };
   };
   const desktopDeps = {
     WebSocket: FakeWS, captureDesktop, personClient: person, adminClient: { request: async () => ({ success: 1 }) },
@@ -1129,7 +1153,7 @@ test('tools: run is an act tool; PowerShell travels as one plain line, cmd as ty
   // cmd, as the user, with a longer wait.
   await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'dir C:\\', shell: 'cmd', as: 'user', timeoutSec: 120 });
   const c2 = t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0];
-  assert.deepStrictEqual({ cmds: c2.fields.cmds, type: c2.fields.type, as: c2.fields.runAsUser, ms: c2.opts.timeoutMs }, { cmds: 'dir C:\\\r\n', type: 1, as: 2, ms: 120000 });
+  assert.deepStrictEqual({ cmds: c2.fields.cmds, type: c2.fields.type, as: c2.fields.runAsUser, ms: c2.opts.timeoutMs }, { cmds: `${win.CMD_USER_GUARD}dir C:\\\r\n`, type: 1, as: 2, ms: 120000 });
   // Output over 64 KB is cut.
   t.handlers.runcommands = async () => ({ result: 'a'.repeat(70000) });
   const big = await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'x' });
@@ -1153,6 +1177,57 @@ test('tools: run is an act tool; PowerShell travels as one plain line, cmd as ty
   const edge = await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'x'.repeat(7000), shell: 'cmd' });
   assert.strictEqual(edge.output, 'ok');
   assert.deepStrictEqual(t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0].fields.type, 1, 'cmd stays on type 1');
+});
+
+test('tools: run as user on Windows is guarded against the system token (MeshCentral 1.3.1); as system and sh have no guard', async () => {
+  const MSG = /^demo-pc's remote agent runs "as user" commands with the system account, so this command was not run\. Use as: "system" for system tasks; for something in the user's own profile or desktop, ask the owner\. \(MeshCentral 1\.3\.2 fixes this; your Maestro still uses 1\.3\.1\.\)$/;
+  const last = (t) => t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0];
+  assert.strictEqual(win.RUN_AS_SYSTEM_MARKER, 'MM-RUN-AS-SYSTEM');
+  const t = setup();
+  t.handlers.runcommands = async () => ({ result: 'hello\r\n' });
+  // (a) the wire: user -> runAsUser 2, system -> 0; (b) the guard comes first, the command only inside/after it; (f) system has none.
+  assert.strictEqual((await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'whoami', as: 'user' })).output, 'hello');
+  const ps = last(t);
+  assert.strictEqual(ps.fields.runAsUser, 2);
+  assert.ok(ps.fields.cmds.startsWith(win.PS_USER_GUARD), 'PowerShell line starts with the guard');
+  assert.strictEqual(win.PS_USER_GUARD, "if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { Write-Output ('MM-RUN-AS-' + 'SYSTEM') } else { ");
+  assert.ok(ps.fields.cmds.endsWith(' }'));
+  assert.ok(ps.fields.cmds.indexOf("'whoami'") > win.PS_USER_GUARD.length, 'the command is only inside the else branch');
+  assert.strictEqual(ps.fields.cmds, win.runLine('whoami', { asUser: true }));
+  await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'dir', shell: 'cmd', as: 'user' });
+  const cm = last(t);
+  assert.strictEqual(cm.fields.runAsUser, 2);
+  assert.strictEqual(cm.fields.cmds, 'whoami /user | findstr /c:"S-1-5-18" >nul && (echo MM-RUN-AS-SYSTEM& exit 0) || whoami /user >nul 2>&1 || (echo MM-RUN-AS-SYSTEM& exit 0)\r\ndir\r\n');   // fails closed
+  assert.ok(cm.fields.cmds.startsWith(win.CMD_USER_GUARD) && cm.fields.cmds.slice(win.CMD_USER_GUARD.length) === 'dir\r\n');
+  await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'whoami' });
+  assert.strictEqual(last(t).fields.runAsUser, 0);
+  assert.strictEqual(last(t).fields.cmds, win.runLine('whoami'));
+  assert.ok(!last(t).fields.cmds.includes('MM-RUN-AS'));
+  await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'dir', shell: 'cmd' });
+  assert.strictEqual(last(t).fields.cmds, 'dir\r\n');
+  // (c) the marker as a line of its own: refused, the output is not returned; for both shells.
+  for (const shell of ['powershell', 'cmd']) {
+    t.handlers.runcommands = async () => ({ result: 'Microsoft Windows [Version 10.0.22631]\r\n\r\nC:\\>\r\nMM-RUN-AS-SYSTEM\r\nC:\\>exit\r\n' });
+    const r = await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'whoami', shell, as: 'user' });
+    assert.match(r.error, MSG, shell);
+    assert.strictEqual(r.output, undefined);
+    assert.ok(t.logs.some((l) => /refused: the remote agent runs "as user" commands with the system account/.test(l)));
+  }
+  // (e) an echo of the sent line (the marker only inside a longer line) and the agent's own command text do not trigger.
+  t.handlers.runcommands = async (f) => ({ result: `PS C:\\> ${f.cmds}\r\nhello\r\nPS C:\\> exit\r\n` });
+  assert.strictEqual((await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'echo MM-RUN-AS-SYSTEM', as: 'user' })).output, 'hello');
+  t.handlers.runcommands = async (f) => ({ result: `C:\\>${f.cmds.split('\r\n')[0]}\r\nC:\\>\r\nhello\r\nC:\\>exit\r\n` });
+  assert.strictEqual((await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'dir', shell: 'cmd', as: 'user' })).output, 'hello');
+  // (f) as system: the marker line is plain output, never a refusal.
+  t.handlers.runcommands = async () => ({ result: 'MM-RUN-AS-SYSTEM\r\n' });
+  assert.strictEqual((await t.call('run', { ...AGENT, computer: 'demo-pc', command: 'x' })).output, 'MM-RUN-AS-SYSTEM');
+  // Linux: unchanged, no guard.
+  const l = setup({ handlers: { nodes: async () => ({ action: 'nodes', nodes: OTHER_NODES }) } });
+  l.handlers.runcommands = async () => ({ result: 'MM-RUN-AS-SYSTEM\n' });
+  assert.strictEqual((await l.call('run', { ...AGENT, computer: 'penguin', command: 'id -u', as: 'user' })).output, 'MM-RUN-AS-SYSTEM');
+  assert.strictEqual(last(l).fields.cmds, 'id -u\n');
+  // The tool description says it.
+  assert.match(TOOLS.find((x) => x.name === 'run').description, /refused, and nothing runs, when the computer would run it with the system account/);
 });
 
 // A Linux and a macOS computer next to the Windows one (the OS comes from osdesc, or from the agent id when that is empty).
@@ -1552,7 +1627,8 @@ test('tools: type, key and scroll are drive tools that wait for MMOK', async () 
   const last = () => plain(t.calls.filter((x) => x.action === 'runcommands').slice(-1)[0].fields.cmds);
   assert.deepStrictEqual(await t.call('type', { ...AGENT, computer: 'demo-pc', text: 'hello "world"; $x\nnext' }), { ok: true });
   const typed = last();
-  assert.strictEqual(evalLiteral(/\$mmt = (.*?); foreach/.exec(typed)[1]), 'hello "world"; $x\nnext');
+  assert.strictEqual(evalLiteral(/\$mmt = (.*?); \[MMIn\]::TypeText/.exec(typed)[1]), 'hello "world"; $x\nnext');
+  assert.ok(typed.includes('[MMIn]::TypeText($mmt)'), 'the type tool calls TypeText');
   assert.deepStrictEqual(await t.call('key', { ...AGENT, computer: 'demo-pc', keys: 'alt+tab' }), { ok: true });
   assert.match(last(), /Key\(18, 0\)[\s\S]*Key\(9, 0\)[\s\S]*Key\(9, 2\)[\s\S]*Key\(18, 2\)/);
   assert.deepStrictEqual(await t.call('scroll', { ...AGENT, computer: 'demo-pc', amount: -5 }), { ok: true });
@@ -2195,6 +2271,84 @@ test('tools: monitor query: more than one screen and no confirmed main one: one 
   t.shot.displays = [{ id: 1, x: 1920, y: 0, w: 1920, h: 1080 }, { id: 2, x: 0, y: 0, w: 1920, h: 1081 }];
   await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
   assert.strictEqual(asked(), 3, 'a change in the reported screens drops the cache');
+});
+
+// ── the main-screen capture: one capture when the main screen is remembered, a retry when the switch fails, never the combined picture ──
+const switchFail = () => Object.assign(new Error('the screen did not switch in time'), { name: 'KvmError', code: 'EKVMSWITCH' });
+const SWITCH_TEXT = 'The picture could not be switched to the main screen in time (the computer was slow to answer). Take the screenshot again.';
+const tunnels = (t) => t.personCalls.filter((c) => c.action === 'msg').length;
+
+test('tools: main screen: a failed switch is retried once, then an error the agent sees, never the combined picture', async () => {
+  const t = mqSetup(MQ_OUT);
+  t.shot.hook = async (opts) => { if (Number.isInteger(opts.primaryId)) throw switchFail(); };
+  const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(r.error, SWITCH_TEXT);
+  assert.strictEqual(r.shot, undefined);
+  assert.strictEqual(t.captures.length, 3, 'the combined capture, the switch and its one retry');
+  assert.strictEqual(tunnels(t), 3, 'the retry opens a new tunnel');
+});
+
+test('tools: main screen: one failed attempt and then a success gives the main screen, confirmed', async () => {
+  const t = mqSetup(MQ_OUT);
+  let n = 0;
+  t.shot.hook = async (opts) => { if (Number.isInteger(opts.primaryId) && n++ === 0) throw switchFail(); };
+  const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(r.error, undefined);
+  assert.strictEqual(r.note, undefined);
+  assert.strictEqual(t.captures.length, 3);
+  assert.strictEqual(t.captures[2].opts.primaryId, 2);
+  assert.deepStrictEqual(await t.call('click', { ...AGENT, computer: 'demo-pc', shot: r.shot, x: 10, y: 10 }), { ok: true });
+});
+
+test('tools: main screen: no retry when the call has no time left for one', async () => {
+  const t = mqSetup(MQ_OUT);
+  t.shot.hook = async (opts) => { if (Number.isInteger(opts.primaryId)) { t.time.t += 400000; throw switchFail(); } };
+  const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(r.error, SWITCH_TEXT);
+  assert.strictEqual(t.captures.length, 2);
+});
+
+test('tools: main screen: the next picture of a confirmed computer is ONE capture with the remembered id, a 3 s switch wait, no monitor query', async () => {
+  const t = mqSetup(MQ_OUT);
+  await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(t.captures[1].opts.switchGraceMs, 3000);
+  const caps = t.captures.length, tuns = tunnels(t);
+  const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(t.captures.length, caps + 1, 'one capture');
+  assert.strictEqual(tunnels(t), tuns + 1, 'one tunnel');
+  assert.strictEqual(t.captures[caps].opts.primaryId, 2);
+  assert.strictEqual(t.captures[caps].opts.switchGraceMs, 3000);
+  assert.strictEqual(t.queries().length, 1, 'no new monitor query');
+  assert.strictEqual(r.note, undefined);
+  assert.deepStrictEqual(await t.call('click', { ...AGENT, computer: 'demo-pc', shot: r.shot, x: 10, y: 10 }), { ok: true });
+  assert.ok(t.runs().filter((c) => c.fields.cmds !== win.plainLine(win.monitorsScript()))[0].fields.cmds.includes("DeviceName -ne '\\\\.\\DISPLAY1'"), 'the remembered name guards the click');
+});
+
+test('tools: main screen: the remembered id is dropped when the screens change; the hinted picture is not confirmed and the list is asked again', async () => {
+  const t = mqSetup(MQ_OUT);
+  await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  t.shot.displays = [{ id: 1, x: 1920, y: 0, w: 1920, h: 1080 }, { id: 2, x: 0, y: 0, w: 1920, h: 1081 }];
+  const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(t.queries().length, 2, 'the monitor list was asked again');
+  assert.strictEqual(t.captures.length, 4, 'the hinted capture was not taken as confirmed: the main-screen capture followed');
+  assert.ok(r.shot);
+  // the screens are back, the list is asked again: confirmed through the list, remembered again
+  t.shot.displays = MQ_DISPLAYS;
+  const again = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(again.note, undefined);
+  const caps = t.captures.length;
+  await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(t.captures.length, caps + 1);
+});
+
+test('tools: main screen: a hinted picture that is not on the main screen is not confirmed and drops the remembered id', async () => {
+  const t = mqSetup(MQ_OUT);
+  await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  t.shot.hook = async (opts) => (t.captures.length === 3 ? { width: 1600, height: 900, screenWidth: 1920, screenHeight: 1080, jpeg: t.shot.jpeg, primaryKnown: true, onPrimary: true, display: 1, displays: MQ_DISPLAYS.map((d) => ({ ...d })), tiles: 4 } : null);
+  const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
+  assert.strictEqual(t.queries().length, 2, 'the remembered id was dropped: the list is asked again');
+  assert.strictEqual(r.note, undefined, 'confirmed by the new main-screen capture, not by the hinted one');
+  assert.strictEqual(t.captures.length, 4, 'hinted capture, then the main-screen capture');
 });
 
 test('tools: monitor query: a second capture with the same screens stays clickable', async () => {

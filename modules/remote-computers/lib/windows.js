@@ -49,8 +49,19 @@ function plainLine(script) {
 }
 
 // The line for the run tool: the caller's command is a literal that becomes a script block and is dot-sourced (the scope iex used to give).
-function runLine(command) {
-  const line = `$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; . ([scriptblock]::Create(${psLiteral(command)}))`;
+// "as user" guard. MeshCentral 1.3.1 on Windows moves the process into the user's session but keeps the agent's LocalSystem token, so the command would
+// run as SYSTEM while the caller was told it runs as the user. The guard is FIXED text (no caller input) and checks the token first; when it is the
+// system account it prints MM-RUN-AS-SYSTEM and the command is not run. PowerShell: the whole command line is the else branch of an if, so it is parsed
+// but never executed when the guard fires; the marker is joined at run time ('MM-RUN-AS-' + 'SYSTEM') so an echo of the sent line cannot contain it.
+// cmd: the guard is its own line and ends with `exit`, which closes the shell before it reads the next line (the command).
+const RUN_AS_SYSTEM_MARKER = 'MM-RUN-AS-SYSTEM';
+const PS_USER_GUARD = "if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { Write-Output ('MM-RUN-AS-' + 'SYSTEM') } else { ";
+// Fails closed: the system account, or a whoami that does not answer, ends the shell before it reads the command line.
+const CMD_USER_GUARD = 'whoami /user | findstr /c:"S-1-5-18" >nul && (echo MM-RUN-AS-SYSTEM& exit 0) || whoami /user >nul 2>&1 || (echo MM-RUN-AS-SYSTEM& exit 0)\r\n';
+
+function runLine(command, { asUser = false } = {}) {
+  let line = `$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; . ([scriptblock]::Create(${psLiteral(command)}))`;
+  if (asUser) line = `${PS_USER_GUARD}${line} }`;
   if (line.length > MAX_LINE) throw new WindowsError(`That command is too long to send (${MAX_LINE} characters on the line; characters outside plain English count about 12 each). Split it up.`, 'ETOOLONG');
   return plainLine(line);
 }
@@ -92,6 +103,7 @@ public class MMIn {
   public static void Mouse(uint flags, int data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = unchecked((uint)data); Send(i); }
   public static void Key(ushort vk, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.dwFlags = flags; Send(i); }
   public static void Uni(ushort ch, bool up) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = ch; i.u.ki.dwFlags = 4u | (up ? 2u : 0u); Send(i); }
+  public static void TypeText(string s) { for (int i = 0; i < s.Length; i++) { char c = s[i]; if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { Uni(c, false); Uni(c, true); } System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew(); while (w.Elapsed.TotalMilliseconds < 3) { Thread.SpinWait(50); } } }
   public static void Pause(int ms) { Thread.Sleep(ms); }
 }
 `;
@@ -223,7 +235,7 @@ function typeBody(text) {
   if (text.length > MAX_TYPE_CHARS) throw new WindowsError(`Type at most ${MAX_TYPE_CHARS} characters at a time.`);
   return [
     `$mmt = ${psLiteral(text.replace(/\r\n?/g, '\n'))}`,
-    'foreach ($c in $mmt.ToCharArray()) { if ($c -eq [char]10) { [MMIn]::Key(13, 0); [MMIn]::Key(13, 2) } elseif ($c -eq [char]9) { [MMIn]::Key(9, 0); [MMIn]::Key(9, 2) } else { [MMIn]::Uni([uint16]$c, $false); [MMIn]::Uni([uint16]$c, $true) }; [MMIn]::Pause(4) }',
+    '[MMIn]::TypeText($mmt)',
   ];
 }
 
@@ -423,5 +435,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER, PS_USER_GUARD, CMD_USER_GUARD, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
 Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)
