@@ -93,7 +93,7 @@ test('batch script: ONE plain line; the steps are in the given order, each in it
   assert.strictEqual((s.match(/\[MMIn\]::Aware\(\)/g) || []).length, 1);
   assert.strictEqual((s.match(/Add-Type -AssemblyName System\.Windows\.Forms/g) || []).length, 1);
   assert.match(s, /; if \(\$mmfail -eq 0\) \{ Write-Output \('STEPS DONE ' \+ 7\) \}; Write-Output 'MMOK'$/);
-  assert.match(s, /^\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'; Add-Type -TypeDefinition /);
+  assert.match(s, /^\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'; (?:\$mmsw = [^;]+; Write-Output \('MMT start ' \+ \$mmsw\.ElapsedMilliseconds\); )?Add-Type -TypeDefinition /);
   // the marker texts are never in one piece in the line, so the shell's echo of the line cannot be read as an answer
   assert.strictEqual(win.parseBatch(s), null);
   assert.strictEqual(win.parseBatch(`PS C:\\> ${s}\r\n`), null);
@@ -592,7 +592,7 @@ test('batch tool: the audit log has one line per step in the single tools\' styl
   const shot = await shotOf(t);
   const mark = t.logs.length;
   await t.call('batch', { ...AGENT, computer: 'demo-pc', shot, screenshot: false, steps: [{ do: 'click', x: 5, y: 5 }, { do: 'type', text: 'secret words' }, { do: 'key', keys: 'ctrl+c' }, { do: 'scroll', amount: 1 }, { do: 'wait', ms: 40 }] });
-  const logged = t.logs.slice(mark);
+  const logged = t.logs.slice(mark).filter((l) => !/^timing /.test(l));   // the timing line is checked in remote-computers-timing.test.js
   assert.deepStrictEqual(logged, [
     'batch on demo-pc for sam (5 steps)',
     'click on demo-pc for sam (batch step 1)',

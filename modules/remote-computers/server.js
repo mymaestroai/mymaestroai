@@ -14,6 +14,7 @@ const { createGate, GateError } = require('./lib/gate');
 const win = require('./lib/windows');
 const uia = require('./lib/uia');
 const { createShotStore } = require('./lib/shots');
+const { createTimer, createTimingLog } = require('./lib/timing');
 const { createInstaller, defaultFetcher, PlainError, MESH_PATHS, FILES } = require('./lib/installer');
 
 const HUB_TIMEOUT_MS = 10000;
@@ -33,6 +34,7 @@ const FRESH_CONNECT_MS = 10000;                       // the signed-in users of 
 const MIN_WAIT_MS = 5000;                            // a command is not sent when less than this is left to wait for it
 const SEND_MARGIN_MS = 5000;                        // time that must be left, beyond the command's own timeout, before a command is sent
 const SHOT_TTL_MS = 10 * 60000, SHOTS_PER_AGENT = 20;
+const TIMINGS_FILE = 'timings.jsonl';
 const SHOT_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const NEW_SHOT = 'Take a new screenshot and use its shot id.';
 const CHECK_FIRST = 'Check its effect first, for example with a screenshot or a read-only command.';
@@ -389,6 +391,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   const known = new Map();   // short id -> { id, nodeid, name }, from the last list (the toast needs the full node id)
   const busy = new Map();    // short id -> when a command may be finished (Infinity while one runs)
   const shots = createShotStore({ home, now, log, platform });   // a private copy of each picture, for troubleshooting only
+  const timings = createTimingLog({ file: home ? path.join(home, TIMINGS_FILE) : '', now, log });   // where the screenshot and batch tools spend their time: stage names and milliseconds only
   const shotsOf = new Map(); // agent -> the last 20 screenshots it took: { id, agent, computerId, width, height, sx, sy, screenWidth, screenHeight, takenAt }
   const newShotId = () => { let s = ''; for (let i = 0; i < 8; i++) s += SHOT_ALPHABET[crypto.randomInt(SHOT_ALPHABET.length)]; return s; };
   function rememberShot(agent, entry) {
@@ -470,10 +473,11 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
 
   // One command at a time per computer: the agent runs a single batch and never answers a second one. A failure before anything was sent frees the
   // computer; a failure after sending keeps it busy for lockMs, because the command may still be running.
-  async function exclusive(pc, lockMs, fn) {
+  async function exclusive(pc, lockMs, fn, t) {
     const until = busy.get(pc.id);
     if (until && until > now()) throw new ToolError(`${pc.name} is busy, try again in a moment.`);
     busy.set(pc.id, Infinity);
+    if (t) t.mark('lock');
     try {
       const v = await fn();
       busy.delete(pc.id);
@@ -534,9 +538,10 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     return meshFail(e, pc);
   }
   // The gate, then the time: an approval can take most of the call, and a command is not sent when there is no time left to wait for it.
-  async function authorize(who, need, pc, call, deadline, tool, timeoutMs, as) {
+  async function authorize(who, need, pc, call, deadline, tool, timeoutMs, as, t) {
     const had = typeof gate.stillValid === 'function' && gate.stillValid(who, pc.id, need, as);
     const basis = await gate.require(who, need, pc, as ? { call, as } : { call });
+    if (t) t.mark(!had && (basis === 'asked' || basis === 'asked-day') ? 'approval' : 'authorize');   // 'approval': the gate asked the owner and waited for the answer
     noteBasis(typeof basis === 'string' && basis !== 'look' ? basis : null);
     if (!had && deadline - now() < timeoutMs + SEND_MARGIN_MS) throw new ToolError(`Approved. Call ${tool} again to run it now.`);
   }
@@ -562,9 +567,9 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   // text, no script file of ours, because the antivirus (AMSI) blocks those patterns. Caller text is a quoted literal in the line (win.psLiteral).
   // The screenshot is NOT done here: Defender flags a PowerShell screenshot script (it looks like PowerShell Empire's Get-Screenshot), so the picture comes
   // through MeshCentral's own remote-desktop channel (toolScreenshot, lib/kvmshot.js) and no PowerShell runs for it.
-  async function onScreen(pc, script, timeoutMs, check) {
+  async function onScreen(pc, script, timeoutMs, check, t) {
     const cmds = win.plainLine(script);
-    try { return await exclusive(pc, BUSY_AFTER_SCREEN_TIMEOUT_MS, () => runOn(pc, cmds, 2, 2, timeoutMs, check)); } catch (e) {
+    try { return await exclusive(pc, BUSY_AFTER_SCREEN_TIMEOUT_MS, async () => { try { return await runOn(pc, cmds, 2, 2, timeoutMs, check); } finally { if (t) t.mark('run'); } }, t); } catch (e) {
       throw sendFail(pc, e, { kind: 'screen', timeoutSec: Math.round(timeoutMs / 1000) });
     }
   }
@@ -594,10 +599,10 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     return new ToolError(lead + tail);
   };
   // batch: the batch tool's call (a longer wait, the highest level of its steps); it gets the computer's output back to read the step markers in it.
-  async function drive(pc, script, who, deadline, tool, what, batch) {
+  async function drive(pc, script, who, deadline, tool, what, batch, t) {
     const line = win.plainLine(script);
     const timeoutMs = batch ? batch.timeoutMs : INPUT_TIMEOUT_MS;
-    const raw = await onScreen(pc, line, timeoutMs, sendCheck({ who, pc, need: batch ? batch.need : 'drive', deadline, tool, timeoutMs }));
+    const raw = await onScreen(pc, line, timeoutMs, sendCheck({ who, pc, need: batch ? batch.need : 'drive', deadline, tool, timeoutMs }), t);
     const out = raw.split(line).join('');   // the shell may echo the line, which is readable text now and quotes the typed text and the messages checked below
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
     if (!win.sawOk(out)) {
@@ -668,11 +673,13 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   }
   // The picture comes through MeshCentral's remote-desktop channel with the Open desktop account (lib/kvmshot.js only views: it never sends input).
   // The websocket is opened first, then the computer's agent is asked to connect to the same tunnel id; the agent needs no busy-lock for this.
-  async function shootDesktop(pc, maxWidth, waitMs, outOfTime, extra = {}) {
+  async function shootDesktop(pc, maxWidth, waitMs, outOfTime, extra = {}, t = null) {
     await ensurePersonReady();
+    if (t) t.mark('person');
     const c = person();
     let f;
     try { f = await c.exchange('authcookie', {}, { timeoutMs: 10000 }); } catch (e) { throw meshFail(e, pc); }
+    if (t) t.mark('cookie');
     if (!f || typeof f.cookie !== 'string' || !COOKIE_RE.test(f.cookie) || typeof f.rcookie !== 'string' || !COOKIE_RE.test(f.rcookie)) throw new ToolError('The server did not give a desktop cookie. Try again in a moment.');
     const tunnelid = crypto.randomBytes(16).toString('hex');   // 32 hex characters: passes checkTunnel
     const ep = desktopEndpoint();
@@ -692,16 +699,17 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
         timer = setTimeout(() => done(reject, noOpen()), deps.openTimeoutMs || 10000);
         ws.on('open', onOpen); ws.on('error', onBad); ws.on('close', onBad);
       });
+      if (t) t.mark('relay');
       const left = waitMs();   // what is left now, after the setup
       if (left < MIN_WAIT_MS) throw outOfTime();
       // A person has the desktop open on this computer: join their view without changing anything on it (no compression, no display switch).
       const live = desktop.forNode(pc.nodeid);
       const timeoutMs = live ? Math.min(left, OBSERVE_WAIT_MS) : left;
       // The capture starts BEFORE the tunnel request, so the relay's first text ('c') can never arrive before its listeners are there.
-      const p = Promise.resolve(capture(ws, { maxWidth, quality: 70, timeoutMs, observe: () => !!desktop.forNode(pc.nodeid), ...(Number.isInteger(extra.primaryId) ? { primaryId: extra.primaryId } : {}) }));   // asked again before anything is sent: a person who opens the desktop meanwhile is never disturbed
+      const p = Promise.resolve(capture(ws, { maxWidth, quality: 70, timeoutMs, observe: () => !!desktop.forNode(pc.nodeid), ...(t ? { onStage: (name, ex) => t.mark(name === 'relay' ? 'pc' : name, ex) } : {}), ...(Number.isInteger(extra.primaryId) ? { primaryId: extra.primaryId } : {}) }));   // asked again before anything is sent: a person who opens the desktop meanwhile is never disturbed
       p.catch(() => {});   // no unhandled rejection when the request below fails first
       const value = `*/meshrelay.ashx?p=2&nodeid=${pc.nodeid}&id=${tunnelid}&rauth=${f.rcookie}`;
-      try { await c.request('msg', { type: 'tunnel', nodeid: pc.nodeid, value, usage: 2 }, { timeoutMs: 10000 }); } catch (e) {
+      try { await c.request('msg', { type: 'tunnel', nodeid: pc.nodeid, value, usage: 2 }, { timeoutMs: 10000 }); if (t) t.mark('tunnel'); } catch (e) {
         throw new ToolError(e && e.code === 'EMESH' ? `${pc.name}: the server could not reach the computer (${clean(e.message, 60)}).` : 'The Remote computers server did not answer. Try again in a moment.');
       }
       try { return await p; } catch (e) {
@@ -723,25 +731,40 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     }
   }
 
-  async function toolScreenshot(a, who, call, deadline) {
+  // Every screenshot and batch call is timed stage by stage: one log line and one row in timings.jsonl, with or without an error. Stage names and
+  // milliseconds only. A batch's closing screenshot is timed inside the batch's own row (stages shot.*).
+  async function timed(tool, run) {
+    const T = createTimer(now), track = { pc: '?' };
+    let ok = false;
+    try { const out = await run(T, track); ok = true; return out; } finally {
+      try { T.mark('total'); if (track.pc !== '?') timings.record({ tool, pc: track.pc, ok, timer: T }); } catch { /* timing never fails a tool */ }   // a call refused before its computer was known did nothing: no row
+    }
+  }
+  const toolScreenshot = (a, who, call, deadline) => timed('screenshot', (T, track) => screenshotRun(a, who, call, deadline, T, track));
+  async function screenshotRun(a, who, call, deadline, T, track) {
     let maxWidth = 1600;
     if (a.maxWidth !== undefined) { maxWidth = a.maxWidth; if (!Number.isInteger(maxWidth) || maxWidth < 320 || maxWidth > 1920) throw new ToolError('maxWidth must be a whole number from 320 to 1920.'); }
     const pc = await resolve(a.computer);
+    track.pc = pc.name;
+    T.mark('resolve');
     needSignedIn(pc, true);   // Look works on Windows, Linux and Mac
     await gate.require(who, 'look', pc);
+    T.mark('gate');
     mustBeOnline(pc);
     const limit = deadline === undefined ? now() + CALL_DEADLINE_MS : deadline;
     const outOfTime = () => new ToolError('Call screenshot again; this call is out of time.');
     const waitMs = () => Math.min(SHOT_TIMEOUT_MS, limit - now() - SEND_MARGIN_MS);
     if (waitMs() < MIN_WAIT_MS) throw outOfTime();
     let shot = null, firstErr = null;
-    try { shot = await shootDesktop(pc, maxWidth, waitMs, outOfTime); } catch (e) { if (e && Array.isArray(e.primaryDisplays)) firstErr = e; else throw e; }
+    try { shot = await shootDesktop(pc, maxWidth, waitMs, outOfTime, {}, T.sub('capture1')); } catch (e) { if (e && Array.isArray(e.primaryDisplays)) firstErr = e; else throw e; } finally { T.mark('capture1'); }
     // More than one screen and no confirmed main one on a Windows computer: ask Windows for its monitor list (once per 10 minutes) and, when it matches
     // the reported screens one to one, take the picture again of the main one. Anything else keeps the picture as it is (never usable to click).
     let monitors = null, primaryName = null, screensChanged = false;   // primaryName: Windows' own name of the main screen when the picture was confirmed through the monitor list
     const shown = realDisplays(firstErr ? firstErr.primaryDisplays : shot.displays);
     if ((firstErr || shot.onPrimary !== true) && shown.length > 1 && isWindows(pc)) {
+      const qStart = now();
       const q = await windowsMonitors(pc, who, shown, limit);
+      T.mark('monitors', { hit: !q.ran && q.monitors ? 1 : 0, ran: q.ran ? 1 : 0, dur: now() - qStart });
       monitors = q.monitors;
       let id = monitors ? require('./lib/kvmshot').matchPrimary(shown, monitors) : null;
       if (Number.isInteger(id)) {
@@ -752,7 +775,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       if (q.ran) log(`monitor_query (look) on ${pc.name} for ${who}: ${q.err ? `error (${q.err})` : Number.isInteger(id) ? `matched screen ${id}` : 'no match'}`);
       if (Number.isInteger(id)) {
         try {
-          const second = await shootDesktop(pc, maxWidth, waitMs, outOfTime, { primaryId: id });
+          const second = await shootDesktop(pc, maxWidth, waitMs, outOfTime, { primaryId: id }, T.sub('capture2'));
           shot = second;
           // The id was matched on the first list: if the screens the second picture reports are not exactly those (or none), the id may now be another screen.
           const again = realDisplays(second.displays);
@@ -762,7 +785,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
             monitorCache.delete(pc.id);
             shot = { ...second, onPrimary: false, primaryKnown: false };
           }
-        } catch (e) { if (!shot) throw e; }
+        } catch (e) { if (!shot) throw e; } finally { T.mark('capture2'); }
       }
     }
     if (shot && primaryName && shot.onPrimary !== true) primaryName = null;
@@ -771,6 +794,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     try { shots.save(pc.id, shot.jpeg); } catch (e) {   // the private copy is for troubleshooting: the agent gets its picture without it
       log('could not keep a private copy of a picture:', clean(e && (e.code || e.message), 80));
     }
+    T.mark('save');
     const takenAt = new Date(now()).toISOString();
     let id;
     do { id = newShotId(); } while ((shotsOf.get(who) || []).some((s) => s.id === id));
@@ -933,13 +957,16 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   const STEP_WHY = [[win.SCREEN_CHANGED, win.SCREEN_CHANGED], ['outside the screen', 'That place is outside the screen.'], ['did not accept the input', 'The computer did not accept the input (is a secure screen showing?).']];
   const stepWhy = (m) => { const hit = STEP_WHY.find(([part]) => String(m).includes(part)); return hit ? hit[1] : 'The computer reported an error for it.'; };
   const stepRange = (from, to) => (from > to ? '' : from === to ? `Step ${from}` : `Steps ${from} to ${to}`);
-  async function toolBatch(a, who, call, deadline) {
+  const toolBatch = (a, who, call, deadline) => timed('batch', (T, track) => batchRun(a, who, call, deadline, T, track));
+  async function batchRun(a, who, call, deadline, T, track) {
     const wantShot = a.screenshot === undefined ? true : a.screenshot;
     if (typeof wantShot !== 'boolean') throw new ToolError('screenshot must be true or false.');
     if (a.maxWidth !== undefined && (!Number.isInteger(a.maxWidth) || a.maxWidth < 320 || a.maxWidth > 1920)) throw new ToolError('maxWidth must be a whole number from 320 to 1920.');
     const steps = a.steps;
     const totals = scriptOrError(() => win.checkBatch(steps));   // every step, with its number, before anything is asked or sent
     const pc = await resolve(a.computer);
+    track.pc = pc.name;
+    T.mark('resolve');
     desktopRefuse(pc);
     windowsOnly(pc);
     mustBeOnline(pc);
@@ -964,14 +991,16 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     }
     const need = win.batchNeed(steps);   // the highest level of any step (every kind is drive today)
     const timeoutMs = INPUT_TIMEOUT_MS + totals.waited + totals.typed * 8 + steps.length * 400;
-    await authorize(who, need, pc, call, deadline, 'batch', timeoutMs);
+    T.mark('checks');
+    await authorize(who, need, pc, call, deadline, 'batch', timeoutMs, undefined, T);   // marks authorize, or approval when the owner was asked
     log(`batch on ${pc.name} for ${who} (${steps.length} steps)`);
     steps.forEach((st, i) => {
       const detail = st.do === 'type' ? ` (${st.text.length} characters, batch step ${i + 1})` : st.do === 'wait' ? ` (${st.ms} ms, batch step ${i + 1})` : ` (batch step ${i + 1})`;
       log(`${st.do} on ${pc.name} for ${who}${detail}`);
     });
-    const { out } = await drive(pc, script, who, deadline, 'batch', 'batch', { timeoutMs, need });
+    const { out } = await drive(pc, script, who, deadline, 'batch', 'batch', { timeoutMs, need }, T);   // marks lock (waiting for the computer's turn) and run (sent until the reply)
     const said = win.parseBatch(out);
+    if (said && said.timing && (said.timing.compile !== undefined || said.timing.steps !== undefined)) T.mark('ps', { compile: said.timing.compile, steps: said.timing.steps });   // PowerShell's own clock: compile = start to every Add-Type done, steps = the steps
     const n = steps.length;
     if (!said || (said.done !== undefined && said.done !== n) || (said.failed !== undefined && !(said.failed >= 1 && said.failed <= n))) {
       throw new ToolError(`${pc.name} ran the script but did not say how far it got. Some of the steps may have run; look at the screen before you go on.`);
@@ -992,7 +1021,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     }
     if (!wantShot) return result;
     let pic;
-    try { pic = await toolScreenshot({ computer: a.computer, ...(a.maxWidth !== undefined ? { maxWidth: a.maxWidth } : {}) }, who, call, deadline); } catch (e) {
+    try { pic = await screenshotRun({ computer: a.computer, ...(a.maxWidth !== undefined ? { maxWidth: a.maxWidth } : {}) }, who, call, deadline, T.sub('shot'), { pc: pc.name }); } catch (e) {
       log(`the screenshot after a batch on ${pc.name} failed:`, clean(e && (e.code || e.message), 80));
       return { ...result, screenshotError: `No picture was taken at the end: ${e instanceof ToolError ? e.message : 'the screenshot failed.'} Take a screenshot.` };
     }

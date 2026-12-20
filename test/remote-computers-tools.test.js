@@ -881,7 +881,7 @@ test('tools: screenshot goes through the desktop channel (authcookie, websocket 
   // The capture gets that very socket, the width, quality 70 and a timeout of at most 30 s (the call has 290 s).
   assert.strictEqual(t.captures.length, 1);
   assert.strictEqual(t.captures[0].ws, ws);
-  const { observe, ...plainOpts } = t.captures[0].opts;
+  const { observe, onStage, ...plainOpts } = t.captures[0].opts;   // onStage: timing marks only (remote-computers-timing.test.js)
   assert.deepStrictEqual(plainOpts, { maxWidth: 1280, quality: 70, timeoutMs: 30000 });
   assert.strictEqual(typeof observe, 'function');
   assert.strictEqual(observe(), false, 'no person has the desktop open');

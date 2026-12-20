@@ -339,6 +339,9 @@ function checkBatch(steps) {
   });
   return { typed, waited };
 }
+const MMT_START = "$mmsw = [System.Diagnostics.Stopwatch]::StartNew(); Write-Output ('MMT start ' + $mmsw.ElapsedMilliseconds)";
+const MMT_READY = "Write-Output ('MMT ready ' + $mmsw.ElapsedMilliseconds)";
+const MMT_DONE = "Write-Output ('MMT done ' + $mmsw.ElapsedMilliseconds)";
 // steps: as checkBatch, with every x and y already in SCREEN pixels of a screen of screenWidth x screenHeight (needed when a click or a positioned scroll is there).
 // expectedPrimary: Windows' name of the main screen when the picture was confirmed through the monitor list (checked before the first move and again as the first statement of every click and positioned scroll, since waits can run long).
 function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary } = {}) {
@@ -362,9 +365,11 @@ function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_
     }
     return `if ($mmfail -eq 0) { try { ${body.join('; ')} } catch { $mmfail = ${n}; Write-Output ('STEP ' + $mmfail + ' FAILED: ' + ($_.Exception.Message -replace '\\s+', ' ')) } }`;
   });
+  // MMT lines are timing only (fixed text, nothing from the steps): milliseconds since the script started, when it started, when every Add-Type was done, and when the steps ended.
   return script(
-    here(INPUT_CS), AWARE, ...(placed ? [LOAD_FORMS, ...(pcheck ? [pcheck] : [])] : []),
+    MMT_START, here(INPUT_CS), AWARE, ...(placed ? [LOAD_FORMS] : []), MMT_READY, ...(pcheck ? [pcheck] : []),
     '$mmfail = 0', ...blocks,
+    MMT_DONE,
     `if ($mmfail -eq 0) { Write-Output ('STEPS DONE ' + ${steps.length}) }`,
   );
 }
@@ -372,6 +377,16 @@ function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_
 // said neither. Looked for as lines of their own (the shell may put its prompt in front); the caller removes the echo of our own line first.
 function parseBatch(output) {
   const s = String(output == null ? '' : output).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
+  const r = parseBatchSteps(s);
+  if (!r) return null;
+  const t = {};
+  const re = /(?:^|\n)(?:PS [^\n>]*> ?)?MMT (start|ready|done) (\d{1,9})\r?(?=\n|$)/g;
+  for (let m; (m = re.exec(s));) if (t[m[1]] === undefined) t[m[1]] = Number(m[2]);
+  if (t.start !== undefined && t.ready !== undefined) t.compile = Math.max(0, t.ready - t.start);
+  if (t.ready !== undefined && t.done !== undefined) t.steps = Math.max(0, t.done - t.ready);
+  return Object.keys(t).length ? { ...r, timing: t } : r;
+}
+function parseBatchSteps(s) {
   const fail = /(?:^|\n)(?:PS [^\n>]*> ?)?STEP (\d{1,2}) FAILED: ([^\r\n]*)/.exec(s);
   if (fail) return { failed: Number(fail[1]), message: fail[2].trim().slice(0, 300) };
   const done = /(?:^|\n)(?:PS [^\n>]*> ?)?STEPS DONE (\d{1,2})\r?(?:\n|$)/.exec(s);

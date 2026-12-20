@@ -310,6 +310,14 @@ function captureDesktop(ws, options) {
   const encode = o.encode || jpegjs.encode;
   const setT = o.setTimeout || global.setTimeout;
   const clearT = o.clearTimeout || global.clearTimeout;
+  // onStage(name, extra): timing marks only; it never throws into the capture. Each name is reported once.
+  const onStage = typeof o.onStage === 'function' ? o.onStage : null;
+  const stageSeen = new Set();
+  const stage = (name, extra) => {
+    if (!onStage || stageSeen.has(name)) return;
+    stageSeen.add(name);
+    try { onStage(name, extra); } catch (e) { /* timing must never break a capture */ }
+  };
 
   if (!Number.isInteger(maxWidth) || maxWidth < 320 || maxWidth > 1920) {
     return Promise.reject(new KvmError('EBADARG', 'maxWidth must be a whole number from 320 to 1920.'));
@@ -456,6 +464,8 @@ function captureDesktop(ws, options) {
       discard = true;
       resetFrame(0, 0);
       send(buildSetDisplay(target));
+      stage('setdisplay');
+      stageSeen.delete('frame');   // the picture after the switch is the one that counts
       // A switch that is never answered must end the capture with a clear error, not wait for the overall timeout.
       if (switchTimer) clearT(switchTimer);
       switchTimer = setT(() => {
@@ -467,6 +477,7 @@ function captureDesktop(ws, options) {
 
     function evaluate() {
       if (settled || !screen || discard || covered < screen.w * screen.h) return;
+      stage('frame', { tiles: tileCount, px: screen.w * screen.h });
       if (hintPending) return;   // waiting for the main display's id (the overall timeout still ends the capture)
       if (checkSwitch()) return;
       const count = realCount();
@@ -485,8 +496,10 @@ function captureDesktop(ws, options) {
         startGrace();
         return;
       }
+      stage('main');
       const picture = scaleAndEncode(canvas, screen.w, screen.h, { maxWidth, quality, encode });
       if (!picture.jpeg || !picture.jpeg.length) throw new KvmError('EKVMENCODE', 'The screenshot could not be encoded.');
+      stage('encode', { bytes: picture.jpeg.length });
       // No list and no info at all is UNKNOWN: the picture is returned, but never as proven main screen.
       const selectedIsPrimary = primary !== undefined && selected === primary;
       const onPrimary = single || selectedIsPrimary;
@@ -512,6 +525,7 @@ function captureDesktop(ws, options) {
         throw new KvmError('EKVMSIZE', 'The remote screen size is not usable (' + w + 'x' + h + ').');
       }
       if (screen && !discard && screen.w === w && screen.h === h) return;   // same size while collecting: ignored, as MeshCentral's viewer does (no ping-pong)
+      stage('screen', { w, h });
       discard = false;
       if (switchTimer) clearT(switchTimer);
       switchTimer = null;
@@ -576,6 +590,7 @@ function captureDesktop(ws, options) {
       // A list of 0 may come without a selected id (MeshCentral's viewer reads the selected id only when the count is above 0).
       if (count === 0 && d.length === 6) { ids = []; return; }
       if (d.length !== 4 + 2 + 2 * count + 2) return;   // malformed: ignored
+      stage('displays', { count });
       const list = [];
       let p = 6;
       for (let n = 0; n < count; n++, p += 2) list.push(d.readUInt16BE(p));
@@ -587,6 +602,7 @@ function captureDesktop(ws, options) {
       const d = c.data;
       if ((d.length - 4) % 10 !== 0) return;
       const n = (d.length - 4) / 10;
+      stage('displays', { count: n });
       entryCount = n;
       infoSeen = true;
       entries = [];
@@ -661,6 +677,7 @@ function captureDesktop(ws, options) {
         const text = (typeof data === 'string' ? data : toBuffer(data).toString('utf8')).trim();
         if (text === 'c' || text === 'cr') {
           handshake = true;
+          stage('relay');
           send('2');
           if (observeNow()) sendRefreshOnce();   // a person already views the desktop: ask for the whole screen (a function is asked here too)
         }
