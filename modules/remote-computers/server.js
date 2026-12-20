@@ -774,13 +774,24 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     // The main screen confirmed earlier through the monitor list (same 10 minutes, same screens): the first capture goes straight to it, no second one.
     const cached = isWindows(pc) ? monitorCache.get(pc.id) : null;
     const hintId = cached && now() - cached.at <= MONITOR_CACHE_MS && Number.isInteger(cached.id) && win.validPrimaryName(cached.primaryName) ? cached.id : null;
-    let shot = null, firstErr = null, fromCache = false;
+    let shot = null, firstErr = null, fromCache = false, hint = hintId;
     try {
-      shot = hintId !== null ? await shootMain(hintId, 'capture1') : await shootDesktop(pc, maxWidth, waitMs, outOfTime, {}, T.sub('capture1'));
+      if (hint !== null) {
+        // The remembered id is tried once, never again with the same id. A failure that is not out of time and not a screen list means the screen is probably
+        // gone: forget it at once and go on the normal discovery path (the whole call is out of time: SWITCH_FAILED, the id stays forgotten).
+        try { shot = await shootDesktop(pc, maxWidth, waitMs, () => outOfTimeErr, { primaryId: hint }, T.sub('capture1')); } catch (e0) {
+          if (e0 === outOfTimeErr || (e0 && Array.isArray(e0.primaryDisplays))) throw e0;
+          monitorCache.delete(pc.id);
+          T.mark('stale');
+          if (waitMs() < MIN_WAIT_MS) throw new ToolError(SWITCH_FAILED);
+          hint = null;
+          shot = await shootDesktop(pc, maxWidth, waitMs, outOfTime, {}, T.sub('capture1'));
+        }
+      } else shot = await shootDesktop(pc, maxWidth, waitMs, outOfTime, {}, T.sub('capture1'));
     } catch (e) { if (e && Array.isArray(e.primaryDisplays)) firstErr = e; else throw e; } finally { T.mark('capture1'); }
-    if (hintId !== null) {
+    if (hint !== null) {
       const got = realDisplays(shot && shot.displays);
-      if (shot && got.length && displaysKey(got) === cached.key && shot.display === hintId && shot.onPrimary === true) fromCache = true;
+      if (shot && got.length && displaysKey(got) === cached.key && shot.display === hint && shot.onPrimary === true) fromCache = true;
       else monitorCache.delete(pc.id);   // the screens or the main one changed: this picture is not confirmed, the list is asked again
     }
     // More than one screen and no confirmed main one on a Windows computer: ask Windows for its monitor list (once per 10 minutes) and, when it matches
@@ -788,7 +799,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     let monitors = null, primaryName = null, screensChanged = false;   // primaryName: Windows' own name of the main screen when the picture was confirmed through the monitor list
     const shown = realDisplays(firstErr ? firstErr.primaryDisplays : shot.displays);
     if (fromCache) primaryName = cached.primaryName;
-    else if ((firstErr || shot.onPrimary !== true || hintId !== null) && shown.length > 1 && isWindows(pc)) {   // hintId: a picture taken with the remembered id is never taken as confirmed
+    else if ((firstErr || shot.onPrimary !== true || hint !== null) && shown.length > 1 && isWindows(pc)) {   // hintId: a picture taken with the remembered id is never taken as confirmed
       const qStart = now();
       const q = await windowsMonitors(pc, who, shown, limit);
       T.mark('monitors', { hit: !q.ran && q.monitors ? 1 : 0, ran: q.ran ? 1 : 0, dur: now() - qStart });
@@ -888,7 +899,9 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (shell === 'cmd' && command.length > MAX_CMD_CHARS) throw new ToolError(`That command is too long for cmd (${MAX_CMD_CHARS} characters at most; it has ${command.length}). Use PowerShell, or split it up.`);
     let cmds;
     const guarded = as === 'user' && windows;
-    try { cmds = shell === 'sh' ? `${command}\n` : shell === 'cmd' ? `${guarded ? win.CMD_USER_GUARD : ''}${command}\r\n` : win.runLine(command, { asUser: guarded }); } catch (e) { throw new ToolError(e instanceof win.WindowsError ? e.message : 'That command could not be sent.'); }
+    const nonce = require('crypto').randomBytes(6).toString('hex');   // this request's refusal marker: only a line equal to it refuses
+    const marker = win.runAsSystemMarker(nonce), cmdGuard = win.cmdUserGuard(nonce);
+    try { cmds = shell === 'sh' ? `${command}\n` : shell === 'cmd' ? `${guarded ? cmdGuard : ''}${command}\r\n` : win.runLine(command, { asUser: guarded, nonce }); } catch (e) { throw new ToolError(e instanceof win.WindowsError ? e.message : 'That command could not be sent.'); }
     await authorize(who, 'act', pc, call, deadline, 'run', timeoutSec * 1000, as);
     log(`run on ${pc.name} for ${who} (${shell}, as ${as}, ${command.length} characters)`);
     const t0 = now();
@@ -897,8 +910,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       throw sendFail(pc, e, { kind: as === 'user' ? 'user' : 'run', timeoutSec });
     }
     if (shell !== 'sh' && win.blockedByAntivirus(out.split(cmds).join(''), { strict: true })) throw await avBlocked(pc, 'command', deadline);
-    const tidy = tidyOutput(shell === 'cmd' && guarded ? out.split(win.CMD_USER_GUARD.trim()).join('') : out, cmds);   // cmd echoes the guard line apart from the command: drop it
-    if (guarded && new RegExp(`^${win.RUN_AS_SYSTEM_MARKER}[ \\t]*$`, 'm').test(tidy.replace(/\r/g, ''))) {
+    const tidy = tidyOutput(shell === 'cmd' && guarded ? out.split(cmdGuard.trim()).join('') : out, cmds);   // cmd echoes the guard line apart from the command: drop it
+    if (guarded && tidy.replace(/\r/g, '').split('\n').some((l) => l.replace(/[ \t]+$/, '') === marker)) {
       log(`run on ${pc.name} for ${who} refused: the remote agent runs "as user" commands with the system account`);
       throw new ToolError(`${pc.name}'s remote agent runs "as user" commands with the system account, so this command was not run. Use as: "system" for system tasks; for something in the user's own profile or desktop, ask the owner. (MeshCentral 1.3.2 fixes this; your Maestro still uses 1.3.1.)`);
     }

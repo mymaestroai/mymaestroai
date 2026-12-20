@@ -50,18 +50,31 @@ function plainLine(script) {
 
 // The line for the run tool: the caller's command is a literal that becomes a script block and is dot-sourced (the scope iex used to give).
 // "as user" guard. MeshCentral 1.3.1 on Windows moves the process into the user's session but keeps the agent's LocalSystem token, so the command would
-// run as SYSTEM while the caller was told it runs as the user. The guard is FIXED text (no caller input) and checks the token first; when it is the
-// system account it prints MM-RUN-AS-SYSTEM and the command is not run. PowerShell: the whole command line is the else branch of an if, so it is parsed
-// but never executed when the guard fires; the marker is joined at run time ('MM-RUN-AS-' + 'SYSTEM') so an echo of the sent line cannot contain it.
-// cmd: the guard is its own line and ends with `exit`, which closes the shell before it reads the next line (the command).
-const RUN_AS_SYSTEM_MARKER = 'MM-RUN-AS-SYSTEM';
-const PS_USER_GUARD = "if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { Write-Output ('MM-RUN-AS-' + 'SYSTEM') } else { ";
-// Fails closed: the system account, or a whoami that does not answer, ends the shell before it reads the command line.
-const CMD_USER_GUARD = 'whoami /user | findstr /c:"S-1-5-18" >nul && (echo MM-RUN-AS-SYSTEM& exit 0) || whoami /user >nul 2>&1 || (echo MM-RUN-AS-SYSTEM& exit 0)\r\n';
+// run as SYSTEM while the caller was told it runs as the user. The guard checks the token first; when it is the system account (or cannot be verified) it
+// prints MM-RUN-AS-SYSTEM-<nonce> and the command is not run. The nonce (12 lowercase hex characters, new for every request) is the only variable text.
+// PowerShell: the whole command line is the else branch of an if, so it is parsed but never executed when the guard fires; the marker is joined at run
+// time from pieces so an echo of the sent line cannot contain it.
+// cmd: the guard is its own line; the command runs ONLY when a fixed-path powershell positively says the token is not the system account. Any failure to
+// start powershell, or any non-zero exit, prints the marker and ends the shell before it reads the next line (the command).
+const NONCE_RE = /^[0-9a-f]{12}$/;
+function checkNonce(nonce) {
+  if (typeof nonce !== 'string' || !NONCE_RE.test(nonce)) throw new WindowsError('The run marker is not valid.', 'EBADNONCE');
+  return nonce;
+}
+const RUN_AS_SYSTEM_MARKER_PREFIX = 'MM-RUN-AS-SYSTEM-';
+function runAsSystemMarker(nonce) { return RUN_AS_SYSTEM_MARKER_PREFIX + checkNonce(nonce); }
+function psUserGuard(nonce) {
+  checkNonce(nonce);
+  return `if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { Write-Output ('MM-RUN-AS-' + 'SYSTEM-' + '${nonce}') } else { `;
+}
+function cmdUserGuard(nonce) {
+  checkNonce(nonce);
+  return `%windir%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -noprofile -nologo -noninteractive -command "if ([Security.Principal.WindowsIdentity]::GetCurrent().IsSystem) { exit 3 } else { exit 0 }" || (echo ${RUN_AS_SYSTEM_MARKER_PREFIX}${nonce}& exit 0)\r\n`;
+}
 
-function runLine(command, { asUser = false } = {}) {
+function runLine(command, { asUser = false, nonce } = {}) {
   let line = `$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; . ([scriptblock]::Create(${psLiteral(command)}))`;
-  if (asUser) line = `${PS_USER_GUARD}${line} }`;
+  if (asUser) line = `${psUserGuard(nonce)}${line} }`;
   if (line.length > MAX_LINE) throw new WindowsError(`That command is too long to send (${MAX_LINE} characters on the line; characters outside plain English count about 12 each). Split it up.`, 'ETOOLONG');
   return plainLine(line);
 }
@@ -435,5 +448,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER, PS_USER_GUARD, CMD_USER_GUARD, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
 Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)
