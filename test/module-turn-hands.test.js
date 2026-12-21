@@ -191,17 +191,36 @@ test('spend cap before the call: a call whose worst cost passes the remaining bu
   const turns = modTurns.createAgentTurns({ runTurn: sdkChat.runModuleTurn });
   const run = (params) => turns.handle('door', params, { agentTurns: { tools: [], models: true }, granted: () => true, toolSpecs: async () => tool(async () => 'x') });
   // the ceiling arithmetic: gpt-5.6 is 2.5 in / 10 out per million
-  const ce = modTurns.callCeiling('openai/gpt-5.6', { chars: 3500, images: 1, maxTokens: 32000 }, 0.05);
-  assert.strictEqual(ce.inputTokens, 1000 + 1600);
+  const ce = modTurns.callCeiling('openai/gpt-5.6', { bytes: 3500, images: 1, maxTokens: 32000 }, 0.05);
+  assert.strictEqual(ce.inputTokens, 3500 + 3000, 'a byte is a token at most; an image is 3000');
   assert.ok(ce.estimateUsd > 0.3 && ce.maxTokens > 0 && ce.maxTokens < 32000);
   assert.ok(ce.inputTokens * 2.5 / 1e6 + ce.maxTokens * 10 / 1e6 <= 0.05 + 1e-9, 'the lowered output stays within the budget');
-  assert.strictEqual(modTurns.callCeiling('openai/gpt-5.6', { chars: 10, maxTokens: 32000 }, 0.001).maxTokens, 0, 'below the 256-token floor: no call');
-  assert.strictEqual(modTurns.callCeiling('ollama/test-model', { chars: 1e9, maxTokens: 32000 }, 0).maxTokens, 32000, 'a local model is free');
+  assert.strictEqual(modTurns.callCeiling('openai/gpt-5.6', { bytes: 10, maxTokens: 32000 }, 0.001).maxTokens, 0, 'below the 256-token floor: no call');
+  assert.strictEqual(modTurns.callCeiling('ollama/test-model', { bytes: 1e9, maxTokens: 32000 }, 0).maxTokens, 32000, 'a local model is free');
+  // an upper bound: a CJK-heavy tool result (about one token per character, three bytes each) is never under its own byte length
+  const cjk = JSON.stringify([{ role: 'tool', content: '漢字'.repeat(2000) }]);
+  const cj = modTurns.callCeiling('openai/gpt-5.6', { bytes: Buffer.byteLength(cjk), maxTokens: 1000 }, 1);
+  assert.ok(cj.inputTokens >= Buffer.byteLength(cjk) && cj.inputTokens >= 12000, `CJK ceiling ${cj.inputTokens} >= ${Buffer.byteLength(cjk)}`);
+  assert.strictEqual(modTurns.callCeiling('openai/gpt-5.6', { chars: 1000, maxTokens: 10 }, 1).inputTokens, 3000, 'chars only: three bytes each');
+  assert.ok(modTurns.callCeiling('google/never-priced', { bytes: 1e6, maxTokens: 10 }, 100).estimateUsd >= 4, 'an unknown price is the ledger\'s worst');
   // too small a budget: the stand-in gateway sees no request
   modelCalls.length = 0;
   script = [say('never sent')];
   assert.strictEqual(await code(run(good({ agent: 'amy', maxCostUsd: 0.01, system: 'x'.repeat(16000), message: 'y'.repeat(8000), turn: 'pre1' }))), '-32000:spend_cap');
   assert.strictEqual(modelCalls.length, 0, 'the call was not sent');
+  // the guard counts the whole request: a CJK-heavy tool result (3 bytes a character) is seen by the second call's ceiling
+  modelCalls.length = 0;
+  script = [callToolU('c1', 'door__look', {}), say('never sent')];
+  const cjkTurn = turns.handle('door', good({ agent: 'amy', maxCostUsd: 0.0125, turn: 'pre-cjk' }), { agentTurns: { tools: [], models: true }, granted: () => true, toolSpecs: async () => [{ name: 'door__look', description: 'Look', parameters: { type: 'object', properties: {} }, handler: async () => '漢'.repeat(1500) }] });
+  assert.strictEqual(await code(cjkTurn), '-32000:spend_cap');
+  assert.strictEqual(modelCalls.length, 1, 'the first call went out; the second (with 4500 bytes of CJK in it) was not');
+  // the tool schemas are in the body: a long tool description alone passes the cap (old estimate: about 1700 tokens, sent)
+  modelCalls.length = 0;
+  script = [say('never sent')];
+  const big = [{ name: 'door__look', description: 'd'.repeat(6000), parameters: { type: 'object', properties: {} }, handler: async () => 'x' }];
+  const withBig = turns.handle('door', good({ agent: 'amy', maxCostUsd: 0.01, turn: 'pre-schema' }), { agentTurns: { tools: [], models: true }, granted: () => true, toolSpecs: async () => big });
+  assert.strictEqual(await code(withBig), '-32000:spend_cap');
+  assert.strictEqual(modelCalls.length, 0, 'the schemas were counted: nothing was sent');
   // a budget that fits only part of the output: the call goes out with a lowered max_tokens
   let sent = 0;
   script = [(o) => { sent = o.max_tokens; return say('fits'); }];

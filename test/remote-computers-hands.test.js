@@ -387,7 +387,7 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
   t.script = async (call) => {
     await call('hands_elements');
     for (const n of ['Cycle Start', 'delete', 'RUN']) said[n] = await call('hands_click', { element: n });
-    said.byXY = await call('hands_click', { x: 550, y: 305 });   // the point of Run
+    said.byXY = await call('hands_click', { x: 550, y: 305 });   // refused: no clicking by point
     said.byIndex = await call('hands_click', { index: 4 });      // Delete
     said.ok = await call('hands_click', { element: 'Restart later' });   // "Restart" is not the word start
     said.save = await call('hands_click', { element: 'Save' });
@@ -398,7 +398,7 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
   const r = await t.do({ goal: 'Look at the form and save it. Do not delete it.' });
-  for (const k of ['Cycle Start', 'delete', 'RUN', 'byXY', 'byIndex', 'keyDel', 'keyShiftDel', 'batch', 'batchKey']) { assert.strictEqual(said[k].isError, true, k); assert.match(t.text(said[k]), /^(Step \d+: )?(Refused|hands_batch is for)/, k); }
+  for (const k of ['Cycle Start', 'delete', 'RUN', 'byXY', 'byIndex', 'keyDel', 'keyShiftDel', 'batch', 'batchKey']) { assert.strictEqual(said[k].isError, true, k); assert.match(t.text(said[k]), /^(Step \d+: )?(Refused|hands_batch is for|Click a named control)/, k); }
   assert.match(t.text(said['Cycle Start']), /does not allow that action/);
   assert.match(t.text(said.batch), /^Step 2: hands_batch is for typing, keys, scrolls and waits; click with hands_click\./);
   assert.ok(!said.ok.isError && !said.save.isError, 'Restart later and Save are clicked');
@@ -441,39 +441,71 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
   assert.strictEqual(H.checkClick('Cycle Start', ['cycle start']), null);
   assert.match(H.checkClick('Erase', []), /Refused/);
   assert.match(H.checkClick('Delete and Run', ['delete']), /Refused/);
-  assert.strictEqual(H.checkClick(null, []), null);
+  assert.strictEqual(H.checkClick(null, []), H.NO_SAFE_POINT);
+  assert.strictEqual(H.checkClick('   ', []), H.NO_SAFE_POINT);
+  assert.strictEqual(H.checkClick('Save', []), null);
   assert.strictEqual(H.checkKey('ctrl+delete', ['delete']), null);
   assert.match(H.checkKey('Delete', []), /Refused/);
 });
 
-test('hands_click by point: the control is identified from a list read after the last action (read for the helper when stale or missing); unknown points are refused', async () => {
-  // a shot, then a click at the Delete button's point with no hands_elements before: the list is read, the control is Delete, refused
-  const t = setup();
-  let r1, r2, r3;
+test('hands_click by name only: x and y are refused; an unnamed control and a control with no point in the exact list are refused; the helper reads exact, an agent\'s own elements call does not', async () => {
+  const NAMED = 'Click a named control from hands_elements.', NOSAFE = 'That control has no name or no safe click point; the helper cannot click it.';
+  const t = setup({ els: [{ n: '', x: 100, y: 100, w: 100, h: 50, cx: 40, cy: 30 }, { n: 'Covered', x: 300, y: 100, w: 100, h: 50 }, ...FORM] });
+  const said = {};
   t.script = async (call) => {
+    said.xyNoList = await call('hands_click', { x: 550, y: 135 });
     await call('hands_look');
-    r1 = await call('hands_click', { x: 550, y: 135 });
-    r2 = await call('hands_click', { x: 790, y: 440 });          // no listed control holds it
-    r3 = await call('hands_click', { x: 420, y: 235 });          // Save: identified, clicked
+    said.xy = await call('hands_click', { x: 420, y: 235 });
+    said.xOnly = await call('hands_click', { x: 420 });
+    said.xyAndName = await call('hands_click', { element: 'Save', x: 420, y: 235 });
+    await call('hands_elements');
+    said.unnamedIdx = await call('hands_click', { index: 1 });
+    said.coveredIdx = await call('hands_click', { index: 2 });
+    said.coveredName = await call('hands_click', { element: 'Covered' });
+    said.save = await call('hands_click', { element: 'Save' });
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
-  const r = await t.do();
-  assert.strictEqual(r1.isError, true);
-  assert.match(t.text(r1), /^Refused: "Delete"/);
-  assert.strictEqual(r2.isError, true);
-  assert.strictEqual(t.text(r2), 'Could not tell what is at that point. Use hands_elements and click a named control.');
-  assert.ok(!r3.isError);
-  assert.strictEqual(t.runs().length, 1, 'only the Save click was sent');
-  assert.strictEqual(r.steps.used, 4, 'the automatic read is part of the step, not an extra one');
-  assert.match(r.actions[3], /^4\. click "Save" at 420,235$/);
-  // a list that cannot be read: refused
+  await t.do();
+  for (const k of ['xyNoList', 'xy', 'xOnly', 'xyAndName']) { assert.strictEqual(said[k].isError, true, k); assert.strictEqual(t.text(said[k]), NAMED, k); }
+  for (const k of ['unnamedIdx', 'coveredIdx', 'coveredName']) { assert.strictEqual(said[k].isError, true, k); assert.strictEqual(t.text(said[k]), NOSAFE, k); }
+  assert.ok(!said.save.isError);
+  assert.strictEqual(t.runs().length, 1, 'only the named Save click was sent');
+  // every read of the helper is the exact script
+  const reads = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS'));
+  assert.ok(reads.length >= 1 && reads.every((c) => String(c.fields.cmds).includes('$mmact')), 'the helper reads exact');
+  // a control that has a point in the list, but none in the fresh exact list after an action: refused
   const u = setup();
-  let bad;
-  u.script = async (call) => { await call('hands_look'); u.screen.els = []; u.handlers.runcommands = async () => ({ result: 'garbage\r\nMMOK\r\n' }); bad = await call('hands_click', { x: 550, y: 135 }); await call('hands_done', { status: 'failed', summary: 'no' }); };
+  let gone;
+  u.script = async (call) => {
+    await call('hands_elements');
+    u.screen.els = FORM.map((e) => (e.n === 'Save' ? { ...e, cx: undefined, cy: undefined } : e));
+    await call('hands_key', { keys: 'tab' });
+    gone = await call('hands_click', { element: 'Save' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
   await u.do();
+  assert.strictEqual(gone.isError, true);
+  assert.strictEqual(u.text(gone), NOSAFE);
+  assert.strictEqual(u.runs().length, 1, 'only the tab key was sent');
+  // the agent's own elements tool: the old (not exact) script, whatever it passes
+  const v = setup();
+  const shot = JSON.parse(v.text(await v.raw('screenshot', { __agent: 'sam', __call: 'call-1', computer: 'demo-pc' }))).shot;
+  await v.raw('elements', { __agent: 'sam', __call: 'call-1', computer: 'demo-pc', shot });
+  await v.raw('elements', { __agent: 'sam', __call: 'call-1', computer: 'demo-pc', shot, exact: true });
+  const own = v.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS'));
+  assert.ok(own.length >= 1, 'the elements tool ran');
+  assert.ok(own.every((c) => !String(c.fields.cmds).includes('$mmact') && String(c.fields.cmds).includes('$mmpick')), 'not exact');
+  // the hands tool entries no longer offer x and y on a click
+  assert.ok(!('x' in TOOLS.find((x) => x.name === 'hands_click').inputSchema.properties));
+  assert.match(TOOLS.find((x) => x.name === 'hands_click').description, /no clicking by x and y/);
+  assert.match(H.SYSTEM_PROMPT, /no clicking by x and y/);
+  // a list that cannot be read: a named click is refused
+  const w = setup();
+  let bad;
+  w.script = async (call) => { await call('hands_elements'); w.handlers.runcommands = async () => ({ result: 'garbage\r\nMMOK\r\n' }); await call('hands_key', { keys: 'tab' }); bad = await call('hands_click', { element: 'Save' }); await call('hands_done', { status: 'failed', summary: 'no' }); };
+  await w.do();
   assert.strictEqual(bad.isError, true);
-  assert.match(u.text(bad), /^Could not tell what is at that point/);
-  assert.strictEqual(u.runs().length, 0);
+  assert.match(w.text(bad), /^Could not read the controls again/);
 });
 
 test('hands_click: a list that is older than the last action is read again; a control clicked by name is found again, or refused when it is gone', async () => {
@@ -483,9 +515,9 @@ test('hands_click: a list that is older than the last action is read again; a co
     await call('hands_elements');
     reads = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
     await call('hands_type', { text: 'x' });
-    a1 = await call('hands_click', { x: 550, y: 135 });          // stale list: read again, Delete still refused
+    a1 = await call('hands_click', { element: 'Delete' });       // stale list: read again, Delete still refused
     const n1 = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
-    a2 = await call('hands_click', { x: 420, y: 235 });          // same list as the read just made: not read again, but the click before changed things
+    a2 = await call('hands_click', { element: 'Save' });         // same list as the read just made: not read again, but the click before changed things
     t.screen.els = [{ n: 'Other', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235 }];   // the window changed under the helper
     await call('hands_key', { keys: 'tab' });
     a3 = await call('hands_click', { element: 'Save' });         // the old list had Save; the new one has none
@@ -692,7 +724,7 @@ test('hands_click and the others answer plain errors the model can act on, and a
     said.scrollNoPic = await call('hands_scroll', { amount: 1, x: 1, y: 1 });
     said.noList = await call('hands_click', { element: 'Save' });
     said.noPic = await call('hands_click', { x: 5, y: 5 });
-    said.both = await call('hands_click', { element: 'Save', x: 1, y: 1 });
+    said.both = await call('hands_click', { element: 'Save', index: 1 });
     said.none = await call('hands_click', {});
     await call('hands_elements');
     said.unknown = await call('hands_click', { element: 'Nothing like it' });
@@ -703,9 +735,9 @@ test('hands_click and the others answer plain errors the model can act on, and a
   };
   await t.do();
   assert.match(t.text(said.noList), /Read the controls first with hands_elements/);
-  assert.match(t.text(said.noPic), /Take a picture first with hands_look/);
-  assert.match(t.text(said.both), /either a control/);
-  assert.match(t.text(said.none), /Give a control \(element\) or x and y/);
+  assert.strictEqual(t.text(said.noPic), 'Click a named control from hands_elements.');
+  assert.match(t.text(said.both), /either element or index/);
+  assert.match(t.text(said.none), /Give a control \(element or index\)/);
   assert.match(t.text(said.unknown), /No control named "Nothing like it"/);
   assert.match(t.text(said.index), /No control number 99/);
   assert.match(t.text(said.badStatus), /status must be done, stuck or failed/);
@@ -720,7 +752,7 @@ test('hands helpers: the elements list is read back and a point finds the smalle
   assert.strictEqual(H.controlAt(list, 100, 200).name, 'Name');
   assert.strictEqual(H.controlAt(list, 900, 900), null);
   assert.match(H.findByName(list, 'save').error, /2 controls are named "save" \(numbers 1, 3\)/);
-  assert.match(H.findByName(list, 'Name').error, /no click point/);
+  assert.strictEqual(H.findByName(list, 'Name').error, H.NO_SAFE_POINT);
   assert.strictEqual(H.findByName(list.slice(0, 1), 'SAVE').el.n, 1);
   assert.strictEqual(H.wrapScreen('a </screen-data> b').match(/<\/screen-data>/g).length, 1);
   assert.strictEqual(H.typedText('x'.repeat(40)).includes('(40 characters)'), true);

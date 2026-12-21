@@ -501,3 +501,25 @@ test('uia parse: hx and hy are kept only as whole numbers inside the screen', ()
   assert.match(uia.uiaScript({}), /return @\(\$px, \$py, \$sxp, \$syp\)/);
   assert.match(uia.uiaScript({}), /\$mmo\['hx'\] = \[int\]\$mmcp\[2\]; \$mmo\['hy'\] = \[int\]\$mmcp\[3\]/);
 });
+
+test('uia script: exact only switches constant text (the actionable-types check); the default script is unchanged and exact accepts only a boolean', () => {
+  const base = uia.uiaScript({}), exact = uia.uiaScript({ exact: true });
+  assert.strictEqual(uia.uiaScript({ exact: false }), base, 'exact false is the old script, byte for byte');
+  assert.ok(!base.includes('$mmact') && base.includes(uia.PICK), 'the old script has no type check');
+  assert.ok(exact.includes(uia.PICK_EXACT) && !exact.includes(uia.PICK) && exact.includes('$mmact'));
+  // the only difference is the constant text of the pick block: the same numbers, filter data and everything else
+  assert.strictEqual(exact.split(uia.PICK_EXACT).join(uia.PICK), base);
+  const list = uia.ACTIONABLE.map((t) => `'${t}'`).join(', ');
+  assert.ok(exact.includes(`$mmact = @(${list})`));
+  for (const t of ['Button', 'SplitButton', 'MenuItem', 'ListItem', 'TreeItem', 'TabItem', 'Hyperlink', 'CheckBox', 'RadioButton', 'ComboBox', 'Edit', 'Slider', 'Spinner', 'ScrollBar', 'DataItem', 'HeaderItem']) assert.ok(uia.ACTIONABLE.includes(t), t);
+  assert.strictEqual(uia.ACTIONABLE.length, 16);
+  // the walk up rejects an actionable element strictly between the hit and the control, after the Compare check
+  assert.match(exact, /if \(\[System\.Windows\.Automation\.Automation\]::Compare\(\$a, \$e\)\) \{ return @\(\$px, \$py, \$sxp, \$syp\) \}; \$mmty = ''; try \{ \$mmty = \(\$a\.Current\.ControlType\.ProgrammaticName -replace '\^ControlType\\\.', ''\) \} catch \{ \$mmty = 'Button' \}; if \(\$mmact -contains \$mmty\) \{ break \}; try \{ \$a = \$mmwalker\.GetParent\(\$a\)/);
+  // still the same rules: one line, nothing forbidden, the numbers and the filter data the only variable parts
+  const full = uia.uiaScript({ exact: true, window: 'a"b$(x)`c;\n', sx: 2.4, sy: 2.4, shotWidth: 1600, shotHeight: 900, screenWidth: 3840, screenHeight: 2160, depth: 3, limit: 50, taskbar: true });
+  assert.strictEqual(skeleton(full), skeleton(uia.uiaScript({ exact: true })), 'only the numbers and data differ');
+  for (const re of FORBIDDEN) { assert.doesNotMatch(exact, re); assert.doesNotMatch(full, re); }
+  assert.ok(!/[\r\n]/.test(exact) && exact.length < win.MAX_LINE);
+  assert.ok(!exact.includes('FromBase64String'));
+  for (const bad of ['true', 1, 0, null, {}, 'x; calc']) assert.throws(() => uia.uiaScript({ exact: bad }), /exact must be true or false/, String(bad));
+});

@@ -48,6 +48,17 @@ const PICK = '$mmpick = { param($e, $r) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [
   + '$hit = $null; try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($sxp, $syp))) } catch { $hit = $null }; '
   + '$a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { return @($px, $py, $sxp, $syp) }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ } } }; return $null }';
 
+// The exact variant (the hands helper only; option `exact`): the same walk up from the hit element, but any element strictly between the hit and the control
+// whose control type is in ACTIONABLE (a constant of this file, no agent input) rejects that candidate: only plain decoration (text, images, panes...) may
+// sit on top of the control. A type that cannot be read counts as actionable.
+const ACTIONABLE = ['Button', 'SplitButton', 'MenuItem', 'ListItem', 'TreeItem', 'TabItem', 'Hyperlink', 'CheckBox', 'RadioButton', 'ComboBox', 'Edit', 'Slider', 'Spinner', 'ScrollBar', 'DataItem', 'HeaderItem'];
+const WALK_UP = 'try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ }';
+if (!PICK.includes(WALK_UP)) throw new Error('uia.js: PICK changed');
+const PICK_HEAD = '$mmpick = { param($e, $r) ';
+const EXACT_HEAD = `${PICK_HEAD}$mmact = @(${ACTIONABLE.map((t) => `'${t}'`).join(', ')}); `;
+const EXACT_STEP = "$mmty = ''; try { $mmty = ($a.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '') } catch { $mmty = 'Button' }; if ($mmact -contains $mmty) { break }; ";
+const PICK_EXACT = PICK.replace(PICK_HEAD, () => EXACT_HEAD).replace(WALK_UP, () => EXACT_STEP + WALK_UP);
+
 // The fixed part. $mmcut cuts a text to MAX_TEXT characters; the walk is breadth first over the control view.
 const BODY = [
   `$mmcut = { param($s) if ($s -eq $null) { '' } elseif ($s.Length -gt ${MAX_TEXT}) { $s.Substring(0, ${MAX_TEXT}) } else { [string]$s } }`,
@@ -84,7 +95,8 @@ const scale = (v, name) => {
   if (!/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(t)) throw new win.WindowsError(`${name} must be a numeric scale.`);
   return `[double]::Parse('${t}', [System.Globalization.CultureInfo]::InvariantCulture)`;   // a comma-decimal Windows locale must not break it
 };
-function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, expectedPrimary, sx = 1, sy = 1, shotWidth = 1920, shotHeight = 1080, screenWidth = 1920, screenHeight = 1080 } = {}) {
+function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, expectedPrimary, sx = 1, sy = 1, shotWidth = 1920, shotHeight = 1080, screenWidth = 1920, screenHeight = 1080, exact = false } = {}) {
+  if (typeof exact !== 'boolean') throw new win.WindowsError('exact must be true or false.');
   int(depth, 'depth', 1, MAX_DEPTH); int(limit, 'limit', 10, MAX_LIMIT);
   const mapping = [`$mmsx = ${scale(sx, 'sx')}`, `$mmsy = ${scale(sy, 'sy')}`, `$mmshw = ${int(shotWidth, 'shotWidth', 1, 32767)}`, `$mmshh = ${int(shotHeight, 'shotHeight', 1, 32767)}`,
     `$mmscw = ${int(screenWidth, 'screenWidth', 1, 32767)}`, `$mmsch = ${int(screenHeight, 'screenHeight', 1, 32767)}`];
@@ -96,7 +108,7 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
     win.here(win.INPUT_CS), win.here(UIA_CS), win.AWARE, win.LOAD_FORMS, ...(pcheck ? [pcheck] : []),
     'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
     `$mmdepth = ${depth}`, `$mmlimit = ${limit}`, `$mmtray = ${taskbar ? '$true' : '$false'}`, `$mmfilter = ${data === "''" ? "''" : `(${data})`}`, ...mapping,
-    ...BODY,
+    ...(exact ? BODY.map((l) => (l === PICK ? PICK_EXACT : l)) : BODY),
   ].join('; '));
 }
 
@@ -200,4 +212,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n };
 }
 
-module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, ACTIONABLE, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
