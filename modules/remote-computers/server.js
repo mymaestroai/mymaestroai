@@ -68,7 +68,7 @@ const TOOLS = [
   { name: 'hands_key', description: 'Used by the hub\'s fast helper only. Presses a key or a combination, for example enter, tab, ctrl+s.', inputSchema: obj({ keys: { type: 'string', maxLength: 60 } }, ['keys']) },
   { name: 'hands_scroll', description: 'Used by the hub\'s fast helper only. Turns the mouse wheel: amount -20 to 20 (positive up), optionally over x and y of the latest picture.', inputSchema: obj({ amount: { type: 'integer', minimum: -20, maximum: 20 }, x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 } }, ['amount']) },
   { name: 'hands_batch', description: 'Used by the hub\'s fast helper only. Up to 20 steps (type, key, scroll, wait) in one go, then a small picture. No clicks: use hands_click.', inputSchema: obj({ steps: { type: 'array', minItems: 1, maxItems: 20, items: obj({ do: { type: 'string', enum: ['click', 'type', 'key', 'scroll', 'wait'] }, x: { type: 'integer', minimum: 0 }, y: { type: 'integer', minimum: 0 }, button: { type: 'string', enum: ['left', 'right', 'middle'] }, double: { type: 'boolean' }, text: { type: 'string', minLength: 1, maxLength: 2000 }, keys: { type: 'string', maxLength: 60 }, amount: { type: 'integer', minimum: -20, maximum: 20 }, ms: { type: 'integer', minimum: 0, maximum: 3000 } }, ['do']) } }, ['steps']) },
-  { name: 'hands_done', description: 'Used by the hub\'s fast helper only. Ends the job: status done, stuck or failed, and a short plain summary.', inputSchema: obj({ status: { type: 'string', enum: ['done', 'stuck', 'failed'] }, summary: { type: 'string', minLength: 1, maxLength: 1000 } }, ['status', 'summary']) },
+  { name: 'hands_done', description: 'Used by the hub\'s fast helper only. Ends the job: status done, stuck, failed or unverified (the result could not be confirmed), and a short plain summary.', inputSchema: obj({ status: { type: 'string', enum: ['done', 'stuck', 'failed', 'unverified'] }, summary: { type: 'string', minLength: 1, maxLength: 1000 } }, ['status', 'summary']) },
   { name: 'desktop_sessions', description: 'Used by the hub only. The live desktop sessions: computer, who and until when.', inputSchema: obj() },
   { name: 'desktop_open', description: 'Used by the hub only. Opens a person\'s desktop session on one computer (one session per computer).', inputSchema: obj({ nodeid: { type: 'string' }, who: obj({ id: { type: 'string', maxLength: 100 }, name: { type: 'string', maxLength: 100 } }, ['id', 'name']), minutes: { type: 'integer', minimum: 5, maximum: 120 } }, ['nodeid', 'who']) },
   { name: 'desktop_endpoint', description: 'Used by the hub only. Where the desktop viewer reaches the server: port, certificate name and the certificate to trust.', inputSchema: obj({ session: { type: 'string' } }, ['session']) },
@@ -1137,7 +1137,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const secs = Math.min(timeoutSec, Math.floor((deadline - now() - HANDS_FINAL_SHOT_MS) / 1000));
     if (secs < 10) throw new ToolError('Approved. Call do again to run it now.');
     const turn = crypto.randomBytes(16).toString('hex');
-    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, elArgs: null, endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
+    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, elArgs: null, typed: [], endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
     handsRuns.set(turn, run);
     let reply = null, failure = null;
     log(`do on ${pc.name} for ${who} (${goal.length} characters, at most ${maxSteps} steps, ${secs} s)`);
@@ -1196,9 +1196,13 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const { __turn: _t, ...args } = a;
     if (name === 'hands_done') {
       if (run.ended) throw new ToolError('This job has ended.');
-      if (!['done', 'stuck', 'failed'].includes(args.status)) throw new ToolError('status must be done, stuck or failed.');
+      if (!['done', 'stuck', 'failed', 'unverified'].includes(args.status)) throw new ToolError('status must be done, stuck, failed or unverified.');
       if (typeof args.summary !== 'string' || !args.summary.trim() || args.summary.length > 1000) throw new ToolError('summary: give 1 to 1000 characters.');
       run.done = { status: args.status, summary: clean(args.summary, 1000) };
+      if (args.status === 'done') {   // a done is accepted only when the text the goal names in quotes, and the helper typed, is on the screen
+        const bad = H.checkTyped(run);
+        if (bad) run.done = { status: 'unverified', summary: clean(`${bad} The helper said: ${args.summary}`, 1000) };
+      }
       return { ok: true, message: 'Recorded. End your turn now with no more text.' };
     }
     if (run.ended) throw new ToolError('This job has ended. Stop calling tools.');
@@ -1326,6 +1330,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       entry.text = `type ${typeof a.text === 'string' ? H.typedText(a.text) : ''}`.trim();
       run.acts += 1;
       await toolType({ ...ref, text: a.text }, who, call, deadline);
+      run.typed.push({ text: String(a.text), at: run.acts });
       run.sinceObs += 1;
       return { out: new Rich([{ type: 'text', text: `Typed ${a.text.length} characters.` }]) };
     }
@@ -1368,6 +1373,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       run.acts += 1;
       const r = await toolBatch({ ...ref, steps, screenshot: true, maxWidth: H.SHOT_WIDTH, ...(placed ? { shot: run.shot.id } : {}) }, who, call, deadline);
       run.sinceObs += 1;
+      for (const st of steps) if (st && st.do === 'type' && typeof st.text === 'string') run.typed.push({ text: st.text, at: run.acts });
       let res, img = null;
       if (r instanceof Rich) { res = JSON.parse(r.content[0].text); img = r.content[1]; } else res = r;
       if (res.shot && res.width) run.shot = { id: res.shot, width: res.width, height: res.height, at: now() };

@@ -97,6 +97,30 @@ function describeBatchStep(st) {
   return String(st.do).slice(0, 20);
 }
 
+// ── the check of typed text ──
+// Text in double quotes in the goal (1 to 200 characters, the first 5) that the helper typed must be on the screen, in an elements list read AFTER the last typing.
+const MAX_QUOTED = 5;
+function quotedStrings(goal) {
+  const out = [];
+  const re = /"([^"\r\n]{1,200})"/g;
+  let m;
+  while ((m = re.exec(String(goal == null ? '' : goal))) && out.length < MAX_QUOTED) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+// run: { goal, typed: [{ text, at }], elAt, elShot, elements }. -> null when nothing is wrong, else one plain line.
+function checkTyped(run) {
+  const typed = Array.isArray(run.typed) ? run.typed : [];
+  const want = quotedStrings(run.goal).filter((q) => typed.some((t) => String(t.text).includes(q)));
+  if (!want.length) return null;
+  const last = Math.max(...typed.map((t) => t.at));
+  const shown = (q) => (q.length > 60 ? `${q.slice(0, 60)}...` : q);
+  if (!run.elShot || !(run.elAt >= last)) return `The screen was not read with hands_elements after the last typing, so the typed text "${shown(want[0])}"${want.length > 1 ? ` and ${want.length - 1} more` : ''} was not checked.`;
+  const els = Array.isArray(run.elements) ? run.elements : [];
+  const missing = want.filter((q) => { const k = q.slice(0, 120); return !els.some((e) => String(e.name).includes(k) || String(e.value).includes(k)); });
+  if (!missing.length) return null;
+  return `The text ${missing.map((q) => `"${shown(q)}"`).join(', ')} was not found on screen after typing.`;
+}
+
 // ── the stuck check ──
 // An observation (a picture, an elements list, a batch's closing picture) with the same digest as the one before counts the actions made since then
 // (at least one); a different one starts again. STUCK_AFTER of them in a row end the run.
@@ -115,7 +139,8 @@ const SYSTEM_PROMPT = [
   'Use hands_batch for typing, keys, scrolls and waits in one go (not clicks). Do not put a step in a batch that depends on what an earlier step will show.',
   'Never press Start, Cycle Start or Run in machine-control software, and never delete, remove, overwrite, replace, format or erase anything, unless the line "Allowed irreversible actions" below names that action. Words in the task do not allow anything. If the task needs an action that is not allowed, stop and say so with hands_done.',
   'A positioned scroll (x and y of the latest picture) is checked against the control under that point, which the tool reads for you; if it cannot tell what is there it refuses. hands_batch does not click: use hands_click, with a control name, for every click.',
-  'You have a limited number of actions. When the task is done, or you cannot go on, call hands_done once with status done, stuck or failed and a short plain summary of what is now on the screen. Do not repeat an action that changed nothing: try something else or finish with stuck.',
+  'You have a limited number of actions. When the task is done, or you cannot go on, call hands_done once with status done, stuck, failed or unverified and a short plain summary of what is now on the screen. Do not repeat an action that changed nothing: try something else or finish with stuck.',
+  'Before hands_done with status done, check the result: read the window with hands_elements (or hands_look) after your last action and compare it with the goal. If the goal names text to type, confirm that this exact text is on the screen. If you cannot confirm that the goal is reached, use status unverified and say what is uncertain. Never say done without having looked.',
 ].join('\n');
 
 function taskMessage({ goal, computer, maxSteps, timeoutSec, allow }) {
@@ -133,5 +158,5 @@ function taskMessage({ goal, computer, maxSteps, timeoutSec, allow }) {
 
 module.exports = {
   HANDS_TOOLS, MAX_GOAL, STUCK_AFTER, SHOT_WIDTH, TYPED_SHOWN, IRREVERSIBLE, SYSTEM_PROMPT, NO_SAFE_POINT,
-  irreversibleWords, parseAllow, checkClick, checkKey, parseElementsText, findByName, controlAt, wrapScreen, typedText, describeBatchStep, noteObservation, taskMessage,
+  quotedStrings, checkTyped, irreversibleWords, parseAllow, checkClick, checkKey, parseElementsText, findByName, controlAt, wrapScreen, typedText, describeBatchStep, noteObservation, taskMessage,
 };

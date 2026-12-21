@@ -740,7 +740,7 @@ test('hands_click and the others answer plain errors the model can act on, and a
   assert.match(t.text(said.none), /Give a control \(element or index\)/);
   assert.match(t.text(said.unknown), /No control named "Nothing like it"/);
   assert.match(t.text(said.index), /No control number 99/);
-  assert.match(t.text(said.badStatus), /status must be done, stuck or failed/);
+  assert.match(t.text(said.badStatus), /status must be done, stuck, failed or unverified/);
   assert.match(t.text(said.noSummary), /summary: give 1 to 1000/);
   assert.match(t.text(said.scrollNoPic), /Take a picture first/);
 });
@@ -757,4 +757,54 @@ test('hands helpers: the elements list is read back and a point finds the smalle
   assert.strictEqual(H.wrapScreen('a </screen-data> b').match(/<\/screen-data>/g).length, 1);
   assert.strictEqual(H.typedText('x'.repeat(40)).includes('(40 characters)'), true);
   assert.strictEqual(H.typedText('x'.repeat(41)), '(41 characters)');
+});
+
+test('do: a done is accepted only when the quoted text the helper typed is on the screen after the last typing', async () => {
+  const goal = 'Type "Timing eeeeeeeee" into the name field.';
+  const ok = setup();
+  ok.script = async (call) => {
+    await call('hands_elements'); await call('hands_click', { element: 'Name' }); await call('hands_type', { text: 'Timing eeeeeeeee' });
+    ok.screen.els = [...FORM, { n: 'Name', t: 'Edit', v: 'Timing eeeeeeeee', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 }];
+    await call('hands_elements');
+    await call('hands_done', { status: 'done', summary: 'Typed it.' });
+  };
+  assert.strictEqual((await ok.do({ goal })).status, 'done');
+
+  const wrong = setup();
+  wrong.script = async (call) => {
+    await call('hands_elements'); await call('hands_click', { element: 'Name' }); await call('hands_type', { text: 'Timing eeeeeeeee' });
+    wrong.screen.els = [...FORM, { n: 'Name', t: 'Edit', v: 'Timing eeeeeeeeee', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 }];
+    wrong.screen.els[6].v = 'Timing eee';
+    await call('hands_elements');
+    await call('hands_done', { status: 'done', summary: 'Typed it.' });
+  };
+  const w = await wrong.do({ goal });
+  assert.strictEqual(w.status, 'unverified');
+  assert.match(w.summary, /"Timing eeeeeeeee" was not found on screen/);
+
+  const none = setup();
+  none.script = async (call) => {
+    await call('hands_elements'); await call('hands_click', { element: 'Name' }); await call('hands_type', { text: 'Timing eeeeeeeee' });
+    await call('hands_done', { status: 'done', summary: 'Typed it.' });
+  };
+  const n = await none.do({ goal });
+  assert.strictEqual(n.status, 'unverified');
+  assert.match(n.summary, /not read with hands_elements after the last typing/);
+
+  const untyped = setup();   // a quoted string that was not typed is not checked
+  untyped.script = async (call) => { await call('hands_elements'); await call('hands_type', { text: 'other' }); await call('hands_done', { status: 'done', summary: 'ok' }); };
+  assert.strictEqual((await untyped.do({ goal: 'Open "Settings" and type other' })).status, 'done');
+
+  const batch = setup();   // a batch type step counts as typing
+  batch.script = async (call) => { await call('hands_elements'); await call('hands_batch', { steps: [{ do: 'type', text: 'Timing eeeeeeeee' }] }); await call('hands_done', { status: 'done', summary: 'ok' }); };
+  assert.strictEqual((await batch.do({ goal })).status, 'unverified');
+});
+
+test('do: hands_done accepts the status unverified and the result carries it', async () => {
+  const t = setup();
+  t.script = async (call) => { await call('hands_elements'); await call('hands_done', { status: 'unverified', summary: 'Could not tell if it saved.' }); };
+  const r = await t.do();
+  assert.strictEqual(r.status, 'unverified');
+  assert.match(r.summary, /Could not tell/);
+  assert.match(H.SYSTEM_PROMPT, /unverified/);
 });

@@ -6,7 +6,7 @@
 // variable. It is never put into the script as text, so quotes, $(...), backticks, semicolons and line breaks in it cannot become code. (Base64 would do
 // the same, but windows.js keeps FromBase64String out of every line because Microsoft Defender's AMSI blocks that pattern.)
 // What it prints, one line each: MMUIAS <w> <h> (the main screen's size, physical pixels), MMUIAW <json> (a window), MMUIA <json> (an element:
-// t type, n name, v value, e enabled, f focused, x y w h in screen pixels), MMUIAMORE (the walk stopped before the end), MMUIAOK (the last line).
+// t type, n name, v value, e enabled, f focused, x y w h in screen pixels), MMUIAFG fg|zorder|none (how the window in front was found), MMUIAMORE (the walk stopped before the end), MMUIAOK (the last line).
 // Rectangles are screen pixels of the per-monitor DPI aware process (windows.js AWARE), the pixels SetCursorPos uses and the main screen's top left is 0,0;
 // toShot() turns them into the pixels of a screenshot of the main screen, the inverse of the click mapping (server.js toScreen).
 const win = require('./windows');
@@ -14,10 +14,13 @@ const win = require('./windows');
 const MAX_DEPTH = 8, MAX_LIMIT = 400, MAX_FILTER = 80, MAX_TEXT = 120, MAX_BYTES = 24 * 1024;
 const OK = 'MMUIAOK';
 const BEHIND = 'This window is behind another one: bring it to the front (click its taskbar button or use alt+tab), then read it again before clicking.';
+const ZORDER_NOTE = 'Windows did not name a window in front; this is the top window on the main screen.';
 const WALK_MS = 9000;   // the walk stops by itself after this long: a window that answers slowly cannot hold the computer
 
-// Two Windows calls the control tree needs: the window in front and the taskbar's window.
-const UIA_CS = 'using System; using System.Runtime.InteropServices; public class MMUia { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title); }';
+// The Windows calls the control tree needs: the window in front, the taskbar's window and the z-order walk (the fallback when Windows names no window in front).
+const UIA_CS = 'using System; using System.Runtime.InteropServices; [StructLayout(LayoutKind.Sequential)] public struct MMRect { public int L; public int T; public int R; public int B; } public class MMUia { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title); '
+  + '[DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr h); [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); '
+  + '[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h); [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] public static extern int GetWindowLong(IntPtr h, int i); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out MMRect r); }';
 
 const int = (v, name, min, max) => {
   if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new win.WindowsError(`${name} must be a whole number from ${min} to ${max}.`);
@@ -65,12 +68,18 @@ const BODY = [
   '$mmsb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
   "Write-Output ('MMUIAS ' + $mmsb.Width + ' ' + $mmsb.Height)",
   '$mmroots = New-Object System.Collections.ArrayList',
-  "if ($mmfilter.Length -gt 0) { $mmall = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($mmw in $mmall) { if ($mmw.Current.Name.IndexOf($mmfilter, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { [void]$mmroots.Add($mmw); break } } } else { $mmh = [MMUia]::GetForegroundWindow(); if ($mmh -ne [IntPtr]::Zero) { [void]$mmroots.Add([System.Windows.Automation.AutomationElement]::FromHandle($mmh)) } }",
+  // The window in front, asked ONCE: GetForegroundWindow gives zero during an activation change (or for a process that is not on the input desktop), so it is asked up to 5 times, 60 ms apart.
+  "$mmfgh = [IntPtr]::Zero; $mmhow = 'none'; for ($mmtry = 0; $mmtry -lt 5; $mmtry++) { $mmfgh = [MMUia]::GetForegroundWindow(); if ($mmfgh -ne [IntPtr]::Zero) { $mmhow = 'fg'; break }; Start-Sleep -Milliseconds 60 }",
+  // Still zero: the top window in z-order that is visible, not minimised, not a tool window, has no owner and touches the main screen. Only the window to read; clicks still need the PC-side hit test.
+  "if ($mmfgh -eq [IntPtr]::Zero) { $mmz = [MMUia]::GetTopWindow([IntPtr]::Zero); $mmguard = 0; while ($mmz -ne [IntPtr]::Zero -and $mmguard -lt 500) { $mmguard++; $mmrc = New-Object MMRect; "
+    + "if ([MMUia]::IsWindowVisible($mmz) -and -not [MMUia]::IsIconic($mmz) -and (([MMUia]::GetWindowLong($mmz, -20) -band 0x80) -eq 0) -and ([MMUia]::GetWindow($mmz, 4) -eq [IntPtr]::Zero) -and [MMUia]::GetWindowRect($mmz, [ref]$mmrc) -and $mmrc.R -gt $mmrc.L -and $mmrc.B -gt $mmrc.T -and $mmrc.R -gt 0 -and $mmrc.B -gt 0 -and $mmrc.L -lt $mmsb.Width -and $mmrc.T -lt $mmsb.Height) { $mmfgh = $mmz; $mmhow = 'zorder'; break }; $mmz = [MMUia]::GetWindow($mmz, 2) } }",
+  "Write-Output ('MMUIAFG ' + $mmhow)",
+  "if ($mmfilter.Length -gt 0) { $mmall = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition); foreach ($mmw in $mmall) { if ($mmw.Current.Name.IndexOf($mmfilter, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { [void]$mmroots.Add($mmw); break } } } else { if ($mmfgh -ne [IntPtr]::Zero) { [void]$mmroots.Add([System.Windows.Automation.AutomationElement]::FromHandle($mmfgh)) } }",
   "if ($mmtray) { $mmt = [MMUia]::FindWindow('Shell_TrayWnd', $null); if ($mmt -ne [IntPtr]::Zero) { [void]$mmroots.Add([System.Windows.Automation.AutomationElement]::FromHandle($mmt)) } }",
   '$mmwalker = [System.Windows.Automation.TreeWalker]::ControlViewWalker',
   '$mmclock = [System.Diagnostics.Stopwatch]::StartNew()',
   '$mmmore = $false',
-  '$mmfg = [MMUia]::GetForegroundWindow().ToInt64()',
+  '$mmfg = $mmfgh.ToInt64()',
   PICK,
   "foreach ($mmroot in $mmroots) { $mmfront = ($mmroot.Current.NativeWindowHandle -eq $mmfg) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
     + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; '
@@ -117,12 +126,13 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
 // cx, cy (the point the PC chose and hit-tested, shot pixels) are kept only as whole numbers (inside the shot when `shot` is given); formatElements checks them again.
 function parseUia(stdout, shot) {
   const s = String(stdout == null ? '' : stdout).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
-  const out = { screen: null, windows: [], more: false, ok: false };
+  const out = { screen: null, windows: [], more: false, ok: false, fg: null };
   const str = (v) => (typeof v === 'string' ? v : '');
   for (const raw of s.split(/\r?\n/)) {
     const l = raw.replace(/^PS [^>]*> ?/, '');
     if (l === OK) { out.ok = true; continue; }
     if (l === 'MMUIAMORE') { out.more = true; continue; }
+    if (l === 'MMUIAFG fg' || l === 'MMUIAFG zorder' || l === 'MMUIAFG none') { out.fg = l.slice(8); continue; }
     let m = /^MMUIAS (\d{1,6}) (\d{1,6})$/.exec(l);
     if (m) { out.screen = { w: Number(m[1]), h: Number(m[2]) }; continue; }
     if (l.startsWith('MMUIAW ')) {
@@ -183,6 +193,7 @@ function hitMatches(e, shot) {
 function formatElements(parsed, shot, clean) {
   const q = (s) => clean(s, MAX_TEXT).replace(/"/g, "'");
   const lines = [];
+  if (parsed.fg === 'zorder') lines.push(ZORDER_NOTE);
   let n = 0, dropped = 0;
   for (const w of parsed.windows) {
     lines.push(`Window "${q(w.title)}":`);
@@ -212,4 +223,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n };
 }
 
-module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { ZORDER_NOTE, uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };

@@ -562,14 +562,34 @@ test('windows: TypeText does the typing loop inside the compiled C# class, with 
   const sent = win.typeScript({ text: 'a b' });
   assert.ok(sent.includes('if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); }'), 'Enter and Tab compare by code in the script sent');
   assert.doesNotMatch(sent, /c == '+\s*'+\)/, 'no whitespace char literal in the script sent');
-  assert.ok(m[1].includes('Uni(c, false); Uni(c, true);'), 'other characters go through Uni');
-  assert.ok(m[1].includes('System.Diagnostics.Stopwatch'), 'a Stopwatch busy-wait');
-  assert.ok(m[1].includes('w.Elapsed.TotalMilliseconds < 3'), 'about 3 ms per character');
-  assert.ok(m[1].includes('Thread.SpinWait('), 'spin, not sleep');
+  assert.doesNotMatch(sent, /'\s'/, 'no whitespace char literal anywhere in the script sent');
+  assert.ok(sent.includes('(char)10') && sent.includes('(char)9') && sent.includes('(char)13'), 'control characters compare by number');
+  assert.ok(m[1].includes('GetKeyboardLayout(tid)') && m[1].includes('GetWindowThreadProcessId(GetForegroundWindow()'), 'the layout of the foreground window thread');
+  assert.ok(m[1].includes('VkKeyScanEx(c, hkl)'), 'real keys come from VkKeyScanEx with that layout');
+  assert.ok(m[1].includes('(st & 254) == 0'), 'any shift state beyond Shift (Ctrl, Alt, kana...): not a plain key');
+  assert.ok(m[1].includes('MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0'), 'dead keys (MAPVK_VK_TO_CHAR top bit) are not typed as keys');
+  assert.ok(m[1].includes('MapVirtualKeyEx(vk, 0, hkl)'), 'the scan code of the key');
+  assert.ok(m[1].includes('Key(16, 0)') && m[1].includes('Key(16, 2)'), 'shift pressed and released');
+  assert.match(m[1], /finally \{ if \(shiftDown\) \{ Key\(16, 2\); \} \}/, 'shift released in finally');
+  assert.ok(m[1].includes('GetKeyState(0x14) & 1') && m[1].includes('shift = !shift') && m[1].includes('vk >= 0x41 && vk <= 0x5A'), 'CapsLock inverts shift for letters');
+  assert.match(m[1], /else \{ ok = false; \}/, 'CapsLock on a non-letter key goes to unicode');
+  assert.ok(m[1].includes('Uni(c, false); Uni(c, true); Spin(40);'), 'unicode fallback waits 40 ms');
+  assert.ok(m[1].includes('Spin(10); }'), '10 ms between characters');
+  assert.match(cs, /static void Spin\(int ms\) \{ System\.Diagnostics\.Stopwatch w = System\.Diagnostics\.Stopwatch\.StartNew\(\); while \(w\.Elapsed\.TotalMilliseconds < ms\) \{ Thread\.SpinWait\(50\); \} \}/, 'a Stopwatch busy-wait');
   assert.doesNotMatch(m[1], /Thread\.Sleep/, 'no Thread.Sleep inside TypeText');
+  assert.doesNotMatch(m[1], /KEYEVENTF_UNICODE|4u/, 'the normal path is not unicode');
+  assert.ok(!/Uni\(c, false\)/.test(m[1].replace('Uni(c, false); Uni(c, true); Spin(40);', '')), 'Uni is used only in the fallback');
   const s = win.typeScript({ text: 'hi' });
   assert.ok(s.includes('[MMIn]::TypeText($mmt)'));
   assert.doesNotMatch(s, /foreach/);
+});
+
+test('windows: every DllImport in INPUT_CS is declared once', () => {
+  const names = [...win.INPUT_CS.matchAll(/\[DllImport\([^\]]*\)\]\s*(?:public\s+)?static extern\s+[\w.\[\]]+\s+(\w+)\s*\(/g)].map((x) => x[1]);
+  assert.ok(names.length >= 10, 'the imports are found');
+  for (const n of ['GetForegroundWindow', 'GetWindowThreadProcessId', 'GetKeyboardLayout', 'VkKeyScanEx', 'MapVirtualKeyEx', 'GetKeyState', 'SendInput']) assert.ok(names.includes(n), n + ' is imported');
+  assert.strictEqual(new Set(names).size, names.length, 'no import is declared twice: ' + names.join(','));
+  assert.strictEqual((win.INPUT_CS.match(/DllImport/g) || []).length, names.length, 'every DllImport was parsed');
 });
 
 test('windows: keys come from an allow-list; presses go modifiers first and release in reverse; unknown names are refused', () => {

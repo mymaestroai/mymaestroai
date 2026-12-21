@@ -297,7 +297,7 @@ test('uia script: the PC hit-tests the click point (FromPoint, Automation::Compa
 
 test('uia script: it prints for every root window whether it is in front (the taskbar counts as in front)', () => {
   const s = uia.uiaScript({ window: 'Notes', taskbar: true });
-  assert.match(s, /\$mmfg = \[MMUia\]::GetForegroundWindow\(\)\.ToInt64\(\)/);
+  assert.match(s, /\$mmfg = \$mmfgh\.ToInt64\(\)/);
   assert.match(s, /\$mmroot\.Current\.NativeWindowHandle -eq \$mmfg\) -or \(\$mmroot\.Current\.ClassName -eq 'Shell_TrayWnd'\)/);
   assert.match(s, /a = \[bool\]\$mmfront/);
   for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
@@ -523,4 +523,35 @@ test('uia script: exact only switches constant text (the actionable-types check)
   assert.ok(!/[\r\n]/.test(exact) && exact.length < win.MAX_LINE);
   assert.ok(!exact.includes('FromBase64String'));
   for (const bad of ['true', 1, 0, null, {}, 'x; calc']) assert.throws(() => uia.uiaScript({ exact: bad }), /exact must be true or false/, String(bad));
+});
+
+test('uia script: the window in front is asked once with retries, then the z-order fallback; MMUIAFG is printed and parsed', () => {
+  for (const o of [{}, { window: 'Notes' }, { exact: true }]) {
+    const s = uia.uiaScript(o);
+    assert.match(s, /\$mmfgh = \[IntPtr\]::Zero; \$mmhow = 'none'; for \(\$mmtry = 0; \$mmtry -lt 5; \$mmtry\+\+\) \{ \$mmfgh = \[MMUia\]::GetForegroundWindow\(\); .*Start-Sleep -Milliseconds 60/);
+    assert.strictEqual((s.match(/\[MMUia\]::GetForegroundWindow\(\)/g) || []).length, 1);   // asked once, in the retry loop
+    assert.match(s, /GetTopWindow\(\[IntPtr\]::Zero\)/);
+    assert.match(s, /GetWindow\(\$mmz, 2\)/);
+    assert.match(s, /GetWindow\(\$mmz, 4\) -eq \[IntPtr\]::Zero/);
+    assert.match(s, /IsIconic/);
+    assert.match(s, /GetWindowLong\(\$mmz, -20\) -band 0x80\) -eq 0/);
+    assert.match(s, /FromHandle\(\$mmfgh\)/);
+    assert.match(s, /Write-Output \('MMUIAFG ' \+ \$mmhow\)/);
+    assert.doesNotMatch(s, /\n/);
+    for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
+  }
+  for (const how of ['fg', 'zorder', 'none']) assert.strictEqual(uia.parseUia(`MMUIAFG ${how}\r\nMMUIAOK\r\n`).fg, how);
+  assert.strictEqual(uia.parseUia('MMUIAFG evil\r\nMMUIAOK\r\n').fg, null);
+  assert.strictEqual(uia.parseUia('MMUIAOK\r\n').fg, null);
+});
+
+test('uia: the elements text tells the agent when the window was the top one in z-order', () => {
+  const shot = { width: 1920, height: 1080, screenWidth: 1920, screenHeight: 1080 };
+  const body = 'MMUIAS 1920 1080\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA {"t":"Button","n":"b","x":1,"y":2,"w":30,"h":40}\r\nMMUIAOK\r\n';
+  const clean = (t) => String(t);
+  const z = uia.formatElements(uia.parseUia(`MMUIAFG zorder\r\n${body}`, shot), shot, clean);
+  assert.ok(z.text.startsWith('Windows did not name a window in front; this is the top window on the main screen.'));
+  assert.strictEqual(z.count, 1);
+  const f = uia.formatElements(uia.parseUia(`MMUIAFG fg\r\n${body}`, shot), shot, clean);
+  assert.doesNotMatch(f.text, /did not name a window/);
 });

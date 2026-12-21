@@ -116,7 +116,15 @@ public class MMIn {
   public static void Mouse(uint flags, int data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = unchecked((uint)data); Send(i); }
   public static void Key(ushort vk, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.dwFlags = flags; Send(i); }
   public static void Uni(ushort ch, bool up) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = ch; i.u.ki.dwFlags = 4u | (up ? 2u : 0u); Send(i); }
-  public static void TypeText(string s) { for (int i = 0; i < s.Length; i++) { char c = s[i]; if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { Uni(c, false); Uni(c, true); } System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew(); while (w.Elapsed.TotalMilliseconds < 3) { Thread.SpinWait(50); } } }
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint tid);
+  [DllImport("user32.dll")] static extern short VkKeyScanEx(char ch, IntPtr hkl);
+  [DllImport("user32.dll")] static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr hkl);
+  [DllImport("user32.dll")] static extern short GetKeyState(int vk);
+  static void Real(ushort vk, ushort scan, bool up) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = up ? 2u : 0u; Send(i); }
+  static void Spin(int ms) { System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew(); while (w.Elapsed.TotalMilliseconds < ms) { Thread.SpinWait(50); } }
+  public static void TypeText(string s) { uint pid = 0; uint tid = GetWindowThreadProcessId(GetForegroundWindow(), out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { for (int i = 0; i < s.Length; i++) { char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
   public static void Pause(int ms) { Thread.Sleep(ms); }
 }
 `;
