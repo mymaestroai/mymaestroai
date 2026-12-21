@@ -3145,8 +3145,8 @@
       setTimeout(paintTasksLink, 2500);
       setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
     }
-    // The Boards panel (lib/ui-boards.js): the shared notes agents keep for a team, docked beside the chat like Tasks. The top bar button shows for an
-    // admin only while the behaviour change 'team-boards' is on (GET /api/boards says so; a member gets 403 and the button stays hidden).
+    // The Boards panel (lib/ui-boards.js): the shared notes agents keep for a team, docked beside the chat like Tasks. Its Settings door shows for an
+    // admin only while the behaviour change 'team-boards' is on (GET /api/boards says so; a member gets 403 and the Settings door stays hidden).
     function openBoardsPanel() {
       if (typeof BoardsView === 'undefined') return;
       const overlay = gsModal('<div id="boards-panel"></div>', { dock: true, title: 'Boards' });
@@ -3155,10 +3155,13 @@
       tasksDock(overlay);
       overlay.__dialogClose = () => { try { BoardsView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
     }
+    // The entry is a door row in Settings (the top bar holds only Workers, Tasks, Files, Scheduler, Settings, Help and Reload).
+    let boardsAvailable = false;
     async function boardsEntryPaint() {
-      const b = document.getElementById('boards-btn');
-      if (!b || typeof BoardsView === 'undefined') return;
-      b.hidden = !(isHubAdmin() && await BoardsView.available());
+      if (typeof BoardsView === 'undefined') return;
+      boardsAvailable = !!(isHubAdmin() && await BoardsView.available());
+      const d = document.getElementById('st-door-boards');
+      if (d) d.style.display = boardsAvailable ? '' : 'none';
     }
     if (typeof BoardsView !== 'undefined') {
       setTimeout(boardsEntryPaint, 3000);
@@ -4945,6 +4948,7 @@
         ${stDoorHtml('modules', 'Data connectors', 'Outside services such as Google Drive and Oura, each with a guided setup.', "location.href='/modules'")}
         ${stDoorHtml('remote', 'Remote computers', "Open another computer's desktop from here (shown while the connector is on).", "location.href='/modules#remote-computers'", { hidden: remoteComputersOk !== true })}
         ${stDoorHtml('wallets', 'Wallets', 'Trading wallets on-chain: balances, sending and keys for your agents.', 'openWalletPanel()')}
+        ${stDoorHtml('boards', 'Boards', 'The shared notes your agents keep for a team (shown to an admin while team boards are on).', 'openBoardsPanel()', { hidden: !boardsAvailable })}
       </div>`;
       // Links (lib/ui-net-links.js): MyMaestroNet links to other Maestros and devices; admins only. Off: one paragraph says what it is.
       if (isHubAdmin()) {

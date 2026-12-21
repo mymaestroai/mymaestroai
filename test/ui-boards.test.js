@@ -421,13 +421,9 @@ test('static-files maps ui-boards.js; both pages load it after ui-tasks.js', () 
   }
 });
 
-test('desktop: a Boards button right after Tasks (hidden until an admin with team boards on), the panel, the entry check and the live event', () => {
+test('desktop: a Boards door in Settings (hidden until an admin with team boards on; the top bar keeps its pinned set), the panel, the entry check and the live event', () => {
   const html = read('index.html');
-  const t = html.indexOf('id="tasks-btn"');
-  const b = html.indexOf('id="boards-btn"');
-  assert.ok(t > 0 && b > t && b - t < 400, 'the Boards button follows Tasks');
-  assert.match(html, /id="boards-btn"[^>]*hidden[^>]*onclick="openBoardsPanel\(\)"[^>]*>Boards</);
-  assert.match(html, /#boards-btn\[hidden\] \{ display: none !important; \}/);
+  assert.ok(!html.includes('id="boards-btn"'), 'no Boards button in the top bar (test/ui-header pins its controls)');
   const app = read('app.js');
   assert.match(app, /function openBoardsPanel\(/);
   assert.match(app, /gsModal\([^)]*\{ dock: true, title: 'Boards' \}/);
@@ -459,7 +455,7 @@ test('phone: a Boards item beside Tasks in the menu (hidden until an admin with 
 
 test('same words on both pages: neither page words the Boards entry differently', () => {
   assert.match(read('mobile.html'), /id="menu-boards"[^>]*>[^<]*Boards</);
-  assert.match(read('index.html'), /id="boards-btn"[^>]*>Boards</);
+  assert.match(read('app.js'), /stDoorHtml\('boards', 'Boards',/);
   assert.equal(BV.WORDS.heading, 'Boards');
   assert.match(read('mobile.html'), /<section id="screen-boards"[\s\S]*?<h1>Boards<\/h1>/);
 });

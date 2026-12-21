@@ -21,7 +21,7 @@ const AGENTS = [
 ];
 function rig({ admin = true, on = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'boards-r-'));
-  const store = tb.createBoards({ dir });
+  const store = tb.createBoards({ dir, whoIs: (n) => (AGENTS.some((a) => a.name === n) ? { identity: 'box:' + n, pool: n === 'Dee' ? 'member-1' : null } : null) });
   const events = [];
   const ctx = routes.buildCtx({
     agents: AGENTS,

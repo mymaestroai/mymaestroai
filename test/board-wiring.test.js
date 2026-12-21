@@ -38,7 +38,7 @@ const iso = L('isolation');
 const W = sdkChat.__boards;
 const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'board-wiring-'));
 let clock = 0;
-const store = TB.createBoards({ dir, now: () => (clock += 1000) });
+const store = TB.createBoards({ dir, whoIs: (n) => ({ identity: 'box:' + n, pool: null }), now: () => (clock += 1000) });
 BT.setStoreForTest(store);
 after(() => { BT.setStoreForTest(null); on = true; });
 
@@ -95,7 +95,8 @@ test('the handlers of a live tool run the real store; the call re-checks the tur
   on = true;
   const create = sdkChat.__forOwner.getWorkspaceTools('zz_lead', null, 0).find((t) => t.name === 'board_create');
   const out = await create.handler({ name: 'Wired', purpose: 'check', members: ['zz_ana'] });
-  assert.match(out, /Board "Wired" \(id tb-[0-9a-f]{8}\) started\. On it: zz_lead, zz_ana\./);
+  assert.match(out, /Board tb-[0-9a-f]{8} started\. On it: zz_lead, zz_ana\./);
+  assert.match(out, /<untrusted-data id="[a-z2-7]{10}" source="board_tools teamboardreply">\nBoard "Wired" \(id tb-[0-9a-f]{8}\)\. Members: zz_lead, zz_ana\.\n<\/untrusted-data id="[a-z2-7]{10}">/, 'the name and members are inside the wrap');
   const list = sdkChat.__forOwner.getWorkspaceTools('zz_ana', null, 0).find((t) => t.name === 'board_list');
   assert.match(await list.handler({}), /Wired/);
   const post = sdkChat.__forOwner.getWorkspaceTools('zz_lead', null, 0).find((t) => t.name === 'board_post');
@@ -170,7 +171,7 @@ test('per-turn line: unread boards only, at most three lines, nothing when off o
   for (const b of fresh) store.post(b.id, { author: 'zz_ana', title: 't', body: 'b' });
   const lines = W.line('zz_lead').split('\n');
   assert.equal(lines.length, 3);
-  assert.match(lines[0], /^Team board "[^"]+": 1 new note\. Use board_read to see it\.$/);
+  assert.match(lines[0], /^A team board you are on \(id tb-[0-9a-f]{8}\) has 1 new note\. Use board_read with that id to see it\.$/);
   assert.equal(W.line('zz_cy'), '', 'not a member');
   on = false;
   assert.equal(W.line('zz_lead'), '', 'off');
@@ -189,7 +190,7 @@ test('per-turn line: added at the three prompt sites like the model-awareness li
   assert.match(src, /modelLine: gwModelLine, boardsLine: gwBoardsLine \}\)/, 'gateway: annotateForContext puts it right after the model line');
   assert.match(src, /contextPrefix \+= `\$\{boardsLine\}\\n`/, 'Claude client: in the context prefix of the message');
   assert.match(src, /prompt = prompt\.slice\(0, bAt\) \+ `\$\{boardsLine\}\\n` \+ prompt\.slice\(bAt\)/, 'Codex: after the local time tag');
-  assert.match(src, /const gwBoardsLine = recoveryCall \? '' :/, 'a recovery call keeps the lines of its first call');
+  assert.match(src, /gwBoardsLine = recoveryCall \? '' :/, 'a recovery call keeps the lines of its first call');
 });
 
 test('gateway: annotateForContext puts the boards line right after the model line, both after the local time tag', () => {

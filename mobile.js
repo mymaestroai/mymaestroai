@@ -4167,7 +4167,7 @@ function show(name) {
   if (typeof document !== 'undefined' && document.documentElement) document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
   if (typeof voiceHintSync === 'function') voiceHintSync();
   for (const s of ['agents', 'chat', 'activity', 'tasks', 'boards']) {
-    $(`screen-${s}`).classList.toggle('active', s === name);
+    $(`screen-${s}`)?.classList.toggle('active', s === name);   // a page without that screen (an older cached page) does not throw
     $(`tab-${s}`)?.classList.toggle('active', s === name);   // Activity has no tab: it opens from the ⋮ menu
   }
   $('menu').classList.remove('open');
