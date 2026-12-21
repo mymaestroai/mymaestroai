@@ -3178,6 +3178,39 @@ async function handleHttpRequest(req, res) {
       return jsonResponse(res, 200, { ok: true, handOffs });   // no folderLink: the Files panel has no link that opens a folder
     }
 
+    // Team boards, the owner's side (lib/boards-routes over lib/team-boards): admin only, so every route here asks liveAdminSession (the
+    // account and session as they are NOW, again after the body is read). A change publishes 'boards_changed' (admin pages only).
+    if (require('./lib/boards-routes').matches(pathname)) {
+      const boardsAdmin = () => liveAdminSession(req) || (!hubAuth.hasUsers() && !req.hubService);   // a hub with no accounts has one person, its owner
+      if (!boardsAdmin()) return jsonResponse(res, 403, { error: 'admin_only' });
+      const boardsRoutes = require('./lib/boards-routes');
+      let bBody = null;
+      if (req.method === 'POST') {
+        try { bBody = JSON.parse((await readBody(req)) || '{}') || {}; } catch { return jsonResponse(res, 400, { error: 'Bad request' }); }
+        if (!boardsAdmin()) return jsonResponse(res, 403, { error: 'admin_only' });
+      }
+      let bAgents = [];
+      if (pathname === '/api/boards' && req.method === 'POST') { try { bAgents = await getAgents(); } catch { return jsonResponse(res, 500, { error: 'Could not read the agents.' }); } if (!boardsAdmin()) return jsonResponse(res, 403, { error: 'admin_only' }); }
+      const boardsLib = require('./lib/team-boards');
+      const bStore = require('./lib/board-tools').getStore();   // the one store of this process: the agents' tools and these routes share its lock
+      const r = await boardsRoutes.handle({
+        method: req.method, pathname, query: new URL(req.url, 'http://x').searchParams, body: bBody, store: bStore, lib: boardsLib,
+        isAdmin: boardsAdmin,
+        on: () => { try { return require('./lib/behaviour-changes').isOn('team-boards'); } catch { return false; } },
+        ctx: boardsRoutes.buildCtx({
+          agents: bAgents,
+          isVirtual: (n) => !!temporalWorkersLib.getVirtual(n),
+          isLinked: (n) => require('./lib/net/linked-agents').isLinked(n),
+          isAdminId: (id) => { const u = hubAuth.getUser(id); return !u || u.role === 'admin'; },
+          isolated: (ag) => require('./lib/isolation').isIsolated(ag),
+          teamFolderOf: (n) => require('./lib/tool-policy').teamFolderOf(n),
+          keptOnBox: (ag) => require('./lib/voice/cloud').keptOnBox(ag),
+        }),
+        publish: (type, data) => require('./lib/hub-events').events.publish(type, data, { keep: false }),
+      });
+      return jsonResponse(res, r.status, r.body);
+    }
+
     // Tasks view (lib/tasks-view): the hand-offs people asked for, with the work under each, and other running work. Any signed-in
     // person (lib/access SESSION_EXACT); the handler filters: an admin sees every person's tasks with the asker, a member only their
     // own and only agents they may see, names of jobs, workers and scheduled tasks withheld, never another person's words.

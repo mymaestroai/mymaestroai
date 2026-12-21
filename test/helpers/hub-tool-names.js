@@ -26,6 +26,7 @@ function hubToolNames(libDir) {
   add(specs(mod('scheduled-tasks').TOOL_SPECS));
   add(specs(mod('net/link-tools').TOOLS));
   add(mod('team-usage').TOOL_NAME);
+  add(specs(mod('board-tools').TOOLS));   // team boards: board_list, board_read, board_post, board_create, board_members (only while the behaviour change is on)
   return [...names].sort();
 }
 

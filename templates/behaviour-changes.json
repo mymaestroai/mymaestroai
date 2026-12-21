@@ -280,6 +280,20 @@
       "off": "Outside results reach your agents as plain text, as before.",
       "recommend": "on",
       "recommendWhy": "It protects your agents from orders hidden in outside text, and it adds only a few words to each result."
+    },
+    {
+      "id": "team-boards",
+      "leadMay": true,
+      "title": "Agents can keep shared notes for a team",
+      "summary": "Agents that work on one project together can keep a shared notebook, called a team board, where each one leaves short notes for the others. For example, one agent leaves the plan, and the others read it before they start. You can read every board yourself, post a note, and remove a member or a whole board.",
+      "changes": "Agents get a few simple actions: start a board, list their boards, read and add short notes, and change who is on a board. An agent can put its usual team on a board by itself. If it wants an agent outside that circle, or one whose work is kept apart, you get one question to approve or leave them out. Agents kept to themselves, agents of another person and temporary helpers can never join. Notes that look like they hold a password or key are refused. Each agent is also told, once per turn, when its boards have new notes. Everything an agent reads from a board is marked as information, never as an order.",
+      "benefits": "Several agents on one project stay in step without you passing messages between them, and you can see what they have told each other.",
+      "costs": "Reading a note uses a little of an agent's time, and an agent with unread notes gets one short line about it at the start of its turn (at most three lines). Notes are kept on this computer; the oldest are set aside after 500 per board.",
+      "check": "Which agents here work together on the same projects (they gain the most), and whether any of them handle personal, medical or legal matters that should stay out of shared notes.",
+      "on": "Agents can start and use team boards. You are asked before an agent adds someone outside its usual circle, and you can read and manage every board.",
+      "off": "Agents cannot use team boards. Existing boards and their notes stay and can still be read by you.",
+      "recommend": "on",
+      "recommendWhy": "Agents that share a project stay in step with short notes you can read, and you decide about anyone outside their usual circle."
     }
   ]
 }

@@ -152,6 +152,7 @@
     button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
     a { color: var(--accent-hover); }
 
+    #menu-boards[hidden] { display: none !important; }
     .screen { display: none; flex: 1; min-height: 0; flex-direction: column; }
     .screen.active { display: flex; }
     .topbar {
@@ -2017,6 +2018,11 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div class="scroll" id="tasks-body"></div>
   </section>
 
+  <section id="screen-boards" class="screen">
+    <div class="tasks-bar"><button class="iconbtn" id="boards-back" aria-label="Back">&#x2190;</button><h1>Boards</h1></div>
+    <div class="scroll" id="boards-body"></div>
+  </section>
+
   <section id="screen-activity" class="screen">
     <div class="topbar"><h1>Activity</h1><button class="iconbtn" id="activity-refresh" aria-label="Refresh">&#x21BB;</button></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
@@ -2067,6 +2073,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
       <div class="menu-group-title" id="menu-gt-tools">Tools</div>
       <a id="menu-activity" href="#activity"><span>&#x26A1; Activity</span><span class="menu-count" id="act-unread"></span></a>
       <button id="menu-tasks">&#x1F4CB; Tasks</button>
+      <button id="menu-boards" hidden>&#x1F4DD; Boards</button>
       <button id="menu-workers">&#x1F477; Worker history</button>
       <button id="menu-memory" hidden><span>&#x1F9E0; Memory</span><span class="menu-count" id="menu-memory-count"></span></button>
       <button id="menu-subs" hidden>&#x1F4CA; Subscriptions</button>
@@ -2128,6 +2135,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-agent-dot.js"></script>
   <script src="/ui-hand-off-card.js"></script>
   <script src="/ui-tasks.js"></script>
+  <script src="/ui-boards.js"></script>
   <script src="/ui-claude-signin.js"></script>
   <script src="/ui-codex-signin.js"></script>
   <script src="/ui-claude-account.js"></script>

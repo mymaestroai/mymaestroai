@@ -3145,6 +3145,25 @@
       setTimeout(paintTasksLink, 2500);
       setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
     }
+    // The Boards panel (lib/ui-boards.js): the shared notes agents keep for a team, docked beside the chat like Tasks. The top bar button shows for an
+    // admin only while the behaviour change 'team-boards' is on (GET /api/boards says so; a member gets 403 and the button stays hidden).
+    function openBoardsPanel() {
+      if (typeof BoardsView === 'undefined') return;
+      const overlay = gsModal('<div id="boards-panel"></div>', { dock: true, title: 'Boards' });
+      const box = overlay.querySelector('#boards-panel');
+      if (box) BoardsView.open(box, { heading: false, agents: () => (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []) });
+      tasksDock(overlay);
+      overlay.__dialogClose = () => { try { BoardsView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
+    }
+    async function boardsEntryPaint() {
+      const b = document.getElementById('boards-btn');
+      if (!b || typeof BoardsView === 'undefined') return;
+      b.hidden = !(isHubAdmin() && await BoardsView.available());
+    }
+    if (typeof BoardsView !== 'undefined') {
+      setTimeout(boardsEntryPaint, 3000);
+      setInterval(() => { if (!document.hidden) boardsEntryPaint(); }, 300000);
+    }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };
       let data, agents = [];
@@ -15472,6 +15491,7 @@ document.addEventListener('click', csHealthButtonClick);
       source.addEventListener('provider_ramp', e => { const ev = parse(e); if (ev) upsertPacing(ev, 'ramping'); });
       source.addEventListener('provider_recovered', e => { const ev = parse(e); if (ev && ev.provider) clearPacing(ev.provider); });
       source.addEventListener('background', e => { const ev = parse(e); if (ev) onHubBackground(ev); });
+      source.addEventListener('boards_changed', e => { parse(e); if (typeof BoardsView !== 'undefined') BoardsView.onChanged(); });   // the Boards panel looks again (about a second later)
       source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); tasksLinkSoon(); });   // the Tasks panel looks again (about a second later); the sidebar link too
       source.addEventListener('turn_start', e => { const ev = parse(e); if (ev) onHubTurnStart(ev).catch(err => console.error('[hub-events]', err)); });
       source.addEventListener('turn_delta', e => { const ev = parse(e); if (ev) onHubTurnDelta(ev); });

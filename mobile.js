@@ -4144,6 +4144,14 @@ function updateDots() {
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 
+// Boards entry (lib/ui-boards.js): the menu button shows for an admin only while the behaviour change 'team-boards' is on (GET /api/boards says so; a member gets 403).
+let boardsEntryTimer = null;
+function boardsEntrySoon() {
+  if (typeof BoardsView === 'undefined') return;
+  const paint = async () => { const b = $('menu-boards'); if (!b) return; b.hidden = !(typeof isAdmin === 'function' && isAdmin() && await BoardsView.available()); };
+  paint();
+  if (!boardsEntryTimer) boardsEntryTimer = setInterval(paint, 300000);
+}
 // Simple: a run line or the working line opens Tasks AT one task: the hand-off id waits here until show('tasks') hands it to TasksView.
 let tasksFocusNext = null;
 function openTasksAt(id) {
@@ -4158,7 +4166,7 @@ function show(name) {
   screen = name;
   if (typeof document !== 'undefined' && document.documentElement) document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
   if (typeof voiceHintSync === 'function') voiceHintSync();
-  for (const s of ['agents', 'chat', 'activity', 'tasks']) {
+  for (const s of ['agents', 'chat', 'activity', 'tasks', 'boards']) {
     $(`screen-${s}`).classList.toggle('active', s === name);
     $(`tab-${s}`)?.classList.toggle('active', s === name);   // Activity has no tab: it opens from the ⋮ menu
   }
@@ -4166,6 +4174,7 @@ function show(name) {
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
   if (typeof TasksView !== 'undefined') { if (name === 'tasks') { TasksView.open($('tasks-body'), { phone: true, heading: false, ...(tasksFocus ? { focus: tasksFocus } : {}), viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); }, restart: () => confirmRestart(), isAdmin: () => !!hubMe && isAdmin() }); if (tasksFocus && tasksWasOpen && typeof TasksView.focus === 'function') TasksView.focus(tasksFocus); } else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
+  if (typeof BoardsView !== 'undefined') { if (name === 'boards') BoardsView.open($('boards-body'), { phone: true, heading: false, agents: () => (typeof agents !== 'undefined' && Array.isArray(agents) ? agents : []) }); else BoardsView.close(); }   // Boards (lib/ui-boards.js): live only while its screen shows
   if (typeof TasksView !== 'undefined' && name === 'tasks' && typeof TasksView.host === 'function') TasksView.host({ openChat: tasksOpenChatAt, answer: tasksAnswer });   // Go to the question and Send: the same chat actions as the desktop
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
@@ -4175,6 +4184,7 @@ function hashFor(name, agent) {
   if (name === 'chat' && agent) return `#chat=${encodeURIComponent(agent)}`;
   if (name === 'activity') return '#activity';
   if (name === 'tasks') return '#tasks';
+  if (name === 'boards') return '#boards';
   return location.pathname + location.search;
 }
 
@@ -4187,7 +4197,7 @@ function navigate(name, agent) {
   if (name === 'agents' && screen === 'chat' && window.history.state?.pushed) { window.history.back(); return; }
   const state = { screen: name, agent: agent || null };
   const url = hashFor(name, agent);
-  if ((name === 'chat' && screen !== 'chat') || (name === 'tasks' && screen !== 'tasks')) pushRoute(state, url);   // Tasks opens on top too: back returns to where it was opened
+  if ((name === 'chat' && screen !== 'chat') || (name === 'tasks' && screen !== 'tasks') || (name === 'boards' && screen !== 'boards')) pushRoute(state, url);   // Tasks opens on top too: back returns to where it was opened
   else replaceRoute(state, url);
   applyRoute(state);
 }
@@ -4201,7 +4211,7 @@ function applyRoute(state) {
     show('chat');
     return openChat(state.agent);
   }
-  else show(state.screen === 'activity' ? 'activity' : state.screen === 'tasks' ? 'tasks' : 'agents');
+  else show(state.screen === 'activity' ? 'activity' : state.screen === 'tasks' ? 'tasks' : state.screen === 'boards' ? 'boards' : 'agents');
 }
 
 // "Ask Maestro about this" (the ⓘ sheet, lib/ui-settings-help.js): open the lead agent's chat and put the question in its message
@@ -4271,6 +4281,7 @@ function routeFromHash() {
   if (m) return { screen: 'chat', agent: decodeURIComponent(m[1]) };
   if (h === '#activity') return { screen: 'activity', agent: null };
   if (h === '#tasks') return { screen: 'tasks', agent: null };
+  if (h === '#boards') return { screen: 'boards', agent: null };
   return { screen: 'agents', agent: null };
 }
 
@@ -18273,6 +18284,7 @@ function connectEvents() {
   on('provider_recovered', (ev) => { if (ev && ev.provider) clearPacing(ev.provider); });
   on('turn_start', onTurnStart);
   on('background', onBackgroundEvent);
+  on('boards_changed', () => { if (typeof BoardsView !== 'undefined') BoardsView.onChanged(); });   // the Boards screen looks again (about a second later)
   on('tasks_changed', () => { if (typeof TasksView !== 'undefined') { TasksView.onChanged(); if (typeof window.tasksLinkSoon === 'function') window.tasksLinkSoon(); } });   // the Tasks screen looks again (about a second later)
   on('turn_delta', onTurnDelta);
   on('turn_reasoning', onTurnReasoning);
@@ -19442,6 +19454,9 @@ function wire() {
   $('tab-chat').addEventListener('click', () => navigate('chat'));
   $('menu-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
   $('tasks-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
+  $('menu-boards')?.addEventListener('click', () => navigate('boards'));   // the Boards screen (lib/ui-boards.js): admins, with team boards on
+  $('boards-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
+  boardsEntrySoon();
   $('menu-activity')?.addEventListener('click', (e) => { e.preventDefault(); navigate('activity'); });   // a #activity link: one history entry
   $('tab-activity')?.addEventListener('click', () => navigate('activity'));   // a page cached before the move still has the tab
   $('chat-back').addEventListener('click', goBackFromChat);
