@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Agents can hand routine work on a remote computer to a fast helper.** A new `do` tool lets an agent give a short goal, such as filling in a dialog or saving a file, and a fast model clicks and types through it on that one computer, with the agent's own permissions and checks, then reports back once with what it did and a final screenshot. It never starts a machine job or deletes anything unless the goal names that action, and the agent's Stop ends it at once.
+
 - **Screenshots of computers with several screens are quicker and always show the main screen.** Your Maestro now remembers which screen is the main one and takes one picture instead of two, and typing on Windows computers is faster. A picture that can't be switched to the main screen in time is reported as an error instead of showing all screens squeezed together. "Run as user" commands on Windows are refused when the computer would really run them with system rights.
 
 - **Faster desktop control on Windows computers.** Your Maestro's agents can now read a window as a list of its buttons and fields instead of studying a picture, and do up to 20 clicks, keys and typing steps in one go with one screenshot at the end, under the same levels and approvals as before.

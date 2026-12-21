@@ -59,6 +59,8 @@ Mouse and keyboard control works on Windows only. Do not sign in to My Maestro o
 - Where the task allows, use `run` (Act level) instead of clicking through windows. For example, create, copy or read a file with a command rather than through a program's menus.
 - `elements` and `batch` work on Windows computers. The same levels and approvals apply as for the single tools. `batch` is Drive level. `elements` is Look level. Neither works while a person has the desktop open.
 - A lead may hand the hands-on clicking to a faster, cheaper worker (Sonnet or Haiku) with a clear brief, and keep the deciding.
+- Use `do` for routine work with many steps in one window: filling in a form, opening a file through the menus, saving. Give a plain goal that says which window to start from and what the screen should show at the end. A fast helper model does the clicking and typing for you, with your own level and the computer's own approvals, and `do` returns what it did and a final screenshot with a new shot id. Look at that screenshot before you rely on the result.
+- Do the job yourself when it needs judgement. Do the irreversible things yourself too, after you have confirmed them: starting a machine job, deleting, overwriting or formatting. `do` refuses to press Start, Cycle Start or Run, to delete, remove, overwrite, replace, format or erase, and to press Delete, unless the goal names that action. `do` cannot run commands and works on one computer only. A job that gets stuck, runs out of steps or time, or fails says so and leaves the screen as it is: read the answer's list of actions, then carry on yourself.
 
 ## When something goes wrong
 
