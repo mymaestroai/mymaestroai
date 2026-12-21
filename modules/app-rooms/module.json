@@ -11,11 +11,11 @@
     { "key": "approval_policy", "type": "list", "label": "How often each room asks", "default": [], "advanced": true, "pattern": "^[A-Za-z0-9@$_-]{1,100}:(day|trust:[a-z][a-z0-9_-]{0,63})$", "help": "<room>:day = one approval lasts until midnight; <room>:trust:<agent> = that agent is not asked in that room. A room that is not listed asks every session." },
     { "key": "session_minutes", "type": "number", "label": "How long a yes on your phone lasts (minutes)", "default": 30, "advanced": true, "min": 5, "max": 120, "help": "After you say yes to an agent's Act or Drive, the yes lasts this long. Then the agent has to ask again." }
   ],
-  "levels": { "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"], "policy": "approval_policy" } },
+  "levels": { "gatedTools": ["room_batch", "room_start", "room_stop", "room_put", "room_propose"], "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"], "policy": "approval_policy" } },
   "tools": {
     "room_list": "read", "room_look": "read", "room_status": "read", "room_get": "read",
-    "room_batch": "write", "room_start": "write", "room_stop": "write", "room_put": "write"
+    "room_batch": "write", "room_start": "write", "room_stop": "write", "room_put": "write", "room_propose": "write"
   },
-  "ui": { "page": "ui/index.html", "actions": ["list_rooms", "add_room", "remove_room", "install_app", "set_allow"] },
+  "ui": { "socket": true, "page": "ui/index.html", "actions": ["list_rooms", "add_room", "remove_room", "install_app", "set_allow", "start_app", "stop_app"] },
   "docs": { "guide": "guide.md" }
 }

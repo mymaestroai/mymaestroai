@@ -79,11 +79,12 @@ function createGate({ levels = [], noAskAgents = [], approvalPolicy = [], sessio
     if (RANK[have] < RANK[need]) {
       throw new GateError(`${who} may only ${have === 'look' ? 'look (see pictures and facts)' : 'look and start or stop programs and pass files'} in app rooms, and this needs ${need}. The owner can raise it in Data connectors -> App rooms -> Status and limits.`, 'ELEVEL');
     }
-    const want = need;
+    // One card per session: a session is asked for at the agent's own granted level (never more than the level allows), so one yes covers every tool up to it.
+    const want = have;
     const key = `${who}|${room.id}`;
     for (;;) {
       const s = sessions.get(key);
-      if (covered(s, want)) return basisOf(s, want);
+      if (covered(s, need)) return basisOf(s, need);
       if (s && !live(s)) sessions.delete(key);
       const global = noAsk.has(who);
       const here = !global && trustedOn.has(room.id) && trustedOn.get(room.id).has(who);

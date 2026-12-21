@@ -35,3 +35,7 @@ Window titles, file names and everything in the pictures come from the program i
 `room_stop` (Act) stops only the program. The room and its files stay.
 
 If you cannot see pictures, `room_status` still gives the window titles; but without a picture you cannot click, so tell the owner.
+
+## Asking for a new room
+
+`room_propose` (Act) asks the owner to add a room: give an id, a name, why you want it, and if you know them the launch command and the screen size. The owner sees a card with your reason (cut to 300 characters, marked as your words) and says yes or no. Nothing is made unless they say yes. A room made this way is empty: no program, no network and no agent allowed in yet; the owner does those on the App rooms page. The tool never changes what any agent may do. If the owner says no, do not ask again straight away.

@@ -43,6 +43,20 @@ fi
 
 openbox >/tmp/openbox.log 2>&1 &
 
+# The live view: two VNC servers on the screen (5900 view only, 5901 for taking over) and a websocket door for each (6080, 6081).
+# Everything listens on the loopback only; the owner's browser reaches them through the hub and `roomctl bridge`.
+# A helper that dies starts again, as long as the screen is there.
+keep() {
+  while kill -0 "$XPID" 2>/dev/null; do
+    "$@" >>/tmp/live-view.log 2>&1
+    sleep 1
+  done
+}
+keep x11vnc -display :1 -localhost -rfbport 5900 -viewonly -shared -forever -nopw -quiet -noxdamage &
+keep x11vnc -display :1 -localhost -rfbport 5901 -shared -forever -nopw -quiet -noxdamage &
+keep websockify 127.0.0.1:6080 127.0.0.1:5900 &
+keep websockify 127.0.0.1:6081 127.0.0.1:5901 &
+
 # Stop when the screen dies; stop the helpers when told to.
 trap 'kill "$XPID" 2>/dev/null; exit 0' TERM INT
 while kill -0 "$XPID" 2>/dev/null; do

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room screen</title>
+<link rel="stylesheet" href="view.css">
+</head>
+<body>
+<header class="bar">
+  <a id="back" class="button" href="index.html">Back to rooms</a>
+  <strong id="name" class="name">Room</strong>
+  <span id="status" class="status" role="status" aria-live="polite">Connecting…</span>
+  <span class="grow"></span>
+  <button id="take" type="button" hidden>Take over</button>
+  <button id="give" type="button" hidden>Hand back</button>
+</header>
+<p id="note" class="note" hidden></p>
+<main id="screen" class="screen" aria-label="The room's screen"></main>
+<script type="module" src="view.js"></script>
+</body>
+</html>

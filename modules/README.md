@@ -99,11 +99,33 @@ at the hub's own listener; or from the hub's own computer (loopback peer, `Host`
 `x-forwarded-for`, `x-forwarded-proto`, `x-forwarded-host`, `x-real-ip`, `via`); or from an address listed in the setting
 `modules.trustedProxies` (a list in data/settings.json, default empty) with `x-forwarded-proto: https`. The module decides what needs `secure`.
 
+### ui.socket (a websocket for the admin page)
+
+`"ui": { "page": "ui/index.html", "actions": [...], "socket": true }` (boolean; only valid together with `ui.page`) lets the
+module's page open a websocket at `/modules/<id>/ui/ws/<rest>` (`<rest>`: 1 to 200 characters of `A-Z a-z 0-9 . _ ~ - /`, no `..`
+segment; a query string is allowed, at most 400 characters). Core accepts the upgrade only for a signed-in admin's browser session
+(never an API token, a member or the hub service), with an `Origin` equal to the hub's own origin, while the module is installed
+and switched on; anything else gets 400/401/403/404 and the connection is closed. At most 4 sockets per module at once; a socket
+idle for 30 minutes is closed; every 30 seconds core checks again that the session is still an admin's and closes it when not.
+
+Socket contract:
+- The module creates a unix socket at `<hub data folder>/modules/<id>/ui.sock` (the module's own data folder), mode `0600`, owned
+  by the user the hub runs as. Core refuses to connect unless it is a real socket (not a link) owned by that user with no group or
+  other write bit. The module learns the exact path from the environment variable `MODULE_UI_SOCKET` (set only for modules with
+  `ui.socket`). Keep the path short: unix socket paths are limited to about 107 characters.
+- Core forwards the raw upgrade request: `GET /modules/<id>/ui/ws/<rest>[?query] HTTP/1.1` and only these headers: `Host`,
+  `Upgrade`, `Connection`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, `Sec-WebSocket-Extensions`, plus
+  `X-MM-User: <user id>` (for the module's own log). Never cookies, `Origin` or `Authorization`.
+- The module answers `101 Switching Protocols`; core passes on only `Upgrade`, `Connection`, `Sec-WebSocket-Accept`,
+  `Sec-WebSocket-Extensions`, `Sec-WebSocket-Protocol`, then pipes both directions untouched. Any other status ends in 502.
+
 ## Per-agent levels
 
 A module may declare `"levels": { "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"] } }`. Choices are ordered from lowest to highest. Both named settings must be declared as lists; the first stores `agent:level` entries and the optional session approval list defaults to `[]` (everyone is asked).
 
 The grant step and Status and limits show these controls beside each allowed agent, including locked leads. Do not include either backing key in a settings step. Generic saves reject them. `POST /api/modules/<id>/agent-permissions` accepts `{ agents, permissions: { "sam": { "level": "act", "askEachSession": true } }, acknowledged }` from a signed-in admin browser session. `agents` is the complete grant list; `permissions` covers those agents plus any always-allowed leads. Disabling asking requires the warning acknowledgement, an audit record and an admin phone notice. API tokens, service identities and members cannot use this endpoint.
+
+A module shipped in the hub's own `modules/` folder, with a valid `levels` block, `server.callerIdentity` and `approvals`, may name the exact `write` tools its own gate checks in `levels.gatedTools` (a non-empty list of different tool names; each must exist in `tools` with class `write`, otherwise the manifest is refused). For an agent the module is granted to, a call to a tool in that list is classed `module_gated` (always allowed by the hub's tool policy, still recorded with summary and detail) instead of "write outside the agent's folders", and the module's own level check and approval card decide. Granting the module and setting the level is the owner's act; it no longer needs the agent's broad write-outside rule opened. Every other tool keeps its usual judgment: a `write` tool not in `gatedTools` is still `write_outside`, `read` tools keep their read-outside meaning, `send` and `money` tools are judged exactly as before. The exemption is for shipped modules only: an add-on (a module in the add-ons folder) that lists `gatedTools` is still judged as before, as is a module without `levels`, `callerIdentity` or `approvals` and a custom connector. A module that lists a tool must refuse every call its level does not allow, and may only act inside its own scope.
 
 The module must enforce its levels and session boundaries on every call using the settings and caller identity supplied by the hub. The manifest declares the editor; it does not implement the module's authorization checks.
 

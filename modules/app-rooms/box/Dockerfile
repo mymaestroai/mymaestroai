@@ -14,7 +14,7 @@ RUN apt-get update \
     fonts-dejavu-core libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
     libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
     libfontconfig1 libglib2.0-0 libgtk-3-0 libnss3 libasound2 \
-    nodejs dpkg ca-certificates \
+    nodejs dpkg ca-certificates x11vnc websockify python3-websockify \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
  && mkdir -p /home/room /opt/room /var/lib/dbus /tmp/.X11-unix \
  && chmod 1777 /tmp /tmp/.X11-unix && chmod 0777 /home/room \

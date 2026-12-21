@@ -536,9 +536,41 @@ function sweepRemoteDesktop(moduleId) {
   if (moduleId !== 'remote-computers' || !_remoteDesktop) return;
   try { _remoteDesktop.sweep().catch(() => {}); } catch { /* the 15 s sweep follows */ }
 }
-// Websocket upgrades: only the desktop relay is answered; every other path keeps today's behaviour (the socket is closed).
+// A module's admin-page websocket (manifest ui.socket): /modules/<id>/ui/ws/<rest>, piped to the module's <data folder>/ui.sock (lib/modules/ui-socket).
+let _uiSocket = null;
+function uiSocket() {
+  if (!_uiSocket) {
+    const modsOf = () => require('./lib/modules').getModules();
+    _uiSocket = require('./lib/modules/ui-socket').createUiSocket({
+      identify: (req) => {
+        const ident = hubAuth.identify(req, { legacyCheck: (r) => !!AUTH_USERNAME && !hubAuth.hasUsers() && checkAuth(r) });
+        return {
+          user: ident && (ident.kind === 'user' || ident.kind === 'legacy') ? ident.user : null,
+          pendingTotp: !!(ident && ident.kind === 'user' && ident.pendingTotp),
+          service: !!(ident && ident.kind === 'service'),
+          token: ident && ident.kind === 'token' ? ident.token : null,
+        };
+      },
+      isAdmin: (u) => access.isAdmin(u),
+      stillAdmin: (userId) => {
+        if (String(userId) === 'legacy') return !hubAuth.hasUsers();
+        const u = hubAuth.getUser(String(userId));
+        return !!u && !u.disabled && access.isAdmin(u);
+      },
+      tailnetOk: (req) => isTailnetUserAllowed(req, PORT),
+      uiOf: (id) => modsOf().uiOf(id),
+      manifestOf: (id) => modsOf().manifestOf(id),
+      dataDirOf: (id) => path.join(__dirname, 'data', 'modules', id),
+      log: (m) => console.log(m),
+    });
+  }
+  return _uiSocket;
+}
+// Websocket upgrades: a module's ui socket and the desktop relay are answered; every other path keeps today's behaviour (the socket is closed).
 server.on('upgrade', (req, socket, head) => {
   let handled = false;
+  try { handled = uiSocket().upgrade(req, socket, head); } catch (e) { console.error('[ui-socket] upgrade:', e && e.message ? e.message : e); }
+  if (handled) return;
   try { handled = remoteDesktop().upgrade(req, socket, head); } catch (e) { console.error('[remote-desktop] upgrade:', e && e.message ? e.message : e); }
   if (!handled) { try { socket.destroy(); } catch { /* gone */ } }
 });

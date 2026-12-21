@@ -710,6 +710,60 @@ test('remove keeps the room folder; wipe removes only the room\'s own folder and
   });
 });
 
+test('remove takes the room off the list but keeps its files; creating the same id again brings back the same identity; wipe removes the folder', async () => {
+  await withEnv(async ({ rooms, dirOf }) => {
+    const first = await rooms.create(spec());
+    const machineId = fs.readFileSync(path.join(dirOf('office'), 'identity', 'machine-id'), 'utf8').trim();
+    fs.writeFileSync(path.join(dirOf('office'), 'home', 'keep.txt'), 'x');
+    await rooms.remove('office');
+    assert.equal(fs.existsSync(path.join(dirOf('office'), 'room.json')), false);
+    assert.equal(fs.existsSync(path.join(dirOf('office'), 'room.removed.json')), true);
+    assert.deepEqual((await rooms.list()).map((r) => r.id), [], 'the removed room is not listed');
+    await assert.rejects(rooms.get('office'), /no such room/);
+    assert.ok(fs.existsSync(path.join(dirOf('office'), 'home', 'keep.txt')), 'its files stay');
+    const again = await rooms.create(spec({ name: 'Back again', launch: '/bin/true', width: 1000, height: 700 }));
+    assert.equal(again.name, 'Back again');
+    assert.equal(again.mac, first.mac);
+    assert.equal(again.hostname, first.hostname);
+    assert.equal(fs.readFileSync(path.join(dirOf('office'), 'identity', 'machine-id'), 'utf8').trim(), machineId);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dirOf('office'), 'room.json'), 'utf8')).identity.machineId, machineId);
+    assert.equal(fs.existsSync(path.join(dirOf('office'), 'room.removed.json')), false);
+    assert.ok(fs.existsSync(path.join(dirOf('office'), 'home', 'keep.txt')));
+    assert.deepEqual((await rooms.list()).map((r) => r.id), ['office']);
+    await rooms.remove('office', { wipe: true });
+    assert.equal(fs.existsSync(dirOf('office')), false, 'wipe removes the folder');
+    assert.deepEqual(await rooms.list(), []);
+  });
+});
+
+test('create {fresh:true} refuses any existing room folder (kept removed room, live room, bare folder); removedIds lists kept removed rooms; a plain create still restores', async () => {
+  await withEnv(async ({ rooms, dirOf }) => {
+    assert.deepEqual(rooms.removedIds(), []);
+    await rooms.create(spec());
+    fs.writeFileSync(path.join(dirOf('office'), 'home', 'keep.txt'), 'x');
+    await assert.rejects(rooms.create(spec({ fresh: true })), (e) => e.code === 'EEXISTS' && /already exists/.test(e.message), 'a live room');
+    await rooms.remove('office');
+    assert.deepEqual(rooms.removedIds(), ['office']);
+    assert.equal(rooms.folderExists('office'), true);
+    await assert.rejects(rooms.create(spec({ fresh: true })), (e) => e.code === 'EEXISTS' && e.message === 'That id belongs to a removed room whose files are kept; choose another id.');
+    assert.equal(fs.existsSync(path.join(dirOf('office'), 'room.removed.json')), true, 'still kept');
+    assert.equal(fs.existsSync(path.join(dirOf('office'), 'room.json')), false, 'not restored');
+    assert.deepEqual((await rooms.list()).map((r) => r.id), []);
+    // a bare folder with neither json
+    fs.mkdirSync(path.join(dirOf('office'), '..', 'bare'));
+    await assert.rejects(rooms.create(spec({ id: 'bare', fresh: true })), (e) => e.code === 'EEXISTS');
+    // a new id works with fresh
+    const n = await rooms.create(spec({ id: 'newone', fresh: true }));
+    assert.equal(n.id, 'newone');
+    assert.equal(rooms.folderExists('nothere'), false);
+    // the owner's plain create still brings the kept room back
+    const back = await rooms.create(spec());
+    assert.equal(back.id, 'office');
+    assert.ok(fs.existsSync(path.join(dirOf('office'), 'home', 'keep.txt')));
+    assert.deepEqual(rooms.removedIds(), []);
+  });
+});
+
 test('the real docker is never used under the test runner', async () => {
   const { defaultRun } = require('../modules/app-rooms/lib/rooms.js');
   const r = await defaultRun(['version']);
@@ -1199,6 +1253,7 @@ test('removal start: a context error at the first lookup keeps the room record a
     st.ctrs.delete(ctr);
     const r2 = await rooms.remove('office');
     assert.equal(r2.error, undefined);
+    await rooms.create(spec());   // the removed room comes back (same id, same identity) for the rest of the checks
     // a message about ANOTHER name (a longer one) is not "gone"
     st.override = (args) => (args[0] === 'inspect' ? 'No such container: ' + ctr + '2' : null);
     const r3 = await rooms.remove('office');

@@ -9,59 +9,35 @@
 <body>
 <main>
   <h1>App rooms</h1>
-  <p class="muted">A room is a sealed desktop on this computer with one program in it. Agents you allow (on the Modules page) can look at it and drive it.</p>
-  <p id="msg" class="muted" role="status"></p>
+  <p class="muted">A room is a sealed desktop on this computer with one program in it. Agents you allow (on the Modules page) can look at it and use it. Nothing in a room can see your files, your other programs or your other rooms.</p>
+  <p id="msg" class="muted" role="status" aria-live="polite"></p>
 
   <h2>Your rooms</h2>
-  <table id="rooms">
-    <thead><tr><th>Name</th><th>Id</th><th>State</th><th>Allowed addresses</th><th></th></tr></thead>
-    <tbody></tbody>
-  </table>
+  <div id="rooms" class="rooms"></div>
   <p id="none" class="muted" hidden>No room yet. Add one below.</p>
 
   <h2>Add a room</h2>
-  <form id="add">
+  <form id="add" class="card">
     <label for="a-id">Id</label>
-    <input id="a-id" name="id" required pattern="[a-z][a-z0-9-]{1,31}" maxlength="32" autocomplete="off">
-    <p class="help">Short name used in commands: 2 to 32 lower-case letters, digits and dashes. Cannot be changed later.</p>
+    <input id="a-id" name="id" required pattern="[a-z][a-z0-9\-]{1,30}" maxlength="31" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <p class="help">A short name used in commands: 2 to 31 lower-case letters, digits and dashes, starting with a letter. It cannot be changed later.</p>
     <label for="a-name">Name</label>
     <input id="a-name" name="name" required maxlength="60" autocomplete="off">
-    <p class="help">What agents and you call the room. Up to 60 characters.</p>
+    <p class="help">What you and the agents call the room. Up to 60 characters.</p>
     <label for="a-launch">Launch command</label>
-    <input id="a-launch" name="launch" required maxlength="500" autocomplete="off">
-    <p class="help">The command that starts the program inside the room, for example app/squashfs-root/AppRun for an AppImage. The room is rebuilt around it, so a wrong command only means the program does not start.</p>
-    <label for="a-width">Screen width</label>
-    <input id="a-width" name="width" type="number" min="640" max="3840" value="1600">
-    <p class="help">Pixels, 640 to 3840. Default 1600. A big screen makes pictures slower.</p>
-    <label for="a-height">Screen height</label>
-    <input id="a-height" name="height" type="number" min="480" max="2160" value="1000">
-    <p class="help">Pixels, 480 to 2160. Default 1000.</p>
-    <label for="a-allow">Allowed addresses</label>
-    <input id="a-allow" name="allow" autocomplete="off" placeholder="example.com, example.org:443">
-    <p class="help">Websites the program may reach, separated by commas, written host or host:port. Default: none, the room has no network. Each address you add lets the program, and an agent driving it, send data there.</p>
-    <button type="submit">Add the room</button>
-  </form>
-
-  <h2>Install a program</h2>
-  <form id="install">
-    <label for="i-id">Room id</label>
-    <input id="i-id" name="id" required pattern="[a-z][a-z0-9-]{1,31}" maxlength="32" autocomplete="off">
-    <p class="help">The room to install it in (its id from the list).</p>
-    <label for="i-file">File</label>
-    <input id="i-file" name="file" required maxlength="1000" autocomplete="off">
-    <p class="help">The full path of an .AppImage or .deb file. It must be inside <span id="share">the share folder of your Maestro</span>. Nothing else is read. The program runs sealed, but it is still a program you chose: install only what you trust.</p>
-    <button type="submit">Install</button>
-  </form>
-
-  <h2>Allowed addresses of a room</h2>
-  <form id="allow">
-    <label for="w-id">Room id</label>
-    <input id="w-id" name="id" required pattern="[a-z][a-z0-9-]{1,31}" maxlength="32" autocomplete="off">
-    <p class="help">The room to change.</p>
-    <label for="w-allow">Allowed addresses</label>
-    <input id="w-allow" name="allow" autocomplete="off" placeholder="leave empty for no network">
-    <p class="help">Replaces the whole list. Comma separated, host or host:port. Empty means no network at all (the safest).</p>
-    <button type="submit">Save the list</button>
+    <input id="a-launch" name="launch" required maxlength="500" autocomplete="off" autocapitalize="none" spellcheck="false" value="/room/app/squashfs-root/AppRun">
+    <p class="help">The command that starts the program inside the room. The default is where an installed AppImage is unpacked, so you can leave it as it is. A wrong command only means the program does not start; nothing else is harmed.</p>
+    <div class="pair">
+      <div><label for="a-width">Screen width</label>
+        <input id="a-width" name="width" type="number" inputmode="numeric" min="640" max="3840" value="1600"></div>
+      <div><label for="a-height">Screen height</label>
+        <input id="a-height" name="height" type="number" inputmode="numeric" min="480" max="2160" value="1000"></div>
+    </div>
+    <p class="help">In pixels. The default is 1600 x 1000 (width 640 to 3840, height 480 to 2160). A bigger screen makes the pictures agents take slower.</p>
+    <label for="a-allow">Network</label>
+    <input id="a-allow" name="allow" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="example.com, example.org:443">
+    <p class="help">Off by default. Each address you add lets the program reach that one server; nothing else. Separate addresses with commas, each written host or host:port. Risk: the program, and an agent using it, can send data to every address you list.</p>
+    <button type="submit" class="primary">Add the room</button>
   </form>
 </main>
 <script src="app.js"></script>

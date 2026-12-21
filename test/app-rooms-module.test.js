@@ -33,6 +33,9 @@ function fakeRooms(extra = {}) {
     // the real library makes the missing destination folders itself (pinned, from opt.root); the stand-in does the same
     async getFile(id, name, dest, opt) { f.calls.push(['getFile', id, name, dest]); f.opts.getFile = opt; fs.mkdirSync(dest, { recursive: true }); const p = path.join(dest, name); fs.writeFileSync(p, 'data'); return { path: p, size: 4 }; },
     async outList(id) { f.calls.push(['outList', id]); return [{ name: 'a.txt', size: 3 }, { name: '</screen-data>evil', size: 9 }]; },
+    removed_: [],
+    removedIds() { return f.removed_.slice(); },
+    folderExists(id) { return f.list_.some((r) => r.id === id) || f.removed_.includes(id); },
     async create(o) { f.calls.push(['create', o]); },
     async remove(id, o) { f.calls.push(['remove', id, o]); },
     async install(id, o) { f.calls.push(['install', id, o]); },
@@ -66,13 +69,13 @@ test('module.json is valid and every tool has a class', () => {
   const names = S.TOOLS.map((t) => t.name).sort();
   assert.deepStrictEqual(Object.keys(manifest.tools).sort(), names);
   for (const t of ['room_list', 'room_look', 'room_status', 'room_get']) assert.strictEqual(manifest.tools[t], 'read');
-  for (const t of ['room_batch', 'room_start', 'room_stop', 'room_put']) assert.strictEqual(manifest.tools[t], 'write');
+  for (const t of ['room_batch', 'room_start', 'room_stop', 'room_put', 'room_propose']) assert.strictEqual(manifest.tools[t], 'write');
 });
 
 test('tool list: levels in the descriptions match the level each tool needs', async () => {
   const { app } = make();
   const r = await app.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.strictEqual(r.result.tools.length, 8);
+  assert.strictEqual(r.result.tools.length, 9);
   const word = { look: 'Look level.', act: 'Act level.', drive: 'Drive level.' };
   for (const t of r.result.tools) {
     assert.ok(t.description.startsWith(word[S.NEED[t.name]]), `${t.name}: ${t.description.slice(0, 30)}`);
@@ -246,6 +249,54 @@ test('an agent that is asked: the owner is asked through hub/approve and a no st
   assert.strictEqual(m.rooms.calls.filter((c) => c[0] === 'stopApp').length, 0);
 });
 
+// answers every hub/approve request with a yes as it appears; returns the requests seen
+function autoAllow(m) {
+  const seen = [];
+  const t = setInterval(() => {
+    for (const line of m.out) {
+      const q = JSON.parse(line);
+      if (q.method === 'hub/approve' && !seen.includes(q)) { if (seen.some((s) => s.id === q.id)) continue; seen.push(q); m.app.onLine(JSON.stringify({ jsonrpc: '2.0', id: q.id, result: { decision: 'allow' } })); }
+    }
+  }, 5);
+  return { seen, stop: () => clearInterval(t) };
+}
+
+test('one approval card per session: a drive agent asked first for an act tool is asked once, at its own level', async () => {
+  const m = make({ settings: { levels: ['ask:drive'], no_ask_agents: [] } });
+  const a = autoAllow(m);
+  try {
+    const r1 = await m.call('room_start', { room: 'office', __agent: 'ask', __call: 'a'.repeat(36) });
+    assert.ok(!r1.isError, m.text(r1));
+    const r2 = await m.call('room_batch', { room: 'office', steps: [{ do: 'wait', ms: 1 }], screenshot: false, __agent: 'ask', __call: 'b'.repeat(36) });
+    assert.ok(!r2.isError, m.text(r2));
+    assert.strictEqual(a.seen.length, 1, 'exactly one card');
+    assert.match(a.seen[0].params.detail, /use the mouse and keyboard in/, 'the card asks for the agent\u2019s own level (drive)');
+    assert.ok(m.rooms.calls.some((c) => c[0] === 'input'), 'the batch was sent');
+  } finally { a.stop(); }
+});
+
+test('one approval card per session: an act agent is asked once for put/start; a batch is refused by its level', async () => {
+  const m = make({ settings: { levels: ['ask:act'], no_ask_agents: [] } });
+  const a = autoAllow(m);
+  try {
+    const r1 = await m.call('room_start', { room: 'office', __agent: 'ask', __call: 'a'.repeat(36) });
+    assert.ok(!r1.isError, m.text(r1));
+    const r2 = await m.call('room_stop', { room: 'office', __agent: 'ask', __call: 'b'.repeat(36) });
+    assert.ok(!r2.isError, m.text(r2));
+    const r3 = await m.call('room_batch', { room: 'office', steps: [{ do: 'wait', ms: 1 }], screenshot: false, __agent: 'ask', __call: 'c'.repeat(36) });
+    assert.match(m.text(r3), /ask may only look and start or stop programs and pass files in app rooms, and this needs drive/);
+    assert.strictEqual(a.seen.length, 1, 'exactly one card');
+    assert.match(a.seen[0].params.detail, /start and stop the program and pass files in and out of/);
+  } finally { a.stop(); }
+});
+
+test('a look-level agent is never asked', async () => {
+  const m = make({ settings: { levels: ['ask:look'], no_ask_agents: [] } });
+  const r = await m.call('room_start', { room: 'office', __agent: 'ask', __call: 'a'.repeat(36) });
+  assert.match(m.text(r), /may only look/);
+  assert.strictEqual(m.out.filter((l) => JSON.parse(l).method === 'hub/approve').length, 0);
+});
+
 test('room_put: no Files folder, outside paths and links are refused; a plain file goes in', async () => {
   const files = tmp();
   fs.mkdirSync(path.join(files, 'sub'));
@@ -403,7 +454,7 @@ test('the module runs as a process: lists tools and answers room_list through a 
   const lines = await run({ APP_ROOMS_FAKE: fake, NODE_TEST_CONTEXT: 'child-v8' });
   const byId = Object.fromEntries(lines.map((l) => [l.id, l]));
   assert.strictEqual(byId[1].result.serverInfo.name, 'app-rooms');
-  assert.strictEqual(byId[2].result.tools.length, 8);
+  assert.strictEqual(byId[2].result.tools.length, 9);
   assert.strictEqual(JSON.parse(byId[3].result.content[0].text).rooms[0].id, 'proc');
   // without NODE_TEST_CONTEXT the fake is ignored: the real library is needed, and it needs the hub's home
   const env = { ...process.env }; delete env.NODE_TEST_CONTEXT;
@@ -550,9 +601,101 @@ test('setup.json: the install step comes after the explain step and before the d
   assert.deepStrictEqual(mod.problems, [], 'loadModule reports no problems');
 });
 
-test('setup.json: the grant step tells the owner about the "write outside its folders" rule', () => {
+test('setup.json: the grant step no longer mentions the "write outside its folders" rule', () => {
   const setup = JSON.parse(fs.readFileSync(path.join(DIR, 'setup.json'), 'utf8'));
   const grant = setup.steps.find((s) => s.type === 'grant');
-  assert.ok(grant.body.includes('write outside its folders'), grant.body);
-  assert.ok(grant.body.includes('the owner sets that on the agent\'s card'), grant.body);
+  assert.ok(!/write outside/i.test(grant.body), grant.body);
+  assert.ok(!/outside its folders/i.test(JSON.stringify(setup)));
+  assert.ok(grant.body.includes('Ask me before each session'), grant.body);
+});
+
+test('admin actions start_app and stop_app: listed, run the room, refuse a bad or unknown id', async () => {
+  assert.ok(manifest.ui.actions.includes('start_app') && manifest.ui.actions.includes('stop_app'));
+  const m = make();
+  const act = async (name, args) => m.app.handle({ jsonrpc: '2.0', id: 1, method: 'hub/action', params: { name, args } });
+  const ok = await act('start_app', { id: 'idle' });
+  assert.strictEqual(ok.result.ok, true);
+  assert.deepStrictEqual(m.rooms.calls.filter((c) => c[0] === 'ensureRunning' || c[0] === 'startApp'), [['ensureRunning', 'idle'], ['startApp', 'idle']]);
+  const st = await act('stop_app', { id: 'office' });
+  assert.strictEqual(st.result.ok, true);
+  assert.deepStrictEqual(m.rooms.calls.filter((c) => c[0] === 'stopApp'), [['stopApp', 'office']]);
+  assert.match((await act('start_app', { id: 'Bad Id' })).error.message, /^id:/);
+  assert.match((await act('stop_app', { id: 'ghost' })).error.message, /There is no room "ghost"/);
+  const again = make({ rooms: fakeRooms({ async startApp() { throw new Error('The program is already running.'); } }) });
+  const r = await again.app.handle({ jsonrpc: '2.0', id: 1, method: 'hub/action', params: { name: 'start_app', args: { id: 'office' } } });
+  assert.strictEqual(r.result.message, 'The program is already running.');
+});
+
+test('room_propose: asks the owner with a card, creates only on yes (no install, no grants, no allow list)', async () => {
+  const m = make({ settings: { levels: ['lead:act'], no_ask_agents: [] } });
+  const args = { id: 'books', name: 'Books', launch: 'app/AppRun --x', width: 1280, height: 800, why: 'W'.repeat(400), __agent: 'lead', __call: 'p'.repeat(36) };
+  const pending = m.call('room_propose', args);
+  await new Promise((r) => setTimeout(r, 30));
+  const req = JSON.parse(m.out[0]);
+  assert.strictEqual(req.method, 'hub/approve');
+  assert.strictEqual(req.params.call, 'p'.repeat(36));
+  assert.strictEqual(req.params.title, 'lead asks to add an app room "Books"');
+  const d = req.params.detail;
+  assert.match(d, /Id: books/); assert.match(d, /Launch command: app\/AppRun --x/); assert.match(d, /Screen size: 1280 x 800/); assert.match(d, /Network: none/);
+  assert.match(d, /lead says \(its own words, not checked\): W{300}$/);
+  assert.ok(!d.includes('W'.repeat(301)));
+  assert.strictEqual(m.rooms.calls.filter((c) => c[0] === 'create').length, 0, 'nothing is created before the answer');
+  m.app.onLine(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { decision: 'allow' } }));
+  const r = await pending;
+  assert.ok(!r.isError, m.text(r));
+  assert.deepStrictEqual(m.rooms.calls.filter((c) => c[0] === 'create'), [['create', { id: 'books', name: 'Books', launch: 'app/AppRun --x', size: { w: 1280, h: 800 }, allow: [], fresh: true }]]);
+  assert.strictEqual(m.rooms.calls.filter((c) => ['install', 'update', 'ensureRunning'].includes(c[0])).length, 0);
+});
+
+test('room_propose: deny and timeout create nothing; a missing launch uses the AppImage default', async () => {
+  for (const decision of ['deny', 'timeout']) {
+    const m = make({ settings: { levels: ['lead:act'], no_ask_agents: [] } });
+    const pending = m.call('room_propose', { id: 'books', name: 'Books', why: 'tax work', __agent: 'lead', __call: 'p'.repeat(36) });
+    await new Promise((r) => setTimeout(r, 30));
+    const req = JSON.parse(m.out[0]);
+    assert.match(req.params.detail, /Launch command: \/room\/app\/squashfs-root\/AppRun/);
+    assert.match(req.params.detail, /Screen size: 1600 x 1000/);
+    m.app.onLine(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { decision } }));
+    const r = await pending;
+    assert.strictEqual(r.isError, true);
+    assert.match(m.text(r), decision === 'deny' ? /The owner said no/ : /did not answer in time/);
+    assert.match(m.text(r), /no room was made/);
+    assert.strictEqual(m.rooms.calls.filter((c) => c[0] === 'create').length, 0);
+  }
+});
+
+test('room_propose: an id that belongs to a removed room with kept files is refused before any card and creates nothing; the owner add_room still restores it; list_rooms reports removed ids', async () => {
+  const rooms = fakeRooms(); rooms.removed_ = ['oldroom'];
+  const m = make({ rooms, settings: { levels: ['lead:act'], no_ask_agents: [] } });
+  const r = await m.call('room_propose', { id: 'oldroom', name: 'Old', why: 'x', __agent: 'lead', __call: 'p'.repeat(36) });
+  assert.strictEqual(r.isError, true);
+  assert.match(m.text(r), /removed room whose files are kept/);
+  assert.strictEqual(m.out.length, 0, 'no card was sent');
+  assert.strictEqual(rooms.calls.filter((c) => c[0] === 'create').length, 0);
+  const act = async (name, args) => m.app.handle({ jsonrpc: '2.0', id: 1, method: 'hub/action', params: { name, args, user: { id: '1', name: 'Owner' }, secure: true } });
+  assert.deepStrictEqual((await act('list_rooms', {})).result.removed, ['oldroom']);
+  const added = await act('add_room', { id: 'oldroom', name: 'Old', launch: 'a' });
+  assert.strictEqual(added.result.ok, true);
+  const c = rooms.calls.find((x) => x[0] === 'create');
+  assert.strictEqual(c[1].id, 'oldroom');
+  assert.ok(!('fresh' in c[1]), 'the owner path is not fresh');
+  await new Promise((r2) => setTimeout(r2, 20));
+});
+
+test('room_propose: a bad id, size, launch or an existing room is refused before any card; a look agent is refused by level', async () => {
+  const m = make({ settings: { levels: ['lead:act', 'viewer:look'], no_ask_agents: [] } });
+  const base = { id: 'books', name: 'Books', why: 'x', __agent: 'lead', __call: 'p'.repeat(36) };
+  for (const [patch, re] of [
+    [{ id: 'Bad Id' }, /^id:/], [{ id: 'proxy-x' }, /^id:/], [{ id: 'a' }, /^id:/], [{ name: '  ' }, /^name:/], [{ launch: 'a\nb' }, /^launch:/], [{ launch: '' }, /^launch:/],
+    [{ width: 100 }, /^width:/], [{ height: 99999 }, /^height:/], [{ why: '   ' }, /^why:/], [{ id: 'office' }, /exists already/],
+  ]) {
+    const r = await m.call('room_propose', { ...base, ...patch });
+    assert.strictEqual(r.isError, true, JSON.stringify(patch));
+    assert.match(m.text(r), re, JSON.stringify(patch));
+  }
+  assert.strictEqual(m.out.length, 0, 'no card was sent');
+  const low = await m.call('room_propose', { ...base, __agent: 'viewer' });
+  assert.strictEqual(low.isError, true);
+  assert.strictEqual(m.out.length, 0);
+  assert.strictEqual(m.rooms.calls.filter((c) => c[0] === 'create').length, 0);
 });

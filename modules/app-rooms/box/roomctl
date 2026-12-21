@@ -301,9 +301,38 @@ def cmd_app_status():
     return 0
 
 
+def cmd_bridge(args):
+    """stdin/stdout <-> 127.0.0.1:<port> (6080 view, 6081 control). Raw bytes both ways; ends when either side closes."""
+    import select
+    import socket
+    if len(args) != 1 or args[0] not in ("6080", "6081"):
+        raise Refused("bridge: the port must be 6080 or 6081")
+    s = socket.create_connection(("127.0.0.1", int(args[0])), timeout=5)
+    s.settimeout(None)
+    fin, fout = sys.stdin.fileno(), sys.stdout.fileno()
+    try:
+        while True:
+            r, _, _ = select.select([s, fin], [], [])
+            if s in r:
+                d = s.recv(65536)
+                if not d:
+                    break
+                while d:
+                    n = os.write(fout, d)
+                    d = d[n:]
+            if fin in r:
+                d = os.read(fin, 65536)
+                if not d:
+                    break
+                s.sendall(d)
+    finally:
+        s.close()
+    return 0
+
+
 def main(argv):
     if len(argv) < 2:
-        raise Refused("usage: roomctl shot|size|input|app-start|app-stop|app-status")
+        raise Refused("usage: roomctl shot|size|input|app-start|app-stop|app-status|bridge")
     c = argv[1]
     if c == "shot":
         png = run(["import", "-window", "root", "png:-"], binary=True)
@@ -324,6 +353,8 @@ def main(argv):
         return cmd_app_stop()
     if c == "app-status":
         return cmd_app_status()
+    if c == "bridge":
+        return cmd_bridge(argv[2:])
     raise Refused("unknown command '%s'" % c[:40])
 
 

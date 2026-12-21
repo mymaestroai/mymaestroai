@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
 
@@ -347,7 +347,7 @@ function createRooms({
   }
 
   const rootDir = path.join(hubHome, 'app-rooms');
-  const P = (id) => { const dir = path.join(rootDir, id); return { dir, home: path.join(dir, 'home'), app: path.join(dir, 'app'), in: path.join(dir, 'in'), out: path.join(dir, 'out'), stage: path.join(dir, 'stage'), stageOut: path.join(dir, 'stage-out'), identity: path.join(dir, 'identity'), machineId: path.join(dir, 'identity', 'machine-id'), json: path.join(dir, 'room.json'), appNew: path.join(dir, 'app.new'), appOld: path.join(dir, 'app.old') }; };
+  const P = (id) => { const dir = path.join(rootDir, id); return { dir, home: path.join(dir, 'home'), app: path.join(dir, 'app'), in: path.join(dir, 'in'), out: path.join(dir, 'out'), stage: path.join(dir, 'stage'), stageOut: path.join(dir, 'stage-out'), identity: path.join(dir, 'identity'), machineId: path.join(dir, 'identity', 'machine-id'), json: path.join(dir, 'room.json'), removedJson: path.join(dir, 'room.removed.json'), appNew: path.join(dir, 'app.new'), appOld: path.join(dir, 'app.old') }; };
   // every Docker name carries the first 8 characters of the install tag, so two installs on one Docker daemon never share a name
   // (room ids are at most 31 characters, so the names stay short); the labels are still checked before anything is used
   const names = (id) => { const t8 = tag().slice(0, 8); return { ctr: `mm-room-${t8}-${id}`, proxy: `mm-room-proxy-${t8}-${id}`, net: `mm-room-net-${t8}-${id}`, out: `mm-room-out-${t8}-${id}` }; };
@@ -651,6 +651,17 @@ function createRooms({
     const a = ['exec', ...(input != null ? ['-i'] : []), c.id, 'roomctl', ...args];
     return R(a, { input, binary: !!binary, timeout, maxBuffer: maxBuffer || MAX_OUT });
   }
+  /** The live view: starts `docker exec -i <container id> roomctl bridge <port>` (6080 view only, 6081 control) and returns the child process
+   *  (stdin and stdout are the byte stream to the room's websocket door). The container is found by its labels first, like every exec.
+   *  null when the room container is not there. Only those two ports. */
+  async function bridge(id, port) {
+    checkId(id);
+    if (port !== 6080 && port !== 6081) throw new Error('rooms: the live view bridge only uses port 6080 or 6081');
+    const c = await resolveObj('container', names(id).ctr, id);
+    if (!c) return null;
+    if (process.env.NODE_TEST_CONTEXT && process.env.MM_TEST_REAL_DOCKER !== '1') throw new Error('A test tried to use the real Docker: give the module a rooms stand-in.');
+    return spawn('docker', ['exec', '-i', c.id, 'roomctl', 'bridge', String(port)], { stdio: ['pipe', 'pipe', 'ignore'], env: dockerEnv });
+  }
   function jsonResult(r, what) {
     let j = null;
     try { j = JSON.parse(txt(r && r.stdout).trim()); } catch { j = null; }
@@ -728,8 +739,24 @@ function createRooms({
       const f = normalizeFields(spec);
       if (!f.name) throw fail('The room needs a name.', 'EBAD');
       const p = P(id);
+      // fresh: the id must be new to this computer. Checked here, under the per-room lock and before the folder is made, so a removed room's kept files are never brought back.
+      if (spec.fresh === true && pathExists(p.dir)) throw fail(pathExists(p.json) ? 'A room with this id already exists.' : 'That id belongs to a removed room whose files are kept; choose another id.', 'EEXISTS');
       ensureRoomDir(id, true);
       try { fs.lstatSync(p.json); throw fail('A room with this id already exists.', 'EEXISTS'); } catch (e) { if (!e || e.code !== 'ENOENT') { if (e && e.code === 'EEXISTS') throw e; throw new Error(LINK_ERR); } }
+      // A room taken off the list (not wiped) keeps its folder and room.removed.json: creating the same id again brings it back with the same identity.
+      let old = null;
+      if (pathExists(p.removedJson)) {
+        let fd = null;
+        try {
+          fd = fs.openSync(p.removedJson, O.O_RDONLY | O.O_NOFOLLOW);
+          const st = fs.fstatSync(fd);
+          if (!st.isFile() || !ownedByUs(st) || st.size > 64 * 1024) throw new Error(LINK_ERR);
+          old = JSON.parse(fs.readFileSync(fd, 'utf8'));
+        } catch { throw new Error('The kept room file is damaged or a link; the room cannot be brought back.'); }
+        finally { if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } } }
+        const oi = old && old.identity;
+        if (!old || old.id !== id || !oi || !/^[0-9a-f]{32}$/.test(oi.machineId || '') || !/^02(:[0-9a-f]{2}){5}$/.test(oi.mac || '') || oi.hostname !== 'room-' + id) throw new Error('The kept room file is damaged; the room cannot be brought back.');
+      }
       for (const k of ['home', 'app', 'in', 'out', 'stageOut', 'identity']) ensureRealDir(p[k], true);
       let machineId;
       try {   // written once, never changed (a leftover of an interrupted create is reused, never rewritten)
@@ -743,6 +770,13 @@ function createRooms({
         machineId = fs.readFileSync(p.machineId, 'utf8').trim();
         if (!/^[0-9a-f]{32}$/.test(machineId)) throw new Error('The room identity file is damaged.');
       }
+      if (old) {
+        if (machineId !== old.identity.machineId) throw new Error('The room identity file does not match the kept room file; the room cannot be brought back.');
+        const room = { ...old, ...f, id, identity: { machineId, mac: old.identity.mac, hostname: old.identity.hostname } };
+        writeRoom(id, room);
+        fs.unlinkSync(p.removedJson);
+        return view(readRoom(id));
+      }
       const d = crypto.createHash('sha256').update(t + ':' + id).digest();
       const mac = '02:' + [...d.subarray(0, 5)].map((b) => b.toString(16).padStart(2, '0')).join(':');
       const room = { id, ...f, identity: { machineId, mac, hostname: 'room-' + id }, created: now() };
@@ -750,6 +784,14 @@ function createRooms({
       return view(room);
     });
   }
+  /** Ids of rooms taken off the list whose folder and room.removed.json are kept (create with the same id brings them back). */
+  function removedIds() {
+    let entries = [];
+    try { if (ensureRealDir(rootDir, false)) entries = fs.readdirSync(rootDir); } catch { return []; }
+    return entries.sort().filter((id) => ID_RE.test(id) && !RESERVED_ID.test(id) && !pathExists(P(id).json) && pathExists(P(id).removedJson));
+  }
+  /** True when anything is at this id's room folder (a live room, a kept removed room or a leftover): the id is not fresh. */
+  function folderExists(id) { return pathExists(P(checkId(id)).dir); }
   async function getRoom(id) { return view(readRoom(id)); }
   function update(id, patch = {}) {
     return withLock(id, async () => {
@@ -1075,13 +1117,17 @@ function createRooms({
           forceRemoveTree(p.dir);
         }
         wiped = true;
+      } else if (a && b && c && d && ensureRoomDir(id, false)) {
+        // off the list but kept: room.json becomes room.removed.json (one rename inside the room folder); create() with the same id brings it back
+        const p = P(id);
+        if (pathExists(p.json)) fs.renameSync(p.json, p.removedJson);
       }
       return { removed: a && b && c && d, pending: !(a && b && c && d), wiped };
     });
   }
 
   return {
-    list, create, update, remove, install, ensureRunning, startApp, stopApp, status, shot, input, put, outList,
+    list, removedIds, folderExists, create, update, remove, install, ensureRunning, startApp, stopApp, status, shot, input, put, outList, bridge,
     /** get(id) -> the room; get(id, name, destDirAbs) -> copies out/<name> into destDirAbs. */
     get: (id, name, destDirAbs, opt) => (name === undefined && destDirAbs === undefined ? getRoom(id) : get_(id, name, destDirAbs, opt)), getFile: get_, sweep, ensureSwept, ensureImage,
     // exact argv, for tests and for the module's own checks
