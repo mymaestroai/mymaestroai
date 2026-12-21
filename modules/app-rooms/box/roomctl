@@ -7,11 +7,19 @@
   roomctl app-start            run $ROOM_LAUNCH detached -> {"ok":true,"pid":n}
   roomctl app-stop             TERM the app's process group, KILL after 5 s -> {"ok":true}
   roomctl app-status           {"running":bool,"pid":n|null,"windows":["title",...]}
+  roomctl elements [--max N]   the visible controls of the app (accessibility tree), one line each, in the remote-computers format:
+                               N. Type "name" [value] (x,y wxh) click cx,cy [disabled] [focused] [password]   (screen pixels; N default 400, max 1500)
+                               exit 3 + {"error":"no-accessibility",...} when the app exposes nothing (a Tk app, say)
+  roomctl elements --self-test the formatter on built-in fake controls (no screen needed)
+  roomctl hit X Y              the deepest control at that screen point inside the ONE active window, as one `elements` line;
+                               exit 3 + {"error":"unclear"} (no or several active windows) | "outside-active-window" | "nothing"
+  roomctl hit --self-test      the same on fake windows
 
 Exit codes: 0 ok, 2 refused (bad input, app already running, ...), 1 error ({"error":"..."}).
 Python standard library only. --dry-run validates and prints the xdotool argument lists without running them
 (optionally with --size WxH instead of asking the screen).
 """
+import hashlib
 import json
 import os
 import re
@@ -68,6 +76,7 @@ def child_env():
     env = dict(os.environ)
     env.setdefault("DISPLAY", ":1")
     env.setdefault("HOME", HOME_DIR)
+    env.pop("NO_AT_BRIDGE", None)  # the accessibility bridge stays on
     try:
         with open(ENV_FILE, "r") as f:
             for line in f:
@@ -301,6 +310,463 @@ def cmd_app_status():
     return 0
 
 
+# ---------- elements (accessibility tree) ----------
+
+ELEMENTS_DEFAULT = 400
+ELEMENTS_CAP = 1500
+ELEMENTS_DEPTH = 40
+ELEMENTS_SECONDS = 8.0
+TEXT_MAX = 120
+
+# AT-SPI role name -> the control-type word remote-computers prints (UIA ProgrammaticName without "ControlType.")
+ROLE_MAP = {
+    "push button": "Button", "toggle button": "Button", "button": "Button",
+    "check box": "CheckBox", "radio button": "RadioButton",
+    "combo box": "ComboBox", "entry": "Edit", "text": "Edit", "password text": "Edit", "spin button": "Spinner",
+    "slider": "Slider", "scroll bar": "ScrollBar", "progress bar": "ProgressBar", "separator": "Separator",
+    "list": "List", "list box": "List", "list item": "ListItem",
+    "menu": "Menu", "popup menu": "Menu", "menu bar": "MenuBar", "menu item": "MenuItem",
+    "check menu item": "MenuItem", "radio menu item": "MenuItem", "tearoff menu item": "MenuItem",
+    "page tab list": "Tab", "page tab": "TabItem",
+    "tree": "Tree", "tree item": "TreeItem", "tree table": "DataGrid", "table": "Table",
+    "table cell": "DataItem", "table row": "DataItem", "table column header": "HeaderItem",
+    "table row header": "HeaderItem", "column header": "HeaderItem", "row header": "HeaderItem",
+    "link": "Hyperlink", "image": "Image", "icon": "Image", "animation": "Image",
+    "frame": "Window", "window": "Window", "dialog": "Window", "file chooser": "Window", "alert": "Window",
+    "color chooser": "Window", "font chooser": "Window",
+    "panel": "Pane", "filler": "Pane", "viewport": "Pane", "scroll pane": "Pane", "layered pane": "Pane",
+    "split pane": "Pane", "section": "Pane", "page": "Pane", "root pane": "Pane", "glass pane": "Pane",
+    "option pane": "Pane", "desktop frame": "Pane", "internal frame": "Pane", "terminal": "Pane",
+    "label": "Text", "static": "Text", "paragraph": "Text", "heading": "Text", "caption": "Text",
+    "tool bar": "ToolBar", "status bar": "StatusBar", "tool tip": "ToolTip", "title bar": "TitleBar",
+    "document frame": "Document", "document web": "Document", "document text": "Document",
+    "document email": "Document", "document spreadsheet": "Document", "document presentation": "Document",
+    "canvas": "Custom",
+}
+VALUE_ROLES = ("entry", "text", "spin button", "combo box")
+
+
+def clean_text(s, max_len=TEXT_MAX):
+    s = "" if s is None else str(s)
+    s = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ", s).strip()
+    return s[:max_len].replace('"', "'")
+
+
+def window_id(acc):
+    """16 hex of sha256(application bus name + NUL + top-level object path); None when either is missing (no pid fallback)."""
+    try:
+        bus = acc.app.bus_name   # real pyatspi (checked in the image): acc.app is the Atspi.Application, bus_name ':1.N'; acc.path '/org/a11y/atspi/accessible/N'
+        path = acc.path
+    except (AttributeError, TypeError, RuntimeError):
+        return None
+    if not isinstance(bus, str) or not bus.startswith(":"):
+        return None
+    if not isinstance(path, str) or not path.startswith("/"):
+        return None
+    return hashlib.sha256((bus + "\0" + path).encode("utf-8")).hexdigest()[:16]
+
+
+def window_suffix(wid):
+    return " [w:%s]" % wid if wid else ""
+
+
+def format_elements(windows, screen, maxn):
+    """windows: [(title, [node, ...], window_id?)]; node = object with role() states() name() rect() text().
+    Returns (lines, count, more). A password field is never read: its text() is not called."""
+    sw, sh = screen
+    lines, n, more = [], 0, False
+    for title, nodes, *ids in windows:
+        head = 'Window "%s"%s:' % (
+            clean_text(title), window_suffix(ids[0] if ids else None))
+        started = False
+        for nd in nodes:
+            st = nd.states()
+            if "showing" not in st or "visible" not in st:
+                continue
+            r = nd.rect()
+            if not r:
+                continue
+            x0, y0 = max(0, r[0]), max(0, r[1])
+            x1, y1 = min(sw, r[0] + r[2]), min(sh, r[1] + r[3])
+            if x1 <= x0 or y1 <= y0:
+                continue
+            if n >= maxn:
+                more = True
+                break
+            role = nd.role()
+            if not started:
+                lines.append(head)
+                started = True
+            n += 1
+            secret = role == "password text" or "protected" in st
+            value = ""
+            if not secret and role in VALUE_ROLES:
+                try:
+                    value = clean_text(nd.text())
+                except Exception:
+                    value = ""
+            cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+            lines.append('%d. %s "%s"%s (%d,%d %dx%d) click %d,%d%s%s%s' % (
+                n, ROLE_MAP.get(role, "Custom"), clean_text(nd.name()), (' [%s]' % value) if value else "",
+                x0, y0, x1 - x0, y1 - y0, cx, cy,
+                "" if ("enabled" in st or "sensitive" in st) else " disabled",
+                " focused" if "focused" in st else "",
+                " password" if secret else ""))
+        if more:
+            break
+    if more:
+        lines.append("The list stops here: there are more controls. Use a larger limit or depth, or the window filter.")
+    return lines, n, more
+
+
+class Fake(object):
+    """A fake accessible object for --self-test."""
+    reads = 0
+
+    def __init__(self, role, name, rect, states=("showing", "visible", "enabled"), text=None, wid=None):
+        self._role, self._name, self._rect, self._states, self._text = role, name, rect, set(states), text
+        self._wid = wid
+
+    def window_id(self): return self._wid
+
+    def role(self): return self._role
+    def states(self): return self._states
+    def name(self): return self._name
+    def rect(self): return self._rect
+    def has_action(self): return False
+
+    def text(self):
+        Fake.reads += 1
+        return self._text
+
+
+def self_test_windows():
+    S = ("showing", "visible", "enabled")
+    return [("Form", [
+        Fake("frame", "Form", (100, 100, 400, 300), S),
+        Fake("entry", "Name", (200, 120, 200, 30), S + ("focused",), text="Ada"),
+        Fake("password text", "Secret", (200, 160, 200, 30), S, text="hunter2"),
+        Fake("entry", "Token", (200, 200, 200, 30), S + ("protected",), text="abc123"),
+        Fake("check box", "Agree", (200, 240, 100, 24), S),
+        Fake("push button", 'Save "now"', (200, 280, 80, 30), ("showing", "visible")),
+        Fake("push button", "Hidden", (200, 320, 80, 30), ("visible", "enabled")),
+        Fake("label", "Off screen", (5000, 5000, 50, 20), S),
+        Fake("panel", "Empty", (10, 10, 0, 0), S),
+    ], "0123456789abcdef")]
+
+
+def walk_app(app, sink, deadline):
+    """Breadth first below one application; the nodes (real adapters) go to sink; stops at the depth cap or the deadline."""
+    queue = [(app, 0)]
+    qi = 0
+    while qi < len(queue):
+        if time.time() > deadline:
+            return True
+        acc, d = queue[qi]
+        qi += 1
+        sink(acc)
+        if d >= ELEMENTS_DEPTH:
+            continue
+        try:
+            count = acc.childCount
+        except Exception:
+            continue
+        for i in range(min(count, 500)):
+            try:
+                c = acc.getChildAtIndex(i)
+            except Exception:
+                continue
+            if c is not None:
+                queue.append((c, d + 1))
+    return False
+
+
+def make_node(pyatspi):
+    """The adapter class over a real accessible object (pyatspi is passed in so the module loads without it)."""
+    class Node(object):
+        def __init__(self, acc):
+            self.acc = acc
+            self._st = None
+
+        def states(self):
+            if self._st is None:
+                s = set()
+                try:
+                    for x in self.acc.getState().getStates():
+                        nick = str(getattr(x, "value_nick", None) or x).replace("STATE_", "").lower().replace("_", "-")
+                        s.add(nick)
+                except Exception:
+                    pass
+                self._st = s
+            return self._st
+
+        def role(self):
+            try:
+                if self.acc.getRole() == pyatspi.ROLE_PASSWORD_TEXT:
+                    return "password text"
+                return self.acc.getRoleName()
+            except Exception:
+                return ""
+
+        def name(self):
+            try:
+                nm = self.acc.name
+                if nm:
+                    return nm
+                for rel in self.acc.getRelationSet():
+                    if rel.getRelationType() == pyatspi.RELATION_LABELLED_BY and rel.getNTargets() > 0:
+                        return rel.getTarget(0).name or ""
+            except Exception:
+                pass
+            return ""
+
+        def rect(self):
+            try:
+                e = self.acc.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                return (e.x, e.y, e.width, e.height)
+            except Exception:
+                return None
+
+        def text(self):
+            t = self.acc.queryText()
+            return t.getText(0, min(t.characterCount, TEXT_MAX))
+
+        def window_id(self):
+            return window_id(self.acc)
+
+        def has_action(self):
+            try:
+                return self.acc.queryAction().nActions > 0
+            except Exception:
+                return False
+
+        def at(self, x, y):
+            """The child of this object that is at the desktop point, or None (nothing there, or this object itself)."""
+            try:
+                c = self.acc.queryComponent().getAccessibleAtPoint(x, y, pyatspi.DESKTOP_COORDS)
+            except Exception:
+                return None
+            if c is None or c == self.acc:
+                return None
+            return Node(c)
+    return Node
+
+
+# ---------- hit (what is on top at a point) ----------
+
+HIT_DEPTH = 60
+
+
+ACTIONABLE_ROLES = ("push button", "toggle button", "check box", "radio button", "text", "password text", "combo box", "spin button",
+                    "menu item", "list item", "link", "page tab", "tree item", "slider")
+
+
+def find_hit(frames, x, y, screen):
+    """frames: top-level windows (nodes with states() rect() at() role() has_action()). The ACTIVE window must be exactly one and hold the point; then the
+    deepest object at the point, and from it up the parents (never the window itself) the nearest object a click would ACTIVATE: an actionable role, or one
+    with at least one action. -> ("ok", "<its line>\\nin window \\"<title>\\"") or ("error", code) with code unclear | outside-active-window | no-control | nothing."""
+    active = [f for f in frames if "active" in f.states()]
+    if len(active) != 1:
+        return "error", "unclear"
+    top = active[0]
+    r = top.rect()
+    if not r or not (r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]):
+        return "error", "outside-active-window"
+    path = []
+    cur = top
+    for _ in range(HIT_DEPTH):
+        nxt = cur.at(x, y)
+        if nxt is None:
+            break
+        cur = nxt
+        path.append(cur)
+    target = None
+    for nd in reversed(path):
+        try:
+            if nd.role() in ACTIONABLE_ROLES or nd.has_action():
+                target = nd
+                break
+        except Exception:
+            continue
+    if target is None:
+        return "error", "no-control"
+    lines, n, _ = format_elements([("hit", [target])], screen, 1)
+    if n != 1:
+        return "error", "nothing"
+    wid = top.window_id()
+    if not wid:
+        return "error", "unclear"
+    return "ok", lines[1] + '\nin window "%s"%s' % (
+        clean_text(top.name()), window_suffix(wid))
+
+
+def hit_self_test():
+    S = ("showing", "visible", "enabled")
+
+    class HF(Fake):
+        def __init__(self, role, name, rect, states=S, text=None, kids=(), wid=None):
+            Fake.__init__(self, role, name, rect, states, text, wid)
+            self.kids = list(kids)
+
+        def at(self, x, y):
+            for k in reversed(self.kids):
+                r = k.rect()
+                if r and r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]:
+                    return k
+            return None
+
+    Fake.reads = 0
+    label = HF("label", "Save", (210, 285, 40, 20))
+    button = HF("push button", "Save", (200, 280, 80, 30), kids=[label])
+    secret = HF("password text", "Secret", (200, 160, 200, 30), text="hunter2")
+    form = HF("frame", "Form", (100, 100, 400, 300), S + ("active",), kids=[secret, button], wid="a1a1a1a1a1a1a1a1")
+    dialog = HF("dialog", "Confirm", (150, 250, 200, 100), S + ("active",), wid="b2b2b2b2b2b2b2b2")
+    other = HF("frame", "Other", (0, 0, 50, 50), S, wid="c3c3c3c3c3c3c3c3")
+    # a dialog (the active window) over Save, with an icon-only button holding an unnamed image: the click would press the dialog's button
+    icon = HF("image", "", (215, 290, 16, 16))
+    ibtn = HF("push button", "Close", (210, 285, 40, 30), kids=[icon])
+    over = HF("dialog", "Confirm", (150, 250, 200, 100), S + ("active",), kids=[ibtn], wid="d4d4d4d4d4d4d4d4")
+    under = HF("frame", "Form", (100, 100, 400, 300), S, kids=[secret, button], wid="e5e5e5e5e5e5e5e5")
+    # a label that is not part of any control; and a control that is not on the screen
+    plain = HF("frame", "Plain", (0, 0, 300, 300), S + ("active",), kids=[HF("label", "Words", (10, 10, 100, 20))], wid="f6f6f6f6f6f6f6f6")
+    gone = HF("frame", "Gone", (0, 0, 100, 100), S + ("active",), kids=[HF("push button", "X", (0, 0, 10, 10), ("visible",))], wid="0707070707070707")
+    noid = HF("frame", "NoId", (0, 0, 300, 300), S + ("active",), kids=[HF("push button", "Go", (10, 10, 50, 20))])
+    scr = (1600, 1000)
+    res = {
+        "button": find_hit([form, other], 205, 290, scr),
+        "label": find_hit([form], 220, 290, scr),
+        "secret": find_hit([form], 250, 170, scr),
+        "outside": find_hit([form], 20, 20, scr),
+        "none": find_hit([other], 20, 20, scr),
+        "two": find_hit([form, dialog], 220, 290, scr),
+        "nothing": find_hit([gone], 5, 5, scr),
+        "icon": find_hit([under, over], 222, 297, scr),
+        "nocontrol": find_hit([plain], 20, 15, scr),
+        "bare": find_hit([plain], 200, 200, scr),
+        "noid": find_hit([noid], 20, 15, scr),
+    }
+    return res, Fake.reads
+
+
+def cmd_hit(args):
+    if "--self-test" in args:
+        res, reads = hit_self_test()
+        if reads != 0:
+            out({"error": "self-test: a protected field was read (%d reads)" % reads})
+            return 1
+        out({k: list(v) for k, v in res.items()})
+        return 0
+    if len(args) != 2 or not all(re.match(r"^-?\d{1,6}$", a) for a in args):
+        raise Refused("hit needs two whole numbers: x y")
+    x, y = int(args[0]), int(args[1])
+    os.environ.update({k: v for k, v in child_env().items() if k in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "HOME")})
+    os.environ.pop("NO_AT_BRIDGE", None)
+    try:
+        import pyatspi
+    except Exception:
+        out({"error": "no-accessibility", "detail": "The accessibility tools are not installed in this room."})
+        return 3
+    sw, sh = screen_size()
+    Node = make_node(pyatspi)
+    frames = []
+    try:
+        desktop = pyatspi.Registry.getDesktop(0)
+        for i in range(desktop.childCount):
+            app = desktop.getChildAtIndex(i)
+            if app is None:
+                continue
+            try:
+                for j in range(min(app.childCount, 50)):
+                    fr = app.getChildAtIndex(j)
+                    if fr is not None:
+                        frames.append(Node(fr))
+            except Exception:
+                continue
+    except Exception as e:
+        out({"error": "no-accessibility", "detail": "The accessibility bus is not answering (%s)." % str(e)[:100]})
+        return 3
+    kind, val = find_hit(frames, x, y, (sw, sh))
+    if kind != "ok":
+        out({"error": val})
+        return 3
+    sys.stdout.write(val + "\n")
+    return 0
+
+
+def cmd_elements(args):
+    if "--self-test" in args:
+        lines, n, _ = format_elements(self_test_windows(), (1600, 1000), ELEMENTS_DEFAULT)
+        if Fake.reads != 1:  # only the plain entry may be read; the password and the protected entry never
+            out({"error": "self-test: a protected field was read (%d reads)" % Fake.reads})
+            return 1
+        sys.stdout.write("\n".join(lines) + "\n")
+        return 0
+    maxn = ELEMENTS_DEFAULT
+    if "--max" in args:
+        try:
+            maxn = int(args[args.index("--max") + 1])
+        except (IndexError, ValueError):
+            raise Refused("--max needs a whole number")
+        if maxn < 1:
+            raise Refused("--max must be at least 1")
+        maxn = min(maxn, ELEMENTS_CAP)
+    deadline = time.time() + ELEMENTS_SECONDS
+    os.environ.update({k: v for k, v in child_env().items() if k in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "HOME")})
+    os.environ.pop("NO_AT_BRIDGE", None)
+    try:
+        import pyatspi
+    except Exception:
+        out({"error": "no-accessibility", "detail": "The accessibility tools are not installed in this room."})
+        return 3
+    sw, sh = screen_size()
+    Node = make_node(pyatspi)
+
+    try:
+        desktop = pyatspi.Registry.getDesktop(0)
+        apps = [desktop.getChildAtIndex(i) for i in range(desktop.childCount)]
+    except Exception as e:
+        out({"error": "no-accessibility", "detail": "The accessibility bus is not answering (%s)." % str(e)[:100]})
+        return 3
+    windows, seen, cut = [], 0, False
+    for app in apps:
+        if app is None:
+            continue
+        try:
+            if app.childCount == 0:
+                continue
+        except Exception:
+            continue
+        try:
+            frames = [app.getChildAtIndex(i) for i in range(min(app.childCount, 50))]
+        except Exception:
+            continue
+        for fr in frames:
+            if fr is None:
+                continue
+            nodes = []
+            seen += 1
+
+            def sink(a, nodes=nodes):
+                nodes.append(Node(a))
+            if walk_app(fr, sink, deadline):
+                cut = True
+            try:
+                title = fr.name or ""
+            except Exception:
+                title = ""
+            windows.append((title, nodes, window_id(fr)))
+    if not seen:
+        out({"error": "no-accessibility", "detail": "No program in this room shares its controls (a program built with Tk or a game engine does not). Use the screenshot and the screen coordinates."})
+        return 3
+    lines, n, more = format_elements(windows, (sw, sh), maxn)
+    if not n:
+        lines = ["No controls found on the screen."]
+    if cut and not more:
+        lines.append("The list stops here: there are more controls. Use a larger limit or depth, or the window filter.")
+    sys.stdout.write("\n".join(lines) + "\n")
+    return 0
+
+
 def cmd_bridge(args):
     """stdin/stdout <-> 127.0.0.1:<port> (6080 view, 6081 control). Raw bytes both ways; ends when either side closes."""
     import select
@@ -332,7 +798,7 @@ def cmd_bridge(args):
 
 def main(argv):
     if len(argv) < 2:
-        raise Refused("usage: roomctl shot|size|input|app-start|app-stop|app-status|bridge")
+        raise Refused("usage: roomctl shot|size|input|app-start|app-stop|app-status|elements|hit|bridge")
     c = argv[1]
     if c == "shot":
         png = run(["import", "-window", "root", "png:-"], binary=True)
@@ -355,6 +821,10 @@ def main(argv):
         return cmd_app_status()
     if c == "bridge":
         return cmd_bridge(argv[2:])
+    if c == "elements":
+        return cmd_elements(argv[2:])
+    if c == "hit":
+        return cmd_hit(argv[2:])
     raise Refused("unknown command '%s'" % c[:40])
 
 

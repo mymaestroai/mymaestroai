@@ -97,6 +97,8 @@ function makeEnv(opts = {}) {
       if (cmd === 'app-status' && st.appStatus) return st.appStatus();
       if (cmd === 'app-status') return ok(JSON.stringify({ running: st.appRunning, pid: st.appRunning ? 7 : null, windows: st.appRunning ? ['Main'] : [] }));
       if (cmd === 'size') return ok(JSON.stringify({ w: 1600, h: 1000 }));
+      if (cmd === 'elements') return st.elementsAnswer ? st.elementsAnswer(args) : ok('Window "Form":\n1. Button "Save" (10,20 30x40) click 25,40\n');
+      if (cmd === 'hit') return st.hitAnswer ? st.hitAnswer(args) : ok('1. Button "Save" (10,20 30x40) click 25,40\nin window "Form" [w:a1a1a1a1a1a1a1a1]\n');
       if (cmd === 'shot') return { code: 0, stdout: st.shotBytes || PNG, stderr: '' };
       if (cmd === 'input') return ok(JSON.stringify({ ok: true, done: JSON.parse(o.input).length }));
       if (cmd === 'app-start') return ok('{"ok":true,"pid":9}');
@@ -1263,5 +1265,63 @@ test('removal start: a context error at the first lookup keeps the room record a
     const runsBefore = st.calls.filter((c) => c.args[0] === 'run').length;
     await assert.rejects(rooms.ensureRunning('office'), /could not look at/);
     assert.equal(st.calls.filter((c) => c.args[0] === 'run').length, runsBefore);
+  });
+});
+
+test('elements: runs roomctl elements through the label-checked exec by Id; exit 3 is the no-accessibility answer; other failures throw', async () => {
+  await withEnv(async ({ rooms, st }) => {
+    await rooms.create(spec());
+    await assert.rejects(rooms.elements('office'), /not there|running/, 'no container: a plain failure');
+    await rooms.ensureRunning('office');
+    const r = await rooms.elements('office');
+    assert.deepEqual(r, { ok: true, text: 'Window "Form":\n1. Button "Save" (10,20 30x40) click 25,40' });
+    const cid = st.ctrs.get('mm-room-tag1-office').id;
+    const execs = () => st.calls.filter((c) => c.args[0] === 'exec').map((c) => c.args);
+    assert.deepEqual(execs().pop(), ['exec', cid, 'roomctl', 'elements']);
+    const ei = st.calls.map((c) => c.args[0]).lastIndexOf('exec');
+    assert.deepEqual(st.calls[ei - 1].args.slice(0, 4), ['inspect', '--type', 'container', '--format'], 'the labels are looked at right before the exec');
+    await rooms.elements('office', { max: 50 });
+    assert.deepEqual(execs().pop(), ['exec', cid, 'roomctl', 'elements', '--max', '50']);
+    await assert.rejects(rooms.elements('office', { max: 0 }), (e) => e.code === 'EBAD');
+    await assert.rejects(rooms.elements('office', { max: 1501 }), (e) => e.code === 'EBAD');
+    st.elementsAnswer = () => ({ code: 3, stdout: Buffer.from('{"error":"no-accessibility","detail":"Nothing shares its controls."}\n'), stderr: '' });
+    assert.deepEqual(await rooms.elements('office'), { ok: false, reason: 'no-accessibility', detail: 'Nothing shares its controls.' });
+    st.elementsAnswer = () => ({ code: 1, stdout: Buffer.from('{"error":"the bus is down"}'), stderr: '' });
+    await assert.rejects(rooms.elements('office'), /the bus is down/);
+    st.elementsAnswer = () => ({ code: 3, stdout: Buffer.from('not json'), stderr: 'x' });
+    await assert.rejects(rooms.elements('office'), /./, 'exit 3 without the known answer is a failure, not no-accessibility');
+  });
+});
+
+test('hit: runs roomctl hit X Y through the label-checked exec by Id; exit 3 JSON is a plain not-ok answer; other failures throw; bad points are refused before any exec', async () => {
+  await withEnv(async ({ rooms, st }) => {
+    await rooms.create(spec());
+    await rooms.ensureRunning('office');
+    const cid = st.ctrs.get('mm-room-tag1-office').id;
+    const execs = () => st.calls.filter((c) => c.args[0] === 'exec').map((c) => c.args);
+    assert.deepEqual(await rooms.hit('office', 25, 40), { ok: true, line: '1. Button "Save" (10,20 30x40) click 25,40\nin window "Form" [w:a1a1a1a1a1a1a1a1]' });
+    assert.deepEqual(execs().pop(), ['exec', cid, 'roomctl', 'hit', '25', '40']);
+    const ei = st.calls.map((c) => c.args[0]).lastIndexOf('exec');
+    assert.deepEqual(st.calls[ei - 1].args.slice(0, 4), ['inspect', '--type', 'container', '--format'], 'the labels are looked at right before the exec');
+    const n = execs().length;
+    await assert.rejects(rooms.hit('office', -1, 4), (e) => e.code === 'EBAD');
+    await assert.rejects(rooms.hit('office', 1.5, 4), (e) => e.code === 'EBAD');
+    await assert.rejects(rooms.hit('office', '5', 4), (e) => e.code === 'EBAD');
+    assert.strictEqual(execs().length, n, 'nothing was run');
+    for (const reason of ['unclear', 'outside-active-window', 'nothing']) {
+      st.hitAnswer = () => ({ code: 3, stdout: Buffer.from(`{"error":"${reason}"}\n`), stderr: '' });
+      assert.deepEqual(await rooms.hit('office', 5, 5), { ok: false, reason });
+    }
+    st.hitAnswer = () => ({ code: 1, stdout: Buffer.from('{"error":"the bus is down"}'), stderr: '' });
+    await assert.rejects(rooms.hit('office', 5, 5), /the bus is down/);
+    st.hitAnswer = () => ({ code: 3, stdout: Buffer.from('not json'), stderr: 'x' });
+    await assert.rejects(rooms.hit('office', 5, 5), /./);
+    st.hitAnswer = () => ({ code: 0, stdout: Buffer.from('1. A "a" (1,1 2x2)\n2. B "b" (1,1 2x2)\n'), stderr: '' });
+    assert.deepEqual(await rooms.hit('office', 5, 5), { ok: false, reason: 'unclear' }, 'more than one line is not an answer');
+    for (const bad of ['1. Button "Save" (10,20 30x40) click 25,40\n', '1. Button "Save" (10,20 30x40) click 25,40\nin window "Form"\n',
+      '1. Button "Save" (10,20 30x40) click 25,40\nin window "Form" [w:A1A1A1A1A1A1A1A1]\n', '1. Button "Save" (10,20 30x40) click 25,40\nin window "Form" [w:a1a1]\n']) {
+      st.hitAnswer = () => ({ code: 0, stdout: Buffer.from(bad), stderr: '' });
+      assert.deepEqual(await rooms.hit('office', 5, 5), { ok: false, reason: 'unclear' }, 'an answer without the window id is not an answer: ' + JSON.stringify(bad));
+    }
   });
 });

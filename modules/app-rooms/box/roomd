@@ -30,6 +30,17 @@ while ! xdpyinfo -display :1 >/dev/null 2>&1; do
   sleep 0.1
 done
 
+# The uid the room runs as has no name in /etc/passwd (read only image): give the bus programs one with nss_wrapper.
+NSSW=""
+for C in /usr/lib/x86_64-linux-gnu/libnss_wrapper.so /usr/lib/aarch64-linux-gnu/libnss_wrapper.so /usr/lib/libnss_wrapper.so; do
+  [ -f "$C" ] && NSSW="$C" && break
+done
+if [ -n "$NSSW" ]; then
+  printf 'room:x:%s:%s:room:%s:/bin/sh\n' "$(id -u)" "$(id -g)" "$HOME" >/tmp/passwd.room
+  printf 'room:x:%s:\n' "$(id -g)" >/tmp/group.room
+  export LD_PRELOAD="$NSSW" NSS_WRAPPER_PASSWD=/tmp/passwd.room NSS_WRAPPER_GROUP=/tmp/group.room
+fi
+
 # One session bus for the room (the accessibility bus hangs off it). Its address goes to a file roomctl reads.
 : >/tmp/room.env
 if command -v dbus-launch >/dev/null 2>&1; then
@@ -40,6 +51,21 @@ if command -v dbus-launch >/dev/null 2>&1; then
     printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >/tmp/room.env
   fi
 fi
+
+# The accessibility bus (AT-SPI) on that session bus, and the variables an app needs to use it. roomctl app-start passes them to the app.
+# NO_AT_BRIDGE is never set (a value of 1 would switch the bridge off).
+unset NO_AT_BRIDGE
+for L in /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher /usr/lib/at-spi2/at-spi-bus-launcher; do
+  if [ -x "$L" ]; then
+    "$L" --launch-immediately >/tmp/atspi.log 2>&1 &
+    break
+  fi
+done
+{
+  printf 'QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1\n'
+  printf 'QT_ACCESSIBILITY=1\n'
+  printf 'GTK_MODULES=gail:atk-bridge\n'
+} >>/tmp/room.env
 
 openbox >/tmp/openbox.log 2>&1 &
 

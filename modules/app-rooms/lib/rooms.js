@@ -897,6 +897,45 @@ function createRooms({
     return jsonResult(r, 'input');
   }
 
+  /** The controls of the room's program, from `roomctl elements [--max N]` (the same checked exec by container Id as every other call).
+   *  -> { ok: true, text } (the list, one line a control, as hands.parseElementsText reads it) or { ok: false, reason: 'no-accessibility', detail }
+   *  when the program shares nothing (roomctl exit 3). Any other failure throws. */
+  async function elements(id, { max } = {}) {
+    readRoom(id);
+    if (max !== undefined && (!Number.isInteger(max) || max < 1 || max > 1500)) throw fail('max must be a whole number from 1 to 1500.', 'EBAD');
+    const r = await exec(id, ['elements', ...(max !== undefined ? ['--max', String(max)] : [])], { timeout: 30000, maxBuffer: 2 * 1024 * 1024 });
+    const json = () => { try { return JSON.parse(txt(r && r.stdout).trim()); } catch { return null; } };
+    if (r && r.code === 3) {
+      const j = json();
+      if (j && typeof j === 'object' && j.error === 'no-accessibility') return { ok: false, reason: 'no-accessibility', detail: String(j.detail == null ? '' : j.detail).slice(0, 300) };
+    }
+    if (!r || r.code) { const j = json(); throw new Error((j && j.error) || txt(r && r.stderr).trim().slice(0, 300) || 'elements failed'); }
+    return { ok: true, text: txt(r.stdout).replace(/\s+$/, '') };
+  }
+
+  /** What is on top at a screen point of the room, from `roomctl hit X Y` (the same checked exec by container Id): the deepest control at the point inside
+   *  the one active window, then up to the control a click there would activate, as one line in the elements format and a second line `in window "title"`
+   *  (both in `line`). -> { ok: true, line } or { ok: false, reason } (reason: unclear, outside-active-window, no-control, nothing, no-accessibility). Any other failure throws. */
+  async function hit(id, x, y) {
+    readRoom(id);
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 99999 || y > 99999) throw fail('x and y must be whole numbers of the screen.', 'EBAD');
+    const r = await exec(id, ['hit', String(x), String(y)], { timeout: 20000, maxBuffer: 64 * 1024 });
+    const json = () => { try { return JSON.parse(txt(r && r.stdout).trim()); } catch { return null; } };
+    if (r && r.code === 3) {
+      const j = json();
+      if (j && typeof j === 'object' && typeof j.error === 'string') return { ok: false, reason: j.error.slice(0, 40) };
+    }
+    if (!r || r.code) { const j = json(); throw new Error((j && j.error) || txt(r && r.stderr).trim().slice(0, 300) || 'hit failed'); }
+    const line = txt(r.stdout).replace(/\s+$/, '');
+    // the control line, then (as `in window "..."`) the active window; the caller reads both
+    const parts = line.split('\n');
+    if (!line || parts.length !== 2 ||
+        !/^in window "[^"\n]*" \[w:[0-9a-f]{16}\]$/.test(parts[1])) {
+      return { ok: false, reason: 'unclear' };
+    }
+    return { ok: true, line };
+  }
+
   // ── files ──
   function checkDestDir(dir) {
     if (typeof dir !== 'string' || !path.isAbsolute(dir) || /[\0\r\n]/.test(dir)) throw new Error('The target folder must be an absolute path.');
@@ -1127,7 +1166,7 @@ function createRooms({
   }
 
   return {
-    list, removedIds, folderExists, create, update, remove, install, ensureRunning, startApp, stopApp, status, shot, input, put, outList, bridge,
+    list, removedIds, folderExists, create, update, remove, install, ensureRunning, startApp, stopApp, status, shot, input, elements, hit, put, outList, bridge,
     /** get(id) -> the room; get(id, name, destDirAbs) -> copies out/<name> into destDirAbs. */
     get: (id, name, destDirAbs, opt) => (name === undefined && destDirAbs === undefined ? getRoom(id) : get_(id, name, destDirAbs, opt)), getFile: get_, sweep, ensureSwept, ensureImage,
     // exact argv, for tests and for the module's own checks

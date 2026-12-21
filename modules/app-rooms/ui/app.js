@@ -31,6 +31,18 @@
   }
   function networkText(r) { return (r.allow && r.allow.length) ? r.allow.join(', ') : 'No network'; }
 
+  // What the two action buttons look like for a room's state text. The blue primary goes to the one live choice:
+  // Start while the program is not running, Stop while it runs; when the state is Unknown both are plain and live.
+  function actionButtons(stateText) {
+    var running = stateText === 'Program running', idle = stateText === 'Running' || stateText === 'Stopped';
+    // Start takes the blue primary only when the program is not running (Running or Stopped); while it runs or the state is Unknown the button stays plain.
+    return {
+      start: { cls: idle ? 'primary' : '', off: running, enabled: !running },
+      stop: { cls: '', off: idle, enabled: !idle }
+    };
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = { actionButtons: actionButtons }; // For node:test; the page loads the script without it.
+
   // One small form inside a folded section: a field, its help line and a button.
   function section(title, build) {
     var d = el('details', 'more'); d.appendChild(el('summary', '', title));
@@ -60,17 +72,17 @@
     var row = el('div', 'actions');
     var watch = el('a', 'button', 'Watch'); watch.href = 'view.html?room=' + encodeURIComponent(r.id); watch.title = 'See the room\u2019s screen live';
     row.appendChild(watch);
-    // The buttons follow the state: Start is off while the program runs, Stop is off while it does not; when the state is Unknown both are on.
-    var programUp = s.text === 'Program running', programDown = s.text === 'Running' || s.text === 'Stopped';
-    var startBtn = btn('Start program', 'primary', function () {
+    // The buttons follow the state: the blue primary marks the one live choice (Start while the program is not running, Stop while it runs); while the state is Unknown both are plain and on.
+    var acts = actionButtons(s.text);
+    var startBtn = btn('Start program', acts.start.cls, function () {
       say('Starting the program\u2026');
       return call('start_app', { id: r.id }).then(function (x) { say(x.message); return refresh(); }).catch(fail);
     });
-    var stopBtn = btn('Stop program', '', function () {
+    var stopBtn = btn('Stop program', acts.stop.cls, function () {
       return call('stop_app', { id: r.id }).then(function (x) { say(x.message); return refresh(); }).catch(fail);
     });
-    startBtn.setAttribute('data-off', programUp ? '1' : ''); startBtn.disabled = programUp;
-    stopBtn.setAttribute('data-off', programDown ? '1' : ''); stopBtn.disabled = programDown;
+    startBtn.setAttribute('data-off', acts.start.off ? '1' : ''); startBtn.disabled = !acts.start.enabled;
+    stopBtn.setAttribute('data-off', acts.stop.off ? '1' : ''); stopBtn.disabled = !acts.stop.enabled;
     row.appendChild(startBtn);
     row.appendChild(stopBtn);
     c.appendChild(row);
