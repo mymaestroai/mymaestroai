@@ -1232,6 +1232,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const f = run.focus;
     if (!run.elShot || run.elAt !== run.acts || !f || typeof f !== 'object' || f.p === true || typeof f.v !== 'string' || typeof f.id !== 'string' || !f.id) throw fail(CLICK_READ, ' (refused)');
     if (run.unresolved && run.pending && f.id !== run.pending.id) throw fail(NO_FIELD, ' (refused)');
+    if (run.unresolved && run.pending && normNl(text) !== run.pending.typed) throw fail('Retype the original field text or finish unverified.', ' (refused)');
     return { id: f.id, before: run.unresolved ? null : normNl(f.v), typed: normNl(text), awaiting: true };
   }
   // The typing happened: the record waits for the read-back, and an older verified record of that field is no longer true.
@@ -1294,6 +1295,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
         if (run.pending.awaiting) throw fail(READ_BACK, ' (refused)');
         if (name !== 'hands_key' && name !== 'hands_type') throw fail(UNRESOLVED, ' (refused)');
       }
+      if (run.unresolved && name === 'hands_key' && String(args.keys).trim().toLowerCase() !== 'ctrl+a') throw fail(UNRESOLVED, ' (refused)');
       const res = await handsAction(run, name, args, entry, fail);
       if (res && res.stuck) { entry.outcome = ' (no change: stuck)'; run.errors += 1; throw Object.assign(new ToolError(res.stuck), { handsStuck: true }); }
       return res && res.out !== undefined ? res.out : res;
@@ -1413,9 +1415,9 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       entry.text = `type ${typeof a.text === 'string' ? H.typedText(a.text) : ''}`.trim();
       const target = typeTarget(run, a.text, fail);
       run.acts += 1;
-      await toolType({ ...ref, text: a.text }, who, call, deadline);
       run.typed.push({ text: String(a.text), at: run.acts });
-      typedInto(run, target);
+      typedInto(run, target);   // recorded before sending: a send that fails half-way still needs a read-back
+      await toolType({ ...ref, text: a.text }, who, call, deadline);
       run.sinceObs += 1;
       return { out: new Rich([{ type: 'text', text: `Typed ${a.text.length} characters.` }]) };
     }
@@ -1462,9 +1464,9 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       const placed = steps.some((s) => s && s.do === 'scroll' && s.x !== undefined);
       if (placed && !run.shot) throw new ToolError('Take a picture first with hands_look; x and y are pixels in it.');
       run.acts += 1;
+      if (target) { run.typed.push({ text: String(steps[typeAt[0]].text), at: run.acts }); typedInto(run, target); }
       const r = await toolBatch({ ...ref, steps, screenshot: true, maxWidth: H.SHOT_WIDTH, ...(placed ? { shot: run.shot.id } : {}) }, who, call, deadline);
       run.sinceObs += 1;
-      if (target) { run.typed.push({ text: String(steps[typeAt[0]].text), at: run.acts }); typedInto(run, target); }
       let res, img = null;
       if (r instanceof Rich) { res = JSON.parse(r.content[0].text); img = r.content[1]; } else res = r;
       if (res.shot && res.width) run.shot = { id: res.shot, width: res.width, height: res.height, at: now() };

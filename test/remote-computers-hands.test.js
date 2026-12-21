@@ -1187,3 +1187,54 @@ test('hands_batch: a type step is the only step but for waits and a ctrl+a befor
   assert.strictEqual(r.status, 'done');
   assert.strictEqual(t.runs().length, 1, 'refused batches ran nothing');
 });
+
+test('read-back: during an open mismatch only ctrl+a is a key and a retype must be the original text', async () => {
+  const t = setup();
+  let enter, ctrl, other, same;
+  t.script = async (call) => {
+    t.screen.focus = F('');
+    await call('hands_elements'); await call('hands_type', { text: 'Paris' });
+    t.screen.focus = F('Parix'); await call('hands_elements');
+    enter = await call('hands_key', { keys: 'enter' });
+    ctrl = await call('hands_key', { keys: ' Ctrl+A ' });
+    await call('hands_elements');
+    other = await call('hands_type', { text: 'Rome' });
+    same = await call('hands_type', { text: 'Paris' });
+    t.screen.focus = F('Paris'); await call('hands_elements');
+  };
+  const r = await t.do();
+  assert.strictEqual(enter.isError, true);
+  assert.match(t.text(enter), /must be fixed first/);
+  assert.notStrictEqual(ctrl.isError, true);
+  assert.strictEqual(other.isError, true);
+  assert.strictEqual(t.text(other), 'Retype the original field text or finish unverified.');
+  assert.notStrictEqual(same.isError, true);
+  assert.notStrictEqual(r.status, 'stuck');
+});
+
+test('read-back: a type call that fails after dispatch still needs a read-back and drops the field\'s verified record', async () => {
+  const t = setup();
+  let bad, done, k = 0;
+  t.handlers.runcommands = async (fields) => {
+    const cmds = String(fields.cmds);
+    if (cmds.includes('MMUIAS')) return { result: answer(t.screen.els, `W${k}`, t.screen.focus) };
+    if (t.failType) throw new MeshError('The keyboard stopped half-way.', 'EMESH');
+    t.frame.n++;
+    return { result: 'MMOK\r\n' };
+  };
+  t.script = async (call) => {
+    t.screen.focus = F('');
+    await call('hands_elements'); await call('hands_type', { text: 'Paris' });
+    t.screen.focus = F('Paris'); await call('hands_elements');      // verified
+    k++; t.screen.focus = F('Paris');
+    await call('hands_elements');
+    t.failType = true;
+    bad = await call('hands_type', { text: 'Lyon' });
+    t.failType = false;
+    done = await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do({ goal: 'Set the name to "Paris".' });
+  assert.strictEqual(bad.isError, true);
+  assert.strictEqual(r.status, 'unverified');
+  assert.match(r.summary, /not read back|Paris/);
+});
