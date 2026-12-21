@@ -385,3 +385,92 @@ test('board_members: ok at first but card at save is left out with the retry lin
   assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana', 'cy']);
   assert.match(t, /Not added, because something about this agent changed[^]*: bo\. Try again\./);
 });
+
+test('board_members: an agent deleted and made again between the card and the save is not added, though its name was approved', async () => {
+  let gen = 1;
+  const real = TB.createBoards;
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'board-tools-remake-'));
+  const st = real({ dir, whoIs: (n) => (world[n] ? { identity: `id-${n}-${n === 'cy' ? gen : 1}`, pool: world[n].owner || null } : null) });
+  const board = st.create({ name: 'Remake', purpose: 'x', members: ['lead', 'ana'], createdBy: 'lead', owner: null }).board;
+  const d = { ...deps, store: st, ask: async (card) => { cards.push(card); gen = 2; return 'Add them'; } };
+  const t = await call('board_members', 'lead', { board: board.id, add: ['cy'], reason: 'r' }, d);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(st.listFor('lead')[0].members, ['lead', 'ana']);
+  assert.match(t, /Not added, because something about this agent changed while this was being arranged: cy\. Try again\./);
+});
+
+test('board_create: a re-made agent (identity changed while the card was open) is not added even though its name was approved', async () => {
+  let gen = 1;
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'board-tools-remake2-'));
+  const st = TB.createBoards({ dir, whoIs: (n) => (world[n] ? { identity: `id-${n}-${n === 'cy' ? gen : 1}`, pool: null } : null) });
+  const d = { ...deps, store: st, ask: async (card) => { cards.push(card); gen = 2; return 'Add them'; } };
+  const t = await call('board_create', 'lead', { name: 'Remade2', purpose: 'x', members: ['cy'], reason: 'r' }, d);
+  assert.deepEqual(st.listFor('lead')[0].members, ['lead']);
+  assert.match(t, /something about this agent changed[^]*: cy\. Try again\./);
+});
+
+test('board_members: a pool or crossing that changed between the card and the save is not added although approved', async () => {
+  const b = mkBoard(['lead', 'ana']);
+  // same rule, but a different crossing (the reason now names someone else)
+  let who = 'one';
+  deps.memberCheck = async (c, n) => (n === 'cy' ? { verdict: 'card', rule: 4, outsiders: [who], reason: `cy would reach ${who}`, recommend: 'no' } : { verdict: 'ok' });
+  deps.ask = async (card) => { cards.push(card); who = 'two'; return 'Add them'; };
+  let t = await call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' });
+  assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana']);
+  assert.match(t, /something about this agent changed[^]*: cy\. Try again\./);
+  // the pool shown on the card is not the pool at save time (ctx lookup), same verdict
+  let pool = null;
+  deps.ctx = () => ({ ...ctxOf(), ownerOf: () => pool });
+  deps.memberCheck = async (c, n) => (n === 'cy' ? { verdict: 'card', rule: 6, reason: 'outside', recommend: 'yes' } : { verdict: 'ok' });
+  deps.ask = async (card) => { cards.push(card); pool = 'u-other'; return 'Add them'; };
+  t = await call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' });
+  assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana']);
+  assert.match(t, /: cy\. Try again\./);
+  // an unchanged approval is still honoured
+  pool = null;
+  deps.ask = async (card) => { cards.push(card); return 'Add them'; };
+  t = await call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' });
+  assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana', 'cy']);
+});
+
+test('board_members: two concurrent additions that together need a card: the second is not added silently', async () => {
+  const b = mkBoard(['lead', 'ana']);
+  let asked = 0;
+  deps.ctx = async () => { await new Promise((r) => setImmediate(r)); return ctxOf(); };
+  // dr only needs a card when cy is already there
+  deps.memberCheck = async (c, n, x, existing) => (n === 'dr' && existing.includes('cy') ? { verdict: 'card', rule: 4, reason: 'dr with cy', recommend: 'no' } : { verdict: 'ok' });
+  deps.ask = async (card) => { asked += 1; cards.push(card); return 'Add them'; };
+  const [t1, t2] = await Promise.all([
+    call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' }),
+    call('board_members', 'lead', { board: b.id, add: ['dr'], reason: 'r' }),
+  ]);
+  assert.match(t1, /Added to board [^]*cy/);
+  assert.match(t2, /The board changed while this was being arranged; please try again\./);
+  assert.equal(asked, 0, 'no card was raised silently');
+  assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana', 'cy']);
+});
+
+test('board_members: two concurrent additions that do not conflict both land (the second re-runs once)', async () => {
+  const b = mkBoard(['lead']);
+  deps.ctx = async () => { await new Promise((r) => setImmediate(r)); return ctxOf(); };
+  const [t1, t2] = await Promise.all([
+    call('board_members', 'lead', { board: b.id, add: ['bo'] }),
+    call('board_members', 'lead', { board: b.id, add: ['ana'] }),
+  ]);
+  assert.match(t1, /Added to board/);
+  assert.match(t2, /Added to board/);
+  assert.deepEqual(store.listFor('lead')[0].members.sort(), ['ana', 'bo', 'lead']);
+});
+
+test('board_members: a stale same-name entry is not "already on board" and can be re-added', async () => {
+  let gen = 1;
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'board-tools-stale-'));
+  const st = TB.createBoards({ dir, whoIs: (n) => (world[n] ? { identity: `id-${n}-${n === 'ana' ? gen : 1}`, pool: null } : null) });
+  const board = st.create({ name: 'Stale', purpose: 'x', members: ['lead', 'ana'], createdBy: 'lead', owner: null }).board;
+  gen = 2;   // ana was deleted and made again: the stored entry is stale
+  assert.deepEqual(st.listFor('ana'), []);
+  const t = await call('board_members', 'lead', { board: board.id, add: ['ana'] }, { ...deps, store: st });
+  assert.doesNotMatch(t, /already on board/);
+  assert.match(t, /Added to board/);
+  assert.equal(st.listFor('ana').length, 1);
+});

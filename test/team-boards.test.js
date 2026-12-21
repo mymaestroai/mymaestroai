@@ -511,3 +511,64 @@ test('crash: archive written, live not yet replaced, then the next post: no dupl
   again.post(b.id, { author: 'agent-a', title: 'n502', body: 'x' });
   assert.deepEqual(fs.readFileSync(arch, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l).seq), [1, 2]);
 });
+
+test('writeAtomicText: a short write is finished, the file is replaced whole', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-boards-test-'));
+  const file = path.join(dir, 'a.json');
+  fs.writeFileSync(file, 'old');
+  const fake = { ...fs, writeSync: (fd, buf, off, len) => fs.writeSync(fd, buf, off, Math.min(3, len)) };
+  tb.writeAtomicText(file, 'a longer new text', fake);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'a longer new text');
+  assert.deepEqual(fs.readdirSync(dir), ['a.json']);
+});
+
+test('writeAtomicText: a write that stops (0 bytes) or an fsync error leaves the old file, removes the temp file and throws', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-boards-test-'));
+  const file = path.join(dir, 'a.json');
+  fs.writeFileSync(file, 'old');
+  let renamed = false;
+  const stuck = { ...fs, writeSync: (fd, buf, off, len) => (off === 0 ? fs.writeSync(fd, buf, off, 2) : 0), renameSync: (...a) => { renamed = true; return fs.renameSync(...a); } };
+  assert.throws(() => tb.writeAtomicText(file, 'new text here', stuck), /short write/);
+  const noSync = { ...fs, fsyncSync: () => { throw new Error('disk full'); }, renameSync: (...a) => { renamed = true; return fs.renameSync(...a); } };
+  assert.throws(() => tb.writeAtomicText(file, 'new text here', noSync), /disk full/);
+  assert.equal(renamed, false);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'old');
+  assert.deepEqual(fs.readdirSync(dir), ['a.json']);
+});
+
+test('a store whose disk fails reports an error and keeps the old boards.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'team-boards-test-'));
+  let fail = false;
+  const fake = { ...fs, fsyncSync: (fd) => { if (fail) throw new Error('disk full'); return fs.fsyncSync(fd); } };
+  const s = tb.createBoards({ dir, whoIs: people().whoIs, fs: fake });
+  assert.equal(s.create({ name: 'Keep', purpose: 'p', members: ['agent-b'], createdBy: 'agent-a', owner: null }).ok, true);
+  const before = fs.readFileSync(path.join(dir, 'boards.json'), 'utf8');
+  fail = true;
+  assert.throws(() => s.create({ name: 'Lost', purpose: 'p', members: [], createdBy: 'agent-a', owner: null }), /disk full/);
+  assert.equal(fs.readFileSync(path.join(dir, 'boards.json'), 'utf8'), before);
+  assert.ok(!fs.readdirSync(dir).some((f) => f.endsWith('.tmp')));
+});
+
+test('membership revision: every member change raises it; addMembers with a stale expectRev answers changed and adds nothing', () => {
+  const { store } = fresh();
+  const b = mk(store);
+  assert.equal(store.membership(b.id).rev, 0);
+  assert.deepEqual(store.addMembers(b.id, ['agent-c'], { by: 'agent-a', expectRev: 0 }).added, ['agent-c']);
+  assert.equal(store.membership(b.id).rev, 1);
+  const r = store.addMembers(b.id, ['agent-d'], { by: 'agent-a', expectRev: 0 });
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'changed');
+  assert.deepEqual(store.membersOf(b.id), ['agent-a', 'agent-b', 'agent-c']);
+  assert.equal(store.removeMember(b.id, 'agent-c', { by: 'agent-a' }).ok, true);
+  assert.equal(store.membership(b.id).rev, 2);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(store.dir, 'boards.json'), 'utf8')).boards[0].rev, 2);
+});
+
+test('a stale same-name entry is replaced when the agent is added again', () => {
+  const { store, who } = fresh();
+  const b = mk(store);
+  who.remake('agent-b');
+  assert.deepEqual(store.listFor('agent-b'), []);
+  assert.deepEqual(store.addMembers(b.id, ['agent-b'], { by: 'agent-a' }).added, ['agent-b']);
+  assert.equal(store.listFor('agent-b').length, 1);
+});
