@@ -603,3 +603,44 @@ test('save flow: the adding agent removed from the board while the owner card is
   assert.match(t, CHANGED_RE);
   assert.deepEqual(store.membership(b.id).members.map((m) => m.name), ['ana']);
 });
+
+test('protected team: a board mixing a medical agent with an outsider needs the owner card whoever creates it (insider or outsider creator); the card recommends Leave them out', async () => {
+  const agents = { ...AGENTS, nurse: { team: 'medical', boss: 'dr' } };   // same protected team and same reporting line as dr
+  deps.ctx = ctxOf(agents);
+  world.nurse = agents.nurse;
+
+  // 1. Insider creator: dr (medical) tries to add the outsider lead.
+  answer = 'Leave them out';
+  cards.length = 0;
+  await call('board_create', 'dr', { name: 'Clinic plus shop', purpose: 'x', members: ['lead'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.ok(cards[0].recommend && cards[0].recommend.choice === 'Leave them out');
+  const b1 = store.listFor('dr').find((b) => b.name === 'Clinic plus shop');
+  assert.ok(!b1 || !b1.members.includes('lead'));
+  assert.equal(store.listFor('lead').some((b) => b.name === 'Clinic plus shop'), false);
+
+  // 1b. Same creator adding only an insider: no card needed.
+  cards.length = 0;
+  await call('board_create', 'dr', { name: 'Clinic only', purpose: 'x', members: ['nurse'], reason: 'r' });
+  assert.equal(cards.length, 0);
+  const clinicOnly = store.listFor('nurse').find((b) => b.name === 'Clinic only');
+  assert.ok(clinicOnly, 'board exists for nurse');
+  assert.ok(clinicOnly.members.includes('dr') && clinicOnly.members.includes('nurse'));
+
+  // 1c. Insider adding an outsider to an existing insider-only board.
+  const b2 = mkBoard(['dr', 'nurse'], 'dr', 'Ward');
+  cards.length = 0;
+  answer = 'Leave them out';
+  await call('board_members', 'dr', { board: b2.id, add: ['lead'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].recommend.choice, 'Leave them out');
+  assert.deepEqual(store.listFor('dr').find((b) => b.id === b2.id).members, ['dr', 'nurse']);
+
+  // 2. Outsider creator: lead tries to add the medical agent dr.
+  cards.length = 0;
+  answer = 'Leave them out';
+  await call('board_create', 'lead', { name: 'Shop plus clinic', purpose: 'x', members: ['dr'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].recommend.choice, 'Leave them out');
+  assert.equal(store.listFor('dr').some((b) => b.name === 'Shop plus clinic'), false);
+});
