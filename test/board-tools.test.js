@@ -644,3 +644,29 @@ test('protected team: a board mixing a medical agent with an outsider needs the 
   assert.equal(cards[0].recommend.choice, 'Leave them out');
   assert.equal(store.listFor('dr').some((b) => b.name === 'Shop plus clinic'), false);
 });
+
+test('kept medical agent: a board mixing it with a non-kept medical agent needs the owner card in every direction', async () => {
+  const agents = { ...AGENTS, drk: { team: 'medical', kept: true, boss: 'dr' } };
+  deps.ctx = ctxOf(agents);
+  world.drk = agents.drk;
+  answer = 'Leave them out';
+
+  cards.length = 0;
+  await call('board_create', 'drk', { name: 'K1', purpose: 'x', members: ['dr'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].recommend.choice, 'Leave them out');
+  assert.equal(store.listFor('dr').some((b) => b.name === 'K1'), false);
+
+  cards.length = 0;
+  await call('board_create', 'dr', { name: 'K2', purpose: 'x', members: ['drk'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].recommend.choice, 'Leave them out');
+  assert.equal(store.listFor('drk').some((b) => b.name === 'K2'), false);
+
+  cards.length = 0;
+  const k3 = store.create({ name: 'K3', purpose: 'p', members: ['dr'], createdBy: 'dr', owner: null }).board;
+  await call('board_members', 'dr', { board: k3.id, add: ['drk'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].recommend.choice, 'Leave them out');
+  assert.deepEqual(store.listFor('dr').find((x) => x.id === k3.id).members, ['dr']);
+});

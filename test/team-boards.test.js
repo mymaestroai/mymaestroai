@@ -572,3 +572,41 @@ test('a stale same-name entry is replaced when the agent is added again', () => 
   assert.deepEqual(store.addMembers(b.id, ['agent-b'], { by: 'agent-a' }).added, ['agent-b']);
   assert.equal(store.listFor('agent-b').length, 1);
 });
+
+// ── kept wall and team wall are separate ──
+test('memberCheck: a kept medical agent and a non-kept medical agent need a card (the kept wall is not skipped for team members)', () => {
+  const ctx = ctxOf({ protectedTeamOf: (n) => (n.startsWith('med') ? 'medical' : null), keptOnBox: (n) => n.endsWith('-k') });
+  const r = tb.memberCheck('med-1-k', 'med-2', ctx);
+  assert.equal(r.verdict, 'card');
+  assert.equal(r.rule, 4);
+  assert.equal(r.recommend, 'no');
+  assert.match(r.reason, /med-1-k/);   // the candidate med-2 would read the kept agent's notes
+  assert.ok(!/not in that team/.test(r.reason));
+  const back = tb.memberCheck('med-2', 'med-1-k', ctx);
+  assert.equal(back.verdict, 'card');
+  assert.equal(back.rule, 4);
+  assert.equal(back.recommend, 'no');
+  assert.match(back.reason, /kept on this computer only, and med-2 is not/);
+  assert.ok(!/not in that team/.test(back.reason));
+  assert.equal(tb.memberCheck('med-1-k', 'med-2-k', ctx).verdict, 'ok');
+  const out = tb.memberCheck('pat', 'med-1-k', ctx);
+  assert.equal(out.verdict, 'card');
+  assert.match(out.reason, /pat is not in that team/);
+  assert.ok(!/kept on this computer only/.test(out.reason));
+  assert.equal(tb.memberCheck('med-1-k', 'pat', ctx).verdict, 'card');
+  assert.equal(tb.memberCheck('med-2', 'med-3', ctx, ['med-2', 'med-1-k']).verdict, 'card');
+});
+
+test('memberCheck: a kept non-team agent next to a protected non-kept agent needs a card both ways', () => {
+  const ctx2 = ctxOf({ protectedTeamOf: (n) => (n.startsWith('med') ? 'medical' : null), keptOnBox: (n) => n === 'box-1' });
+  assert.equal(tb.memberCheck('box-1', 'med-2', ctx2).verdict, 'card');
+  assert.equal(tb.memberCheck('med-2', 'box-1', ctx2).verdict, 'card');
+});
+
+test('ownerCreateCheck: a kept medical agent next to a non-kept medical agent warns', () => {
+  const ctx = ctxOf({ protectedTeamOf: (n) => (n.startsWith('med') ? 'medical' : null), keptOnBox: (n) => n.endsWith('-k') });
+  const r = tb.ownerCreateCheck('med-2', ['med-1-k'], ctx);
+  assert.equal(r.verdict, 'ok');
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /med-1-k's notes on this board can be read by med-2/);
+});
