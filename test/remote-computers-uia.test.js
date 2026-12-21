@@ -576,9 +576,14 @@ test('uia script: the focused control is read once, its full text is printed as 
   }
   const long = 'x'.repeat(300);
   const p = uia.parseUia(`MMUIAS 1 1\r\nMMUIAFOCUS ${JSON.stringify({ n: 'Name', t: 'Edit', v: long })}\r\nMMUIAOK\r\n`);
-  assert.deepStrictEqual(p.focus, { n: 'Name', t: 'Edit', v: long, p: false });
+  assert.deepStrictEqual(p.focus, { n: 'Name', t: 'Edit', id: null, v: long, p: false });
+  const pid = uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Name', t: 'Edit', id: '42.7.1', v: 'a' })}\r\n`);
+  assert.deepStrictEqual(pid.focus, { n: 'Name', t: 'Edit', id: '42.7.1', v: 'a', p: false });
+  assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'N', t: 'Edit', id: '', v: 'a' })}\r\n`).focus.id, null);
+  assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'N', t: 'Edit', id: 5, v: 'a' })}\r\n`).focus.id, null);
+  assert.match(uia.uiaScript({}), /\$mmfoi = \$null; try \{ \$mmfoi = \(\(\$mmfoe\.GetRuntimeId\(\)\) -join '\.'\) \} catch \{ \$mmfoi = \$null \}; .*id = \$mmfoi; v = \$mmfov/, 'the focused control runtime id is in the line');
   assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'x', t: 'Edit', v: 'y'.repeat(5000) })}\r\n`).focus.v.length, 4000);
-  assert.deepStrictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Pw', t: 'Edit', v: 'secret', p: true })}\r\n`).focus, { n: 'Pw', t: 'Edit', v: null, p: true });
+  assert.deepStrictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Pw', t: 'Edit', v: 'secret', p: true })}\r\n`).focus, { n: 'Pw', t: 'Edit', id: null, v: null, p: true });
   assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'a', t: 'Edit', v: null })}\r\n`).focus.v, null);
   assert.strictEqual(uia.parseUia('MMUIAFOCUS {not json\r\nMMUIAOK\r\n').focus, null);
   assert.strictEqual(uia.parseUia('MMUIAOK\r\n').focus, null);

@@ -1161,7 +1161,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const secs = Math.min(timeoutSec, Math.floor((deadline - now() - HANDS_FINAL_SHOT_MS) / 1000));
     if (secs < 10) throw new ToolError('Approved. Call do again to run it now.');
     const turn = crypto.randomBytes(16).toString('hex');
-    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, elArgs: null, typed: [], pending: [], fixUsed: false, unreadable: null, endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
+    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, elArgs: null, typed: [], pending: null, unresolved: false, verified: [], fixUsed: false, endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
     handsRuns.set(turn, run);
     let reply = null, failure = null;
     log(`do on ${pc.name} for ${who} (${goal.length} characters, at most ${maxSteps} steps, ${secs} s)`);
@@ -1220,27 +1220,50 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   }
 
   const READ_BACK = 'Read the field back with hands_elements first.';
-  const BATCH_ONE_TYPE = 'In hands_batch, type at most one field, as the last step (waits may follow). Read it back with hands_elements, then press Tab, Enter or click the next field.';
-  // Typed text that needs a read-back: each typed string without its leading/trailing Enter, Tab and spaces; nothing left means nothing to read back.
-  const typedNeeds = (text) => { const t = String(text).replace(/^[\s]+|[\s]+$/g, ''); return t ? [t] : []; };
-  // After hands_elements: the focused control must hold every pending typed string. -> '' (nothing pending), or the sentence to add to the elements answer.
-  function readBack(run) {
-    if (!run.pending.length) return '';
-    const texts = run.pending;
-    run.pending = [];
+  const UNRESOLVED = 'The last typed value is wrong and must be fixed first: select the field\'s text with hands_key ctrl+a and type again, then read it back with hands_elements. Or finish with hands_done stuck.';
+  const BATCH_ONE_TYPE = 'In hands_batch, a type step is the only step but for waits and a ctrl+a before it, and only one field. Read it back with hands_elements, then press Tab, Enter or click the next field.';
+  const ONE_FIELD = 'Type one field at a time; press Tab or Enter with hands_key after reading the field back.';
+  const CLICK_READ = 'Click the field, read it with hands_elements, then type.';
+  const NO_FIELD = 'That is not the field that needs fixing. Select its text with hands_key ctrl+a, read it with hands_elements, then type, or finish with hands_done stuck.';
+  const normNl = (s) => String(s).replace(/\r\n?/g, '\n');
+  // Before typing: the last hands_elements read is fresh (after the last action) and its focus entry is a readable field with an id. -> the record of the typing, or a refusal.
+  function typeTarget(run, text, fail) {
+    if (typeof text === 'string' && /[\t\n\r]/.test(text)) throw fail(ONE_FIELD, ' (refused)');
     const f = run.focus;
-    if (!f || typeof f !== 'object' || f.p === true || typeof f.v !== 'string') {
-      run.unreadable = `The field the helper typed into could not be read back (${!f || typeof f !== 'object' ? 'no control had the keyboard focus' : f.p === true ? 'a password field is never read' : 'the control gave no text'}), so the typed text was not checked.`;
-      return 'The typed text could not be read back from the focused control; it is not confirmed.';
+    if (!run.elShot || run.elAt !== run.acts || !f || typeof f !== 'object' || f.p === true || typeof f.v !== 'string' || typeof f.id !== 'string' || !f.id) throw fail(CLICK_READ, ' (refused)');
+    if (run.unresolved && run.pending && f.id !== run.pending.id) throw fail(NO_FIELD, ' (refused)');
+    return { id: f.id, before: run.unresolved ? null : normNl(f.v), typed: normNl(text), awaiting: true };
+  }
+  // The typing happened: the record waits for the read-back, and an older verified record of that field is no longer true.
+  function typedInto(run, target) {
+    run.verified = run.verified.filter((v) => v.id !== target.id);
+    run.pending = target;
+  }
+  // After hands_elements: the focused control must be the same field and hold exactly the typed text, or what was there before plus the typed text.
+  // -> '' (nothing waiting), or the sentence to add to the elements answer.
+  function readBack(run) {
+    const tg = run.pending;
+    if (!tg || !tg.awaiting) return '';
+    tg.awaiting = false;
+    const f = run.focus;
+    const readable = f && typeof f === 'object' && f.p !== true && typeof f.v === 'string';
+    const value = readable ? normNl(f.v) : null;
+    if (readable && typeof f.id === 'string' && f.id && f.id === tg.id && (value === tg.typed || (tg.before !== null && value === tg.before + tg.typed))) {
+      run.verified = run.verified.filter((v) => v.id !== tg.id);
+      run.verified.push({ id: tg.id, value });
+      run.pending = null;
+      run.unresolved = false;
+      run.fixUsed = false;
+      return 'Typed text confirmed.';
     }
-    const norm = (s) => String(s).replace(/\r\n?/g, '\n');
-    const value = norm(f.v);
-    const missing = texts.filter((q) => !value.includes(norm(q)));
-    if (!missing.length) { run.fixUsed = false; return 'Typed text confirmed.'; }
-    const seen = clean(value, 200), want = clean(missing.join(' / '), 200);
-    if (run.fixUsed) throw Object.assign(new ToolError(`Stopped: after one fix the field still shows "${seen}" instead of "${want}". The helper is stuck at step ${run.steps}.`), { handsStuck: true });
+    const seen = readable ? clean(value, 200) : null;
+    const want = clean(tg.typed, 200);
+    if (run.fixUsed) throw Object.assign(new ToolError(`Stopped: after one fix the field still shows ${seen === null ? 'nothing readable' : `"${seen}"`} instead of "${want}". The helper is stuck at step ${run.steps}.`), { handsStuck: true });
     run.fixUsed = true;
-    return `The field shows "${seen}" instead of "${want}". Fix it once (select the field's text and type again), then read it back.`;
+    run.unresolved = true;
+    if (readable && f.id !== tg.id) return `The keyboard focus is in another field, which shows "${seen}", not the field you typed "${want}" into. This must be fixed: if you cannot get back to that field with hands_key, finish with hands_done stuck.`;
+    if (!readable) return `The field you typed "${want}" into could not be read back (${!f || typeof f !== 'object' ? 'no control has the keyboard focus' : f.p === true ? 'a password field is never read' : 'the control gave no text'}). This must be fixed: select the field's text with hands_key ctrl+a and type again, then read it back, or finish with hands_done stuck.`;
+    return `The field shows "${seen}" instead of "${want}". This must be fixed: select the field's text with hands_key ctrl+a and type again, then read it back.`;
   }
 
   async function handsStep(run, name, a) {
@@ -1249,10 +1272,11 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       if (run.ended) throw new ToolError('This job has ended.');
       if (!['done', 'stuck', 'failed', 'unverified'].includes(args.status)) throw new ToolError('status must be done, stuck, failed or unverified.');
       if (typeof args.summary !== 'string' || !args.summary.trim() || args.summary.length > 1000) throw new ToolError('summary: give 1 to 1000 characters.');
+      if (args.status === 'done' && run.unresolved) throw new ToolError(UNRESOLVED);
       run.done = { status: args.status, summary: clean(args.summary, 1000) };
-      if (args.status === 'done') {   // a done is accepted only when the text the goal names in quotes, and the helper typed, is on the screen
+      if (args.status === 'done') {   // a done is accepted only when every text the goal names in quotes, and the helper typed, was read back from its field
         const bad = H.checkTyped(run);
-        const why = bad || (run.pending.length ? 'The typed text was not read back with hands_elements, so it was not checked.' : run.unreadable);
+        const why = bad || (run.pending ? 'The typed text was not read back with hands_elements, so it was not checked.' : null);
         if (why) run.done = { status: 'unverified', summary: clean(`${why} The helper said: ${args.summary}`, 1000) };
       }
       return { ok: true, message: 'Recorded. End your turn now with no more text.' };
@@ -1266,7 +1290,10 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const fail = (text, outcome) => { run.errors += 1; entry.outcome = outcome === ' (refused)' ? ` (refused: ${clean(text, 80)})` : outcome; return new ToolError(text); };
     try {
       for (const k of Object.keys(args)) if (!HANDS_ARGS[name].includes(k)) throw new ToolError(`${clean(k, 30)} is not an argument of ${name}. The computer is fixed for this job.`);
-      if (run.pending.length && name !== 'hands_elements' && name !== 'hands_look') throw fail(READ_BACK, ' (refused)');
+      if (run.pending && name !== 'hands_elements' && name !== 'hands_look') {
+        if (run.pending.awaiting) throw fail(READ_BACK, ' (refused)');
+        if (name !== 'hands_key' && name !== 'hands_type') throw fail(UNRESOLVED, ' (refused)');
+      }
       const res = await handsAction(run, name, args, entry, fail);
       if (res && res.stuck) { entry.outcome = ' (no change: stuck)'; run.errors += 1; throw Object.assign(new ToolError(res.stuck), { handsStuck: true }); }
       return res && res.out !== undefined ? res.out : res;
@@ -1384,10 +1411,11 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     }
     if (name === 'hands_type') {
       entry.text = `type ${typeof a.text === 'string' ? H.typedText(a.text) : ''}`.trim();
+      const target = typeTarget(run, a.text, fail);
       run.acts += 1;
       await toolType({ ...ref, text: a.text }, who, call, deadline);
       run.typed.push({ text: String(a.text), at: run.acts });
-      run.pending.push(...typedNeeds(a.text));
+      typedInto(run, target);
       run.sinceObs += 1;
       return { out: new Rich([{ type: 'text', text: `Typed ${a.text.length} characters.` }]) };
     }
@@ -1415,7 +1443,10 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       entry.text = `batch (${steps.length} steps: ${steps.map(H.describeBatchStep).join('; ')})`.slice(0, 600);
       // A typed value is read back from the focused field, so a batch may hold one type step, with only waits after it.
       const typeAt = steps.map((s, i) => (s && s.do === 'type' ? i : -1)).filter((i) => i >= 0);
-      if (typeAt.length > 1 || (typeAt.length === 1 && steps.slice(typeAt[0] + 1).some((s) => !s || s.do !== 'wait'))) throw fail(BATCH_ONE_TYPE, ' (refused)');
+      const keepsField = (s, i) => !!s && (s.do === 'wait' || (i < typeAt[0] && s.do === 'key' && /^ctrl\+a$/i.test(String(s.keys).trim())));
+      if (typeAt.length > 1 || (typeAt.length === 1 && steps.some((s, i) => i !== typeAt[0] && !keepsField(s, i)))) throw fail(BATCH_ONE_TYPE, ' (refused)');
+      let target = null;
+      if (typeAt.length === 1) target = typeTarget(run, steps[typeAt[0]].text, fail);
       for (let i = 0; i < steps.length; i++) {
         const st = steps[i];
         let bad = null;
@@ -1433,7 +1464,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       run.acts += 1;
       const r = await toolBatch({ ...ref, steps, screenshot: true, maxWidth: H.SHOT_WIDTH, ...(placed ? { shot: run.shot.id } : {}) }, who, call, deadline);
       run.sinceObs += 1;
-      for (const st of steps) if (st && st.do === 'type' && typeof st.text === 'string') { run.typed.push({ text: st.text, at: run.acts }); run.pending.push(...typedNeeds(st.text)); }
+      if (target) { run.typed.push({ text: String(steps[typeAt[0]].text), at: run.acts }); typedInto(run, target); }
       let res, img = null;
       if (r instanceof Rich) { res = JSON.parse(r.content[0].text); img = r.content[1]; } else res = r;
       if (res.shot && res.width) run.shot = { id: res.shot, width: res.width, height: res.height, at: now() };
