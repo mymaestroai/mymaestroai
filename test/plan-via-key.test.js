@@ -146,7 +146,7 @@ test('sdk-chat pins: the key is added only for a turn the owner allowed, never l
   assert.ok(kl.includes("launchOptions.env = { ...require('./billing').viaKeyEnv(launchOptions.env || {}, token), ANTHROPIC_BASE_URL: baseUrl };"));
   assert.ok(!/launchOptions\.env[^\n]*\bkey\b/.test(kl), 'the real key is never put in the client env');
   assert.ok(/keyProxy\(\)\.revoke\(keyProxyToken\)/.test(sdkChat), 'the token is revoked when the turn ends');
-  assert.ok(sdkChat.slice(i, i + 4000).includes('options: launchOptions,'));
+  assert.ok(sdkChat.slice(i, i + 4000).includes('options: moduleV ? { ...launchOptions, ...moduleBudgetOption(moduleV, viaKeyUsed) } : launchOptions,'));   // the client gets the key-proxied launchOptions; a module turn adds only maxBudgetUsd
   assert.strictEqual(sdkChat.split("require('./billing').viaKeyEnv(").length - 1, 1, 'the key is added in one place only');
   assert.match(sdkChat, /if \(!viaKeyUsed\) try \{ planUsage\.getPlanUsage\(\)\.noteEvent\(/);
   assert.match(sdkChat, /if \(!viaKeyUsed\) try \{ planUsage\.getPlanUsage\(\)\.noteTurnOk\(/);
