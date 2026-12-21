@@ -26,7 +26,7 @@ const HANDS = ['hands_look', 'hands_elements', 'hands_click', 'hands_type', 'han
 const SX = 1920 / 800, SY = 1080 / 450;   // the helper's pictures are 800 wide: the screen is 1920x1080
 
 // What the computer answers to the elements script: controls in screen pixels, each with the shot point (cx, cy) the PC picked and the screen pixel it tested.
-const answer = (els, title = 'Notes') => ['MMUIAS 1920 1080', `MMUIAW ${JSON.stringify({ t: title, a: true })}`,
+const answer = (els, title = 'Notes', focus) => ['MMUIAS 1920 1080', ...(focus ? [`MMUIAFOCUS ${JSON.stringify(focus)}`] : []), `MMUIAW ${JSON.stringify({ t: title, a: true })}`,
   ...els.map((e) => `MMUIA ${JSON.stringify({ e: true, f: false, v: '', t: 'Button', ...e, hx: Math.round(e.cx * SX), hy: Math.round(e.cy * SY) })}`), 'MMUIAOK', ''].join('\r\n');
 const FORM = [
   { n: 'Save', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235 },
@@ -41,7 +41,7 @@ function setup(over = {}) {
   const time = { t: new Date(2026, 10, 7, 9, 5, 3).getTime() };
   const calls = [], logs = [], hubRequests = [], gateCalls = [], approvals = [], captures = [];
   const frame = { n: 0 };                                  // the screen: a new number is a changed picture
-  const screen = { els: over.els || FORM, title: 'Notes', fail: null };
+  const screen = { els: over.els || FORM, title: 'Notes', fail: null, focus: null };
   const handlers = {};
   const client = {
     request: async (action, fields, opts) => {
@@ -51,7 +51,7 @@ function setup(over = {}) {
       if (action === 'toast') return { action: 'toast', result: 'ok' };
       if (action === 'runcommands') {
         const cmds = String(fields.cmds);
-        if (cmds.includes('MMUIAS')) return { result: answer(screen.els, screen.title) };
+        if (cmds.includes('MMUIAS')) return { result: answer(screen.els, screen.title, screen.focus) };
         if (/'STEPS DONE ' \+ (\d+)/.test(cmds)) { frame.n++; return { result: `STEPS DONE ${/'STEPS DONE ' \+ (\d+)/.exec(cmds)[1]}\r\nMMOK\r\n` }; }
         if (!over.frozen) frame.n++;
         return { result: 'MMOK\r\n' };
@@ -145,7 +145,11 @@ test('do: a run that finishes returns the status, the summary, a numbered list o
     seen = t.text(el);
     await call('hands_click', { element: 'Name' });
     await call('hands_type', { text: 'Ada Lovelace' });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: 'Ada Lovelace' };
+    await call('hands_elements');
     await call('hands_type', { text: 'x'.repeat(55) });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: `Ada Lovelace${'x'.repeat(55)}` };
+    await call('hands_elements');
     await call('hands_key', { keys: 'ctrl+s' });
     await call('hands_click', { element: 'save' });   // any capitals
     return await call('hands_done', { status: 'done', summary: 'Saved the name.' }) && {};
@@ -154,8 +158,8 @@ test('do: a run that finishes returns the status, the summary, a numbered list o
   assert.strictEqual(r.error, undefined, r.error);
   assert.strictEqual(r.status, 'done');
   assert.strictEqual(r.summary, 'Saved the name.');
-  assert.deepStrictEqual(r.steps, { used: 6, max: 25 });
-  assert.deepStrictEqual(r.actions, ['1. elements', '2. click "Name" at 150,112', '3. type "Ada Lovelace" (12 characters)', '4. type (55 characters)', '5. key ctrl+s', '6. click "Save" at 420,235']);
+  assert.deepStrictEqual(r.steps, { used: 8, max: 25 });
+  assert.deepStrictEqual(r.actions, ['1. elements', '2. click "Name" at 150,112', '3. type "Ada Lovelace" (12 characters)', '4. elements', '5. type (55 characters)', '6. elements', '7. key ctrl+s', '8. click "Save" at 420,235']);
   assert.strictEqual(r.model, 'model-x');
   assert.deepStrictEqual(r.usage, { inputTokens: 100, outputTokens: 20, costUsd: 0 });
   assert.match(r.shot, /^[a-z0-9]{8}$/);
@@ -216,6 +220,8 @@ test('levels: a look caller and an act caller are refused before anything reache
     await call('hands_elements');
     await call('hands_click', { element: 'Name' });
     await call('hands_type', { text: 'hi' });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: 'hi' };
+    await call('hands_elements');
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
   for (const who of ['lee', 'ann']) {
@@ -515,6 +521,8 @@ test('hands_click: a list that is older than the last action is read again; a co
     await call('hands_elements');
     reads = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
     await call('hands_type', { text: 'x' });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: 'x' };
+    await call('hands_elements');
     a1 = await call('hands_click', { element: 'Delete' });       // stale list: read again, Delete still refused
     const n1 = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
     a2 = await call('hands_click', { element: 'Save' });         // same list as the read just made: not read again, but the click before changed things
@@ -665,10 +673,13 @@ test('log lines of the helper\'s actions end with (hands helper); the caller\'s 
     await call('hands_elements');
     await call('hands_click', { element: 'Save' });
     await call('hands_type', { text: 'abc' });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: 'abczz' };
+    await call('hands_elements');
     await call('hands_key', { keys: 'tab' });
     await call('hands_scroll', { amount: -2 });
     await call('hands_look');
-    await call('hands_batch', { steps: [{ do: 'type', text: 'zz' }, { do: 'key', keys: 'tab' }] });
+    await call('hands_batch', { steps: [{ do: 'key', keys: 'tab' }, { do: 'type', text: 'zz' }] });
+    await call('hands_elements');
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
   await t.do();
@@ -694,7 +705,7 @@ test('hands_batch: the steps run in one script with the run\'s shot, the closing
   t.script = async (call) => {
     look = await call('hands_look');
     await call('hands_elements');
-    res = await call('hands_batch', { steps: [{ do: 'scroll', amount: 1, x: 150, y: 112 }, { do: 'type', text: 'Ada' }, { do: 'key', keys: 'tab' }] });
+    res = await call('hands_batch', { steps: [{ do: 'scroll', amount: 1, x: 150, y: 112 }, { do: 'key', keys: 'tab' }, { do: 'type', text: 'Ada' }] });
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
   const r = await t.do();
@@ -704,7 +715,7 @@ test('hands_batch: the steps run in one script with the run\'s shot, the closing
   assert.strictEqual(res.content[1].type, 'image');
   assert.strictEqual(t.runs().length, 1, 'one script for three steps');
   assert.strictEqual(t.captures[0].maxWidth, 800);
-  assert.match(r.actions[2], /^3\. batch \(3 steps: scroll 1 at 150,112; type "Ada" \(3 characters\); key tab\)$/);
+  assert.match(r.actions[2], /^3\. batch \(3 steps: scroll 1 at 150,112; key tab; type "Ada" \(3 characters\)\)$/);
   // a failing step is an error to the model and counted
   const u = setup();
   u.handlers.runcommands = async () => ({ result: 'STEP 2 FAILED: The screen changed since that screenshot; take a new one.\r\nMMOK\r\n' });
@@ -759,28 +770,41 @@ test('hands helpers: the elements list is read back and a point finds the smalle
   assert.strictEqual(H.typedText('x'.repeat(41)), '(41 characters)');
 });
 
-test('do: a done is accepted only when the quoted text the helper typed is on the screen after the last typing', async () => {
+test('do: a done is accepted only when the FOCUSED control holds every quoted text the helper typed, whole, after the last typing', async () => {
   const goal = 'Type "Timing eeeeeeeee" into the name field.';
-  const ok = setup();
-  ok.script = async (call) => {
-    await call('hands_elements'); await call('hands_click', { element: 'Name' }); await call('hands_type', { text: 'Timing eeeeeeeee' });
-    ok.screen.els = [...FORM, { n: 'Name', t: 'Edit', v: 'Timing eeeeeeeee', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 }];
-    await call('hands_elements');
-    await call('hands_done', { status: 'done', summary: 'Typed it.' });
+  const run = async (typed, focus, g = goal, els) => {
+    const t = setup();
+    t.script = async (call) => {
+      await call('hands_elements'); await call('hands_click', { element: 'Name' }); await call('hands_type', { text: typed });
+      t.screen.focus = focus;
+      if (els) t.screen.els = els;
+      await call('hands_elements');
+      await call('hands_done', { status: 'done', summary: 'Typed it.' });
+    };
+    return t.do({ goal: g });
   };
-  assert.strictEqual((await ok.do({ goal })).status, 'done');
-
-  const wrong = setup();
-  wrong.script = async (call) => {
-    await call('hands_elements'); await call('hands_click', { element: 'Name' }); await call('hands_type', { text: 'Timing eeeeeeeee' });
-    wrong.screen.els = [...FORM, { n: 'Name', t: 'Edit', v: 'Timing eeeeeeeeee', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 }];
-    wrong.screen.els[6].v = 'Timing eee';
-    await call('hands_elements');
-    await call('hands_done', { status: 'done', summary: 'Typed it.' });
-  };
-  const w = await wrong.do({ goal });
+  assert.strictEqual((await run('Timing eeeeeeeee', { n: 'Name', t: 'Edit', v: 'Timing eeeeeeeee' })).status, 'done');
+  const w = await run('Timing eeeeeeeee', { n: 'Name', t: 'Edit', v: 'Timing eee' });
   assert.strictEqual(w.status, 'unverified');
-  assert.match(w.summary, /"Timing eeeeeeeee" was not found on screen/);
+  assert.match(w.summary, /"Timing eeeeeeeee" was not found in the control with the keyboard focus/);
+  // another element that shows the text (or a button named like it) no longer counts
+  const btn = await run('Timing eeeeeeeee', { n: 'Save', t: 'Button', v: 'Saaa' }, goal, [...FORM, { n: 'Name', t: 'Edit', v: 'Timing eeeeeeeee', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 }]);
+  assert.strictEqual(btn.status, 'unverified');
+  // a long string: the whole of it must be there, not the first 120 characters
+  const long = 'a1'.repeat(100);
+  const g2 = `Type "${long}" into the name field.`;
+  assert.strictEqual((await run(long + ' tail', { n: 'Name', t: 'Edit', v: `${long} tail` }, g2)).status, 'done');
+  const l300 = 'b2c'.repeat(100), g3 = `Type "${l300}" into the name field.`;   // 300 characters, damaged after character 200
+  assert.strictEqual((await run(l300, { n: 'Name', t: 'Edit', v: l300 }, g3)).status, 'done');
+  assert.strictEqual((await run(l300, { n: 'Name', t: 'Edit', v: l300.slice(0, 250) + 'X' + l300.slice(251) }, g3)).status, 'unverified');
+  const bad120 = await run(long, { n: 'Name', t: 'Edit', v: long.slice(0, 130) + 'ZZ' + long.slice(132) }, g2);
+  assert.strictEqual(bad120.status, 'unverified');
+  // no focus line / no value / a password field
+  assert.match((await run('Timing eeeeeeeee', null)).summary, /keyboard focus could not be read/);
+  assert.match((await run('Timing eeeeeeeee', { n: 'Name', t: 'Edit', v: null })).summary, /gave no text to read/);
+  const pw = await run('Timing eeeeeeeee', { n: 'Password', t: 'Edit', v: 'Timing eeeeeeeee', p: true });
+  assert.strictEqual(pw.status, 'unverified');
+  assert.match(pw.summary, /password field/);
 
   const none = setup();
   none.script = async (call) => {
@@ -791,13 +815,21 @@ test('do: a done is accepted only when the quoted text the helper typed is on th
   assert.strictEqual(n.status, 'unverified');
   assert.match(n.summary, /not read with hands_elements after the last typing/);
 
-  const untyped = setup();   // a quoted string that was not typed is not checked
-  untyped.script = async (call) => { await call('hands_elements'); await call('hands_type', { text: 'other' }); await call('hands_done', { status: 'done', summary: 'ok' }); };
+  const untyped = setup(); const t0 = untyped;   // a quoted string that was not typed is not checked
+  untyped.script = async (call) => { await call('hands_elements'); await call('hands_type', { text: 'other' }); t0.screen.focus = { v: 'other' }; await call('hands_elements'); await call('hands_done', { status: 'done', summary: 'ok' }); };
   assert.strictEqual((await untyped.do({ goal: 'Open "Settings" and type other' })).status, 'done');
 
   const batch = setup();   // a batch type step counts as typing
   batch.script = async (call) => { await call('hands_elements'); await call('hands_batch', { steps: [{ do: 'type', text: 'Timing eeeeeeeee' }] }); await call('hands_done', { status: 'done', summary: 'ok' }); };
   assert.strictEqual((await batch.do({ goal })).status, 'unverified');
+});
+
+test('hands: the focused control reaches only the helper check, never the text the model reads; checkTyped judges a run directly', () => {
+  const v300 = 'k'.repeat(300);
+  const base = { goal: 'Type "' + 'k'.repeat(200) + '"', typed: [{ text: 'k'.repeat(200), at: 1 }], elAt: 1, elShot: { id: 's' } };
+  assert.strictEqual(H.checkTyped({ ...base, focus: { n: 'x', t: 'Edit', v: v300, p: false } }), null);
+  assert.match(H.checkTyped({ ...base, focus: { n: 'x', t: 'Edit', v: 'k'.repeat(199) + 'j' + 'k'.repeat(100), p: false } }), /was not found/);
+  assert.match(H.checkTyped({ ...base, focus: undefined }), /could not be read/);
 });
 
 test('do: hands_done accepts the status unverified and the result carries it', async () => {
@@ -807,4 +839,160 @@ test('do: hands_done accepts the status unverified and the result carries it', a
   assert.strictEqual(r.status, 'unverified');
   assert.match(r.summary, /Could not tell/);
   assert.match(H.SYSTEM_PROMPT, /unverified/);
+});
+
+test('model: the per-agent map picks the caller\'s model; a bad entry is ignored with one log line; the per-call model needs hands_model_pickers', async () => {
+  const t = setup({ levels: ['sam:drive', 'agent_a:drive'], settings: { hands_model: 'model-default', hands_model_by_agent: ['sam=model-sam', 'agent_a=auto:hands', 'bad entry', 'Sam=x', 'lee=', '=m'], hands_model_pickers: ['agent_a'] } });
+  t.script = async (call) => { await call('hands_done', { status: 'done', summary: 'ok' }); };
+  assert.strictEqual((await t.do()).status, 'done');
+  assert.strictEqual(hubParams(t).model, 'model-sam');
+  assert.strictEqual(t.logs.filter((l) => /hands_model_by_agent: ignored/.test(l)).length, 4);
+  // no entry for this caller: the general model
+  t.hubRequests.length = 0;
+  assert.strictEqual((await t.do({}, 'agent_a')).status, 'done');
+  assert.strictEqual(hubParams(t).model, 'auto:hands');
+  // the per-call model: refused for sam (not a picker), nothing reaches the hub
+  t.hubRequests.length = 0;
+  assert.strictEqual((await t.do({ model: 'model-z' })).error, 'Only agents named in the Remote computers setting "hands_model_pickers" may choose the helper model.');
+  assert.strictEqual(t.hubRequests.length, 0);
+  // a picker may choose it, and it wins over the map; a bad id is refused
+  assert.strictEqual((await t.do({ model: 'model-z' }, 'agent_a')).status, 'done');
+  assert.strictEqual(hubParams(t).model, 'model-z');
+  assert.match((await t.do({ model: 'not a model!' }, 'agent_a')).error, /^model: give a model id/);
+  // without any setting: the default, and the per-call model is refused
+  const u = setup();
+  u.script = async (call) => { await call('hands_done', { status: 'done', summary: 'ok' }); };
+  assert.match((await u.do({ model: 'model-z' })).error, /hands_model_pickers/);
+  await u.do();
+  assert.strictEqual(hubParams(u).model, 'auto:hands');
+});
+
+test('model: the core\'s refusal of the chosen model is still mapped to a plain answer', async () => {
+  for (const [code, re] of [['local_only', /may only use a model that runs on this computer/], ['no_local_vision', /no local model that can see pictures/], ['model_unavailable', /not available right now/], ['model_barred', /barred/], ['unsupported_route', /route is not supported/], ['model_not_allowed', /not allowed for this agent/]]) {
+    const t = setup({ settings: { hands_model_pickers: ['sam'] } });
+    t.script = async () => { throw Object.assign(new Error(code), { hubError: code }); };
+    assert.match((await t.do({ model: 'model-z' })).error, re, code);
+  }
+});
+
+test('read-back: after hands_type every tool but hands_elements, hands_look and hands_done is refused; a match clears it', async () => {
+  const t = setup();
+  let r1, r2, r3, r4, r5, e1, e2, b1;
+  t.script = async (call) => {
+    await call('hands_elements'); await call('hands_click', { element: 'Name' });
+    await call('hands_type', { text: 'Ada 12.50' });
+    r1 = await call('hands_click', { element: 'Save' }); r2 = await call('hands_key', { keys: 'tab' }); r3 = await call('hands_scroll', { amount: 1 });
+    r4 = await call('hands_type', { text: 'more' }); b1 = await call('hands_batch', { steps: [{ do: 'wait', ms: 10 }] });
+    r5 = await call('hands_look');                                  // a picture alone does not clear it
+    e1 = await call('hands_click', { element: 'Save' });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: 'Name: Ada 12.50' };
+    e2 = await call('hands_elements');
+    await call('hands_click', { element: 'Save' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do();
+  for (const x of [r1, r2, r3, r4, b1, e1]) { assert.strictEqual(x.isError, true); assert.strictEqual(t.text(x), 'Read the field back with hands_elements first.'); }
+  assert.notStrictEqual(r5.isError, true);
+  assert.match(t.text(e2), /Typed text confirmed\./);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(t.runs().length >= 1, true);
+});
+
+test('read-back: a mismatch allows ONE fix; a second mismatch ends the run as stuck with the text it saw; a good fix finishes', async () => {
+  const mk = () => setup();
+  const t = mk();
+  let m1, fix, m2, after;
+  t.script = async (call) => {
+    await call('hands_elements'); await call('hands_click', { element: 'Name' });
+    await call('hands_type', { text: '1234' });
+    t.screen.focus = { n: 'Name', t: 'Edit', v: '1243' };
+    m1 = await call('hands_elements');
+    fix = await call('hands_type', { text: '1234' });               // the one fix: actions are allowed again
+    after = await call('hands_click', { element: 'Save' });          // refused again until the read-back
+    m2 = await call('hands_elements');
+    await call('hands_click', { element: 'Save' });
+  };
+  const r = await t.do();
+  assert.match(t.text(m1), /The field shows "1243" instead of "1234"\. Fix it once \(select the field's text and type again\), then read it back\./);
+  assert.notStrictEqual(fix.isError, true);
+  assert.strictEqual(after.isError, true);
+  assert.strictEqual(r.status, 'stuck');
+  assert.match(r.summary, /still shows "1243" instead of "1234"/);
+  assert.ok(m2 && m2.isError);
+  // a fix that works: confirmed, run goes on and is done
+  const u = mk();
+  u.script = async (call) => {
+    await call('hands_elements'); await call('hands_type', { text: '1234' });
+    u.screen.focus = { n: 'Name', t: 'Edit', v: '12' };
+    await call('hands_elements');
+    await call('hands_key', { keys: 'ctrl+a' }); await call('hands_type', { text: '1234' });
+    u.screen.focus = { n: 'Name', t: 'Edit', v: '1234' };
+    assert.match(u.text(await call('hands_elements')), /Typed text confirmed\./);
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  assert.strictEqual((await u.do()).status, 'done');
+  // done without any read-back is at most unverified
+  const w = mk();
+  w.script = async (call) => { await call('hands_elements'); await call('hands_type', { text: 'abc' }); await call('hands_done', { status: 'done', summary: 'ok' }); };
+  const wr = await w.do();
+  assert.strictEqual(wr.status, 'unverified');
+  assert.match(wr.summary, /not read back/);
+});
+
+test('read-back: an unreadable field clears the wait but the run can only end unverified; Enter-only or empty typing needs no read-back; Enter after a batch type is fine', async () => {
+  for (const focus of [null, { n: 'Name', t: 'Edit', v: null }, { n: 'Password', t: 'Edit', v: 'abc', p: true }]) {
+    const t = setup();
+    let click;
+    t.script = async (call) => {
+      await call('hands_elements'); await call('hands_type', { text: 'abc' });
+      t.screen.focus = focus;
+      await call('hands_elements');
+      click = await call('hands_click', { element: 'Save' });
+      await call('hands_done', { status: 'done', summary: 'ok' });
+    };
+    const r = await t.do();
+    assert.notStrictEqual(click.isError, true);
+    assert.strictEqual(r.status, 'unverified');
+    assert.match(r.summary, /could not be read back/);
+  }
+  const t = setup();
+  const out = [];
+  t.script = async (call) => {
+    await call('hands_elements');
+    out.push(await call('hands_type', { text: '\n' }), await call('hands_type', { text: '\t \n' }), await call('hands_click', { element: 'Save' }));
+    out.push(await call('hands_batch', { steps: [{ do: 'type', text: 'Ada' }, { do: 'wait', ms: 10 }] }));
+    out.push(await call('hands_click', { element: 'Save' }));       // refused: the batch typed text
+    t.screen.focus = { n: 'Name', t: 'Edit', v: 'Ada' };
+    out.push(await call('hands_elements'));
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do();
+  assert.deepStrictEqual(out.map((x) => !!x.isError), [false, false, false, false, true, false]);
+  assert.match(t.text(out[5]), /Typed text confirmed\./);
+  assert.strictEqual(r.status, 'done');
+  assert.match(H.SYSTEM_PROMPT, /read it back with hands_elements before anything else/);
+  assert.match(H.SYSTEM_PROMPT, /one field at a time: type, read it back with hands_elements, then move on/);
+});
+
+test('hands_batch: at most one type step and only waits after it; steps before it are fine and the one text needs a read-back', async () => {
+  const ONE = /^In hands_batch, type at most one field, as the last step \(waits may follow\)\. Read it back with hands_elements, then press Tab, Enter or click the next field\./;
+  const t = setup();
+  const out = [];
+  t.script = async (call) => {
+    await call('hands_elements');
+    out.push(await call('hands_batch', { steps: [{ do: 'type', text: 'a' }, { do: 'key', keys: 'tab' }, { do: 'type', text: 'b' }] }));
+    out.push(await call('hands_batch', { steps: [{ do: 'type', text: 'a' }, { do: 'key', keys: 'enter' }] }));
+    out.push(await call('hands_batch', { steps: [{ do: 'key', keys: 'ctrl+a' }, { do: 'type', text: '12.5' }, { do: 'wait', ms: 200 }] }));
+    out.push(await call('hands_click', { element: 'Save' }));   // refused: the typed text is not read back yet
+    t.screen.focus = { n: 'Name', t: 'Edit', v: '12.5' };
+    out.push(await call('hands_elements'));
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do();
+  assert.deepStrictEqual(out.map((x) => !!x.isError), [true, true, false, true, false]);
+  assert.match(t.text(out[0]), ONE);
+  assert.match(t.text(out[1]), ONE);
+  assert.match(t.text(out[4]), /Typed text confirmed\./);
+  assert.strictEqual(r.status, 'done');
+  assert.strictEqual(t.runs().length, 1, 'refused batches ran nothing');
 });

@@ -297,8 +297,8 @@ test('uia script: the PC hit-tests the click point (FromPoint, Automation::Compa
 
 test('uia script: it prints for every root window whether it is in front (the taskbar counts as in front)', () => {
   const s = uia.uiaScript({ window: 'Notes', taskbar: true });
-  assert.match(s, /\$mmfg = \$mmfgh\.ToInt64\(\)/);
-  assert.match(s, /\$mmroot\.Current\.NativeWindowHandle -eq \$mmfg\) -or \(\$mmroot\.Current\.ClassName -eq 'Shell_TrayWnd'\)/);
+  assert.match(s, /if \(\$mmhow -eq 'zorder'\) \{ \$mmfg = 0 \} else \{ \$mmfg = \$mmfgh\.ToInt64\(\) \}/, 'a guessed (z-order) window is never "in front": $mmfg stays 0');
+  assert.match(s, /\$mmfront = \(\(\$mmfg -ne 0\) -and \(\$mmroot\.Current\.NativeWindowHandle -eq \$mmfg\)\) -or \(\$mmroot\.Current\.ClassName -eq 'Shell_TrayWnd'\)/);
   assert.match(s, /a = \[bool\]\$mmfront/);
   for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
   const p = uia.parseUia('MMUIAS 1 1\r\nMMUIAW {"t":"A","a":true}\r\nMMUIAW {"t":"B","a":false}\r\nMMUIAW {"t":"C"}\r\nMMUIAOK\r\n');
@@ -550,8 +550,36 @@ test('uia: the elements text tells the agent when the window was the top one in 
   const body = 'MMUIAS 1920 1080\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA {"t":"Button","n":"b","x":1,"y":2,"w":30,"h":40}\r\nMMUIAOK\r\n';
   const clean = (t) => String(t);
   const z = uia.formatElements(uia.parseUia(`MMUIAFG zorder\r\n${body}`, shot), shot, clean);
-  assert.ok(z.text.startsWith('Windows did not name a window in front; this is the top window on the main screen.'));
+  assert.ok(z.text.startsWith('Windows did not name a window in front; this is the top window on the main screen, so no click points are given for it.'));
   assert.strictEqual(z.count, 1);
+  assert.doesNotMatch(z.text, /click \d/, 'no click point for a guessed window');
+  assert.ok(!z.text.includes(uia.BEHIND), 'the note is the zorder one, not the behind-another-window one');
+  const zf = uia.formatElements(uia.parseUia(`MMUIAFG zorder\r\nMMUIAS 1920 1080\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA {"t":"Button","n":"b","x":1,"y":2,"w":30,"h":40,"cx":10,"cy":20,"hx":10,"hy":20}\r\nMMUIAOK\r\n`, shot), shot, clean);
+  assert.doesNotMatch(zf.text, /click \d/, 'even a window marked in front gets no point when the front window was only guessed');
+  const nf = uia.formatElements(uia.parseUia(`MMUIAFG fg\r\nMMUIAS 1920 1080\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA {"t":"Button","n":"b","x":1,"y":2,"w":30,"h":40,"cx":10,"cy":20,"hx":10,"hy":20}\r\nMMUIAOK\r\n`, shot), shot, clean);
+  assert.match(nf.text, /click 10,20/);
   const f = uia.formatElements(uia.parseUia(`MMUIAFG fg\r\n${body}`, shot), shot, clean);
   assert.doesNotMatch(f.text, /did not name a window/);
+});
+
+test('uia script: the focused control is read once, its full text is printed as MMUIAFOCUS (never a password field) and parsed as .focus', () => {
+  for (const o of [{}, { exact: true }, { window: 'Notes' }]) {
+    const s = uia.uiaScript(o);
+    assert.strictEqual((s.match(/AutomationElement\]::FocusedElement/g) || []).length, 1, 'asked once');
+    assert.match(s, /\$mmfoe = \$null; try \{ \$mmfoe = \[System\.Windows\.Automation\.AutomationElement\]::FocusedElement \} catch \{ \$mmfoe = \$null \}/, 'guarded by try/catch');
+    assert.match(s, /\$mmfow = \[bool\]\$mmfoc\.IsPassword; if \(-not \$mmfow\) \{/, 'a password field is not read');
+    assert.match(s, /ValuePattern\]::Pattern, \[ref\]\$mmfop\)\) \{ \$mmfov = \[string\]\$mmfop\.Current\.Value \} else \{ .*TextPattern\]::Pattern, \[ref\]\$mmfot\)\) \{ \$mmfov = \[string\]\$mmfot\.DocumentRange\.GetText\(4000\)/);
+    assert.match(s, /Write-Output \('MMUIAFOCUS ' \+ \(\$mmfoo \| ConvertTo-Json -Compress\)\)/);
+    assert.match(s, /\$mmfoo\['p'\] = \$true/);
+    assert.doesNotMatch(s, /\n/);
+    for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
+  }
+  const long = 'x'.repeat(300);
+  const p = uia.parseUia(`MMUIAS 1 1\r\nMMUIAFOCUS ${JSON.stringify({ n: 'Name', t: 'Edit', v: long })}\r\nMMUIAOK\r\n`);
+  assert.deepStrictEqual(p.focus, { n: 'Name', t: 'Edit', v: long, p: false });
+  assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'x', t: 'Edit', v: 'y'.repeat(5000) })}\r\n`).focus.v.length, 4000);
+  assert.deepStrictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Pw', t: 'Edit', v: 'secret', p: true })}\r\n`).focus, { n: 'Pw', t: 'Edit', v: null, p: true });
+  assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'a', t: 'Edit', v: null })}\r\n`).focus.v, null);
+  assert.strictEqual(uia.parseUia('MMUIAFOCUS {not json\r\nMMUIAOK\r\n').focus, null);
+  assert.strictEqual(uia.parseUia('MMUIAOK\r\n').focus, null);
 });

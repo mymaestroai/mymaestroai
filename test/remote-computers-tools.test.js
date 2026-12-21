@@ -564,7 +564,7 @@ test('windows: TypeText does the typing loop inside the compiled C# class, with 
   assert.doesNotMatch(sent, /c == '+\s*'+\)/, 'no whitespace char literal in the script sent');
   assert.doesNotMatch(sent, /'\s'/, 'no whitespace char literal anywhere in the script sent');
   assert.ok(sent.includes('(char)10') && sent.includes('(char)9') && sent.includes('(char)13'), 'control characters compare by number');
-  assert.ok(m[1].includes('GetKeyboardLayout(tid)') && m[1].includes('GetWindowThreadProcessId(GetForegroundWindow()'), 'the layout of the foreground window thread');
+  assert.ok(m[1].includes('GetKeyboardLayout(tid)') && m[1].includes('GetWindowThreadProcessId(fg, out pid)') && m[1].includes('IntPtr fg = GetForegroundWindow()'), 'the layout of the foreground window thread');
   assert.ok(m[1].includes('VkKeyScanEx(c, hkl)'), 'real keys come from VkKeyScanEx with that layout');
   assert.ok(m[1].includes('(st & 254) == 0'), 'any shift state beyond Shift (Ctrl, Alt, kana...): not a plain key');
   assert.ok(m[1].includes('MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0'), 'dead keys (MAPVK_VK_TO_CHAR top bit) are not typed as keys');
@@ -2592,4 +2592,24 @@ test('tools: two screens with an entry at 0,0 and no Windows match: the picture 
   t.shot.displays = MQ_DISPLAYS; t.shot.onPrimary = true; t.shot.primaryKnown = true;   // a capture that (wrongly) said main
   const r = await t.call('screenshot', { ...AGENT, computer: 'demo-pc' });
   assert.match((await t.call('click', { ...AGENT, computer: 'demo-pc', shot: r.shot, x: 10, y: 10 })).error, /may not show demo-pc's main screen/);
+});
+
+test('windows: TypeText stops when a modifier is held or the window / layout in front changes; VkKeyScanEx is the wide import', () => {
+  const cs = win.INPUT_CS;
+  assert.ok(cs.includes('[DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "VkKeyScanExW")] public static extern short VkKeyScanEx(char ch, IntPtr hkl);'));
+  assert.ok(cs.includes('using System.Runtime.InteropServices;'));
+  assert.ok(cs.includes('static extern short GetAsyncKeyState(int vk)') && cs.includes('(GetAsyncKeyState(vk) & 0x8000) != 0'));
+  assert.ok(cs.includes('Dn(0x11) || Dn(0x12) || Dn(0x5B) || Dn(0x5C) || (!shiftOurs && Dn(0x10))'), 'Ctrl, Alt, both Win keys; Shift only when we did not press it');
+  assert.ok(cs.includes('throw new Exception("a modifier key is held down")'));
+  assert.ok(cs.includes('GetForegroundWindow() != fg || GetKeyboardLayout(GetWindowThreadProcessId(fg, out gp)) != hkl'));
+  assert.ok(cs.includes('throw new Exception("the window in front changed while typing")'));
+  const m = /public static void TypeText\(string s\) \{([\s\S]*?)\}\s*public static void Pause/.exec(cs)[1];
+  assert.ok(m.includes('try { Guard(fg, hkl, false); for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i];'), 'checked before the loop and before every character');
+  assert.match(m, /finally \{ if \(shiftDown\) \{ Key\(16, 2\); \} \}/);
+  assert.doesNotMatch(cs, /FromBase64String|\/\//);
+  assert.strictEqual(win.typeStopped('Exception calling "TypeText" with "1" argument(s): "a modifier key is held down"'), win.TYPE_HELD);
+  assert.strictEqual(win.typeStopped('... the window in front changed while typing ...'), win.TYPE_MOVED);
+  assert.strictEqual(win.typeStopped('MMOK'), null);
+  const b = win.batchScript({ steps: [{ do: 'type', text: 'ab' }] });
+  assert.match(b, /catch \{ \$mmfail = 1; Write-Output \('STEP ' \+ \$mmfail \+ ' FAILED: ' \+ \(\$_\.Exception\.Message/, 'a stopped typing step is reported as that step failing, with the exception message');
 });

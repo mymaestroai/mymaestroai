@@ -119,12 +119,15 @@ public class MMIn {
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint tid);
-  [DllImport("user32.dll")] static extern short VkKeyScanEx(char ch, IntPtr hkl);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "VkKeyScanExW")] public static extern short VkKeyScanEx(char ch, IntPtr hkl);
   [DllImport("user32.dll")] static extern uint MapVirtualKeyEx(uint code, uint type, IntPtr hkl);
   [DllImport("user32.dll")] static extern short GetKeyState(int vk);
   static void Real(ushort vk, ushort scan, bool up) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.wScan = scan; i.u.ki.dwFlags = up ? 2u : 0u; Send(i); }
   static void Spin(int ms) { System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew(); while (w.Elapsed.TotalMilliseconds < ms) { Thread.SpinWait(50); } }
-  public static void TypeText(string s) { uint pid = 0; uint tid = GetWindowThreadProcessId(GetForegroundWindow(), out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { for (int i = 0; i < s.Length; i++) { char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+  static bool Dn(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+  static void Guard(IntPtr fg, IntPtr hkl, bool shiftOurs) { if (Dn(0x11) || Dn(0x12) || Dn(0x5B) || Dn(0x5C) || (!shiftOurs && Dn(0x10))) { throw new Exception("a modifier key is held down"); } uint gp = 0; if (GetForegroundWindow() != fg || GetKeyboardLayout(GetWindowThreadProcessId(fg, out gp)) != hkl) { throw new Exception("the window in front changed while typing"); } }
+  public static void TypeText(string s) { uint pid = 0; IntPtr fg = GetForegroundWindow(); uint tid = GetWindowThreadProcessId(fg, out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { Guard(fg, hkl, false); for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
   public static void Pause(int ms) { Thread.Sleep(ms); }
 }
 `;
@@ -250,6 +253,16 @@ function clickBody({ x, y, screenWidth, screenHeight, button = 'left', double = 
 
 function typeScript({ text } = {}) {
   return script(here(INPUT_CS), ...typeBody(text));
+}
+// What TypeText throws when it stops (the script then ends without MMOK, the error text is in the output). The single type tool names the reason; the batch
+// reports it as the step's failure message.
+const TYPE_HELD = 'a modifier key is held down', TYPE_MOVED = 'the window in front changed while typing';
+// The reason the typing stopped, or null. The caller removes the echo of our own line first (it holds both phrases inside the C#).
+function typeStopped(output) {
+  const s = String(output == null ? '' : output);
+  if (s.includes(TYPE_HELD)) return TYPE_HELD;
+  if (s.includes(TYPE_MOVED)) return TYPE_MOVED;
+  return null;
 }
 function typeBody(text) {
   if (typeof text !== 'string' || !text) throw new WindowsError('There is no text to type.');
@@ -456,5 +469,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
 Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)

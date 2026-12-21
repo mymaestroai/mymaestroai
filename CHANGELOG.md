@@ -6,7 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
-- **Typing on Windows computers arrives exactly as written.** Your Maestro now types ordinary characters as real key presses for the computer's own keyboard layout, so a slow program no longer turns the end of a line into a repeated letter. The fast helper checks typed text on screen before it reports a job done and says "unverified" when it can't, and reading a window works when Windows doesn't name the window in front.
+- **Typing on Windows computers arrives exactly as written.** Your Maestro now types ordinary characters as real key presses for the computer's own keyboard layout, so a slow program no longer turns the end of a line into a repeated letter. The fast helper checks typed text on screen before it reports a job done and says "unverified" when it can't, and reading a window works when Windows doesn't name the window in front. Each agent can have its own helper model, and the helper reads back every value it types before moving on.
 
 - **Agents can hand routine work on a remote computer to a fast helper.** A new `do` tool lets an agent give a short goal, such as filling in a dialog or saving a file, and a fast model clicks and types through it on that one computer, with the agent's own permissions and checks, then reports back once with what it did and a final screenshot. It never starts a machine job or deletes anything unless the goal names that action, and the agent's Stop ends it at once.
 

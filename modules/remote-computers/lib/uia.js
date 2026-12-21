@@ -11,10 +11,10 @@
 // toShot() turns them into the pixels of a screenshot of the main screen, the inverse of the click mapping (server.js toScreen).
 const win = require('./windows');
 
-const MAX_DEPTH = 8, MAX_LIMIT = 400, MAX_FILTER = 80, MAX_TEXT = 120, MAX_BYTES = 24 * 1024;
+const MAX_DEPTH = 8, MAX_LIMIT = 400, MAX_FILTER = 80, MAX_TEXT = 120, MAX_FOCUS = 4000, MAX_BYTES = 24 * 1024;
 const OK = 'MMUIAOK';
 const BEHIND = 'This window is behind another one: bring it to the front (click its taskbar button or use alt+tab), then read it again before clicking.';
-const ZORDER_NOTE = 'Windows did not name a window in front; this is the top window on the main screen.';
+const ZORDER_NOTE = 'Windows did not name a window in front; this is the top window on the main screen, so no click points are given for it.';
 const WALK_MS = 9000;   // the walk stops by itself after this long: a window that answers slowly cannot hold the computer
 
 // The Windows calls the control tree needs: the window in front, the taskbar's window and the z-order walk (the fallback when Windows names no window in front).
@@ -68,6 +68,10 @@ const BODY = [
   '$mmsb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
   "Write-Output ('MMUIAS ' + $mmsb.Width + ' ' + $mmsb.Height)",
   '$mmroots = New-Object System.Collections.ArrayList',
+  // The control with the keyboard focus, read ONCE here: its name, type and full text (ValuePattern, else TextPattern), up to MAX_FOCUS characters. A password field is never read (v null, p true).
+  '$mmfoe = $null; try { $mmfoe = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { $mmfoe = $null }',
+  `if ($mmfoe -ne $null) { try { $mmfoc = $mmfoe.Current; $mmfov = $null; $mmfow = [bool]$mmfoc.IsPassword; if (-not $mmfow) { $mmfop = $null; if ($mmfoe.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmfop)) { $mmfov = [string]$mmfop.Current.Value } else { $mmfot = $null; if ($mmfoe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmfot)) { $mmfov = [string]$mmfot.DocumentRange.GetText(${MAX_FOCUS}) } }; if ($mmfov -ne $null -and $mmfov.Length -gt ${MAX_FOCUS}) { $mmfov = $mmfov.Substring(0, ${MAX_FOCUS}) } }; `
+    + "$mmfoo = [ordered]@{ n = (& $mmcut ($mmfoc.Name)); t = ($mmfoc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); v = $mmfov }; if ($mmfow) { $mmfoo['p'] = $true }; Write-Output ('MMUIAFOCUS ' + ($mmfoo | ConvertTo-Json -Compress)) } catch { } }",
   // The window in front, asked ONCE: GetForegroundWindow gives zero during an activation change (or for a process that is not on the input desktop), so it is asked up to 5 times, 60 ms apart.
   "$mmfgh = [IntPtr]::Zero; $mmhow = 'none'; for ($mmtry = 0; $mmtry -lt 5; $mmtry++) { $mmfgh = [MMUia]::GetForegroundWindow(); if ($mmfgh -ne [IntPtr]::Zero) { $mmhow = 'fg'; break }; Start-Sleep -Milliseconds 60 }",
   // Still zero: the top window in z-order that is visible, not minimised, not a tool window, has no owner and touches the main screen. Only the window to read; clicks still need the PC-side hit test.
@@ -79,9 +83,9 @@ const BODY = [
   '$mmwalker = [System.Windows.Automation.TreeWalker]::ControlViewWalker',
   '$mmclock = [System.Diagnostics.Stopwatch]::StartNew()',
   '$mmmore = $false',
-  '$mmfg = $mmfgh.ToInt64()',
+  "if ($mmhow -eq 'zorder') { $mmfg = 0 } else { $mmfg = $mmfgh.ToInt64() }",
   PICK,
-  "foreach ($mmroot in $mmroots) { $mmfront = ($mmroot.Current.NativeWindowHandle -eq $mmfg) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
+  "foreach ($mmroot in $mmroots) { $mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
     + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; '
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; if (-not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
     + "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } }; "
@@ -126,13 +130,20 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
 // cx, cy (the point the PC chose and hit-tested, shot pixels) are kept only as whole numbers (inside the shot when `shot` is given); formatElements checks them again.
 function parseUia(stdout, shot) {
   const s = String(stdout == null ? '' : stdout).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
-  const out = { screen: null, windows: [], more: false, ok: false, fg: null };
+  const out = { screen: null, windows: [], more: false, ok: false, fg: null, focus: null };
   const str = (v) => (typeof v === 'string' ? v : '');
   for (const raw of s.split(/\r?\n/)) {
     const l = raw.replace(/^PS [^>]*> ?/, '');
     if (l === OK) { out.ok = true; continue; }
     if (l === 'MMUIAMORE') { out.more = true; continue; }
     if (l === 'MMUIAFG fg' || l === 'MMUIAFG zorder' || l === 'MMUIAFG none') { out.fg = l.slice(8); continue; }
+    if (l.startsWith('MMUIAFOCUS ')) {   // the control with the keyboard focus: its full text (v) is what the hands helper checks typed text against
+      try {
+        const j = JSON.parse(l.slice(11));
+        if (j && typeof j === 'object' && out.focus === null) out.focus = { n: str(j.n), t: str(j.t), v: j.p !== true && typeof j.v === 'string' ? j.v.slice(0, MAX_FOCUS) : null, p: j.p === true };
+      } catch { /* not one of ours */ }
+      continue;
+    }
     let m = /^MMUIAS (\d{1,6}) (\d{1,6})$/.exec(l);
     if (m) { out.screen = { w: Number(m[1]), h: Number(m[2]) }; continue; }
     if (l.startsWith('MMUIAW ')) {
@@ -197,7 +208,8 @@ function formatElements(parsed, shot, clean) {
   let n = 0, dropped = 0;
   for (const w of parsed.windows) {
     lines.push(`Window "${q(w.title)}":`);
-    const behind = w.front === false;   // another window covers it: a click point might hit the window on top, so none is given
+    const guessed = parsed.fg === 'zorder';   // Windows did not name the window in front: the window read is a guess, so no click points for any window (the note above says so)
+    const behind = w.front === false || guessed;   // another window covers it: a click point might hit the window on top, so none is given
     for (const e of w.elements) {
       const b = toShot(e, shot);
       if (!b) { dropped++; continue; }
@@ -206,7 +218,7 @@ function formatElements(parsed, shot, clean) {
       const point = behind ? '' : hitMatches(e, shot) && pointInside(e, shot, e.cx, e.cy) ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
       lines.push(`${n}. ${clean(e.type, 40) || 'Unknown'} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`);
     }
-    if (behind) lines.push(BEHIND);
+    if (behind && !guessed) lines.push(BEHIND);
   }
   if (!n) lines.push('No controls found in that window on this screenshot\'s screen.');
   const tail = [];
