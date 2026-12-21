@@ -311,7 +311,7 @@ test('board_create: a candidate that became isolated while the card was open is 
   deps.ask = async (card) => { cards.push(card); ag.ana = { boss: 'lead', isolated: true }; return 'Add them'; };
   const t = await call('board_create', 'lead', { name: 'Iso', purpose: 'x', members: ['ana', 'cy'], reason: 'r' });
   assert.match(t, /On it: lead, cy\./);
-  assert.match(t, /ana: ana is set to "Keep this agent to itself"/);
+  assert.match(t, /Not added, because something about this agent changed while this was being arranged: ana\. Try again\./);
   assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'cy']);
 });
 
@@ -321,7 +321,7 @@ test('board_create: a candidate whose owner changed while the card was open is n
   deps.ask = async (card) => { cards.push(card); ag.cy = { owner: 'u-kim' }; return 'Add them'; };
   const t = await call('board_create', 'lead', { name: 'Pool', purpose: 'x', members: ['cy'], reason: 'r' });
   assert.match(t, /On it: lead\./);
-  assert.match(t, /cy: cy belongs to another person's agents/);
+  assert.match(t, /Not added, because something about this agent changed while this was being arranged: cy\. Try again\./);
 });
 
 test('board_create: a candidate deleted and re-made (identity changed) while the card was open is not added', async () => {
@@ -334,7 +334,7 @@ test('board_create: a candidate deleted and re-made (identity changed) while the
   deps.ask = async (card) => { cards.push(card); gen = 2; return 'Add them'; };
   const t = await call('board_create', 'lead', { name: 'Remade', purpose: 'x', members: ['ana', 'cy'], reason: 'r' });
   assert.match(t, /On it: lead, ana\./);
-  assert.match(t, /cy: cy is a different agent now\./);
+  assert.match(t, /Not added, because something about this agent changed while this was being arranged: cy\. Try again\./);
 });
 
 test('board_create: ok at first but a card at save time is left out with the try-again line; approval of one never adds another', async () => {
@@ -357,7 +357,7 @@ test('board_create: with no card, everyone is still checked again right before s
   const t = await call('board_create', 'lead', { name: 'NoCard', purpose: 'x', members: ['ana'] });
   assert.equal(cards.length, 0);
   assert.match(t, /On it: lead\./);
-  assert.match(t, /ana: ana is gone\./);
+  assert.match(t, /Not added, because something about this agent changed while this was being arranged: ana\. Try again\./);
 });
 
 test('board_members: a candidate that changed pool or became isolated between card and save is not added; existing comes from membersOf', async () => {
@@ -371,8 +371,7 @@ test('board_members: a candidate that changed pool or became isolated between ca
   const t = await call('board_members', 'lead', { board: b.id, add: ['bo', 'cy', 'dr'], reason: 'r' });
   assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana', 'dr']);
   assert.match(t, new RegExp(`Added to board ${b.id}: dr\\.`));
-  assert.match(t, /cy: cy belongs to another person's agents/);
-  assert.match(t, /bo: bo is set to "Keep this agent to itself"/);
+  assert.match(t, /Not added, because something about these agents changed while this was being arranged: bo and cy\. Try again\./);
   assert.ok(seen.every((e) => Array.isArray(e) && e.includes('lead') && e.includes('ana')));
 });
 
@@ -450,18 +449,6 @@ test('board_members: two concurrent additions that together need a card: the sec
   assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana', 'cy']);
 });
 
-test('board_members: two concurrent additions that do not conflict both land (the second re-runs once)', async () => {
-  const b = mkBoard(['lead']);
-  deps.ctx = async () => { await new Promise((r) => setImmediate(r)); return ctxOf(); };
-  const [t1, t2] = await Promise.all([
-    call('board_members', 'lead', { board: b.id, add: ['bo'] }),
-    call('board_members', 'lead', { board: b.id, add: ['ana'] }),
-  ]);
-  assert.match(t1, /Added to board/);
-  assert.match(t2, /Added to board/);
-  assert.deepEqual(store.listFor('lead')[0].members.sort(), ['ana', 'bo', 'lead']);
-});
-
 test('board_members: a stale same-name entry is not "already on board" and can be re-added', async () => {
   let gen = 1;
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'board-tools-stale-'));
@@ -473,4 +460,116 @@ test('board_members: a stale same-name entry is not "already on board" and can b
   assert.doesNotMatch(t, /already on board/);
   assert.match(t, /Added to board/);
   assert.equal(st.listFor('ana').length, 1);
+});
+
+// ── the one save flow (board_create and board_members add): design save-flow.md ─────────────────────────────
+const CHANGED_RE = /The board changed while this was being arranged; please try again\./;
+const AGAIN_RE = (n) => new RegExp(`Not added, because something about (this agent|these agents) changed while this was being arranged: ${n}\\. Try again\\.`);
+const tmpStore = (whoIs, tag = 'save') => TB.createBoards({ dir: fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), `board-tools-${tag}-`)), now: () => (clock += 1000), whoIs });
+
+test('save flow: a carded candidate deleted and re-made (same name, same pool, now ok, new identity) during the card is not added', async () => {
+  let gen = 1;
+  const st = tmpStore((n) => (world[n] ? { identity: `id-${n}-${n === 'cy' ? gen : 1}`, pool: null } : null));
+  const d = { ...deps, store: st,
+    memberCheck: async (c, n) => (n === 'cy' && gen === 1 ? { verdict: 'card', rule: 6, reason: 'cy is outside', recommend: 'yes' } : { verdict: 'ok' }),
+    ask: async (card) => { cards.push(card); gen = 2; return 'Add them'; } };
+  const b = st.create({ name: 'R', purpose: 'x', members: ['lead', 'ana'], createdBy: 'lead', owner: null }).board;
+  const t = await call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' }, d);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(st.listFor('lead')[0].members, ['lead', 'ana']);
+  assert.match(t, AGAIN_RE('cy'));
+  gen = 1;
+  const t2 = await call('board_create', 'lead', { name: 'R2', purpose: 'x', members: ['cy'], reason: 'r' }, d);
+  assert.match(t2, /On it: lead\./);
+  assert.match(t2, AGAIN_RE('cy'));
+});
+
+test('save flow: one declined, one approved, a concurrent change bumps the revision: "changed", nothing saved, the declined one is never added', async () => {
+  const b = mkBoard(['lead', 'ana']);
+  deps.ask = async (card) => { cards.push(card); store.addMembers(b.id, ['bo'], { by: 'lead' }); return ['cy']; };   // cy approved, nope declined
+  const t = await call('board_members', 'lead', { board: b.id, add: ['cy', 'nope'], reason: 'r' });
+  assert.equal(cards.length, 1, 'one card, and no second one on a retry');
+  assert.match(t, CHANGED_RE);
+  assert.doesNotMatch(t, /Added to board/);
+  assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'ana', 'bo'], 'only the concurrent change is on the board');
+});
+
+test('save flow: classification is against the whole proposed set: the ordinary outsider gets a card too; approve only the protected one -> only it is added; approve both -> both', async () => {
+  const b = mkBoard(['lead', 'ana'], 'lead', 'Whole');
+  deps.ask = async (card) => { cards.push(card); return ['dr']; };
+  let t = await call('board_members', 'lead', { board: b.id, add: ['dr', 'bo'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.match(cards[0].question, /put dr and bo on the team board/, 'bo is on the card although it is ok on its own');
+  assert.match(cards[0].recommend.why, /dr \(.*\)/);
+  assert.deepEqual(store.listFor('lead').find((x) => x.id === b.id).members, ['lead', 'ana', 'dr'], 'bo was not approved');
+  assert.match(t, /Left out \(the owner did not add this agent\): bo\./);
+  const b2 = mkBoard(['lead', 'ana'], 'lead', 'Whole 2');
+  deps.ask = async (card) => { cards.push(card); return 'Add them'; };
+  t = await call('board_members', 'lead', { board: b2.id, add: ['dr', 'bo'], reason: 'r' });
+  assert.deepEqual(store.listFor('lead').find((x) => x.id === b2.id).members, ['lead', 'ana', 'dr', 'bo']);
+  assert.match(t, new RegExp(`Added to board ${b2.id}: dr and bo\\.`));
+  // create: the same whole-set rule
+  cards.length = 0;
+  deps.ask = async (card) => { cards.push(card); return ['dr']; };
+  await call('board_create', 'lead', { name: 'Whole 3', purpose: 'x', members: ['dr', 'bo'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.match(cards[0].question, /put dr and bo on the team board/);
+  assert.deepEqual(store.listFor('lead').find((x) => x.name === 'Whole 3').members, ['lead', 'dr']);
+});
+
+test('save flow: an ok candidate whose identity changes between classify and save is not added (create and add)', async () => {
+  let gen = 1, calls = 0;
+  const st = tmpStore((n) => (world[n] ? { identity: `id-${n}-${n === 'bo' ? gen : 1}`, pool: null } : null));
+  const d = { ...deps, store: st, memberCheck: async () => { calls += 1; if (calls > 1) gen = 2; return { verdict: 'ok' }; } };
+  const b = st.create({ name: 'Idc', purpose: 'x', members: ['lead', 'ana'], createdBy: 'lead', owner: null }).board;
+  const t = await call('board_members', 'lead', { board: b.id, add: ['bo'] }, d);
+  assert.deepEqual(st.listFor('lead')[0].members, ['lead', 'ana']);
+  assert.match(t, AGAIN_RE('bo'));
+  gen = 1; calls = 0;
+  const t2 = await call('board_create', 'lead', { name: 'Idc2', purpose: 'x', members: ['bo'] }, d);
+  assert.match(t2, /On it: lead\./);
+  assert.match(t2, AGAIN_RE('bo'));
+});
+
+test('save flow: the store refuses a commit whose entry identity or pool differs under the lock, and a revision mismatch', async () => {
+  let gen = 1;
+  const st = tmpStore((n) => (world[n] ? { identity: `id-${n}-${n === 'bo' ? gen : 1}`, pool: world[n].owner || null } : null));
+  const b = st.create({ name: 'Lock', purpose: 'x', members: ['lead'], createdBy: 'lead', owner: null }).board;
+  const rev = st.membership(b.id).rev;
+  assert.deepEqual(st.addMembers(b.id, [{ name: 'bo', identity: 'id-bo-OLD', pool: null }], { by: 'lead', expectRev: rev }), { ok: false, reason: 'changed', text: 'The board changed while this was being arranged; please try again.' });
+  assert.deepEqual(st.addMembers(b.id, [{ name: 'bo', identity: 'id-bo-1', pool: 'u-x' }], { by: 'lead', expectRev: rev }).reason, 'changed', 'a different pool');
+  assert.deepEqual(st.addMembers(b.id, [{ name: 'bo', identity: 'id-bo-1', pool: null }, { name: 'ana', identity: 'id-ana-OLD', pool: null }], { by: 'lead', expectRev: rev }).reason, 'changed', 'one bad entry refuses all of them');
+  assert.deepEqual(st.membership(b.id).members.map((m) => m.name), ['lead']);
+  assert.equal(st.addMembers(b.id, [{ name: 'bo', identity: 'id-bo-1', pool: null }], { by: 'lead', expectRev: rev + 5 }).reason, 'changed', 'a revision that moved');
+  assert.equal(st.create({ name: 'Lock2', purpose: 'x', members: [{ name: 'lead', identity: 'id-lead-1', pool: null }, { name: 'bo', identity: 'id-bo-OLD', pool: null }], createdBy: 'lead', owner: null }).reason, 'changed');
+  assert.equal(st.listAll().length, 1, 'the refused create made no board');
+  const ok = st.addMembers(b.id, [{ name: 'bo', identity: 'id-bo-1', pool: null }], { by: 'lead', expectRev: rev });
+  assert.deepEqual(ok, { ok: true, added: ['bo'] });
+  // the same thing through the tool: the identity flips right before the commit
+  const b2 = st.create({ name: 'Lock3', purpose: 'x', members: ['lead'], createdBy: 'lead', owner: null }).board;
+  gen = 1;
+  const wrapped = { ...st, addMembers: (...a) => { gen = 2; return st.addMembers(...a); } };
+  const t = await call('board_members', 'lead', { board: b2.id, add: ['bo'] }, { ...deps, store: wrapped });
+  assert.match(t, CHANGED_RE);
+  assert.deepEqual(st.membership(b2.id).members.map((m) => m.name), ['lead']);
+});
+
+test('save flow: an identity that cannot be read is refused ("could not be identified")', async () => {
+  const st = tmpStore((n) => (world[n] && n !== 'bo' ? { identity: 'id-' + n, pool: null } : null));
+  const d = { ...deps, store: st, memberCheck: async () => ({ verdict: 'ok' }) };
+  const t = await call('board_create', 'lead', { name: 'NoId', purpose: 'x', members: ['bo', 'ana'] }, d);
+  assert.match(t, /On it: lead, ana\./);
+  assert.match(t, /bo: bo could not be identified\./);
+});
+
+test('save flow: two concurrent additions on the same revision: one lands, the other is told "changed" and nothing is retried', async () => {
+  const b = mkBoard(['lead']);
+  deps.ctx = async () => { await new Promise((r) => setImmediate(r)); return ctxOf(); };
+  const [t1, t2] = await Promise.all([
+    call('board_members', 'lead', { board: b.id, add: ['bo'] }),
+    call('board_members', 'lead', { board: b.id, add: ['ana'] }),
+  ]);
+  assert.match(t1, /Added to board/);
+  assert.match(t2, CHANGED_RE);
+  assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'bo']);
 });

@@ -459,3 +459,12 @@ test('same words on both pages: neither page words the Boards entry differently'
   assert.equal(BV.WORDS.heading, 'Boards');
   assert.match(read('mobile.html'), /<section id="screen-boards"[\s\S]*?<h1>Boards<\/h1>/);
 });
+
+test('phone: the board view has the inner padding of the other phone screens (#tasks-body); the desktop padding is unchanged', () => {
+  const css = read('lib/ui-boards.js');
+  const tasks = /#tasks-body \{ padding: ([^;]+);/.exec(read('mobile.html'));
+  assert.ok(tasks, 'the phone Tasks body has a padding');
+  assert.ok(css.includes(`'.bd-root.bd-phone { padding: ${tasks[1]}; }'`), 'the phone root takes the same padding');
+  assert.ok(css.includes("'.bd-root { box-sizing: border-box; padding: 4px 2px 16px;"), 'the desktop root is as before');
+  assert.match(css, /'bd-root' \+ \(st\.phone \? ' bd-phone' : ''\)/);
+});
