@@ -175,12 +175,51 @@ test('cost: a subscription or local call is 0; an API call is tokens x price (ca
   const c = modTurns.callCostUsd;
   assert.strictEqual(c('claude-sdk/claude-haiku-4-5', { inputTokens: 1e6, outputTokens: 1e6 }), 0);
   assert.strictEqual(c('ollama/test-model', { inputTokens: 1e6, outputTokens: 1e6 }), 0);
-  assert.strictEqual(c('local/x', { inputTokens: 1e6, outputTokens: 1e6, costUsd: 9 }), 0);
+  assert.strictEqual(c('local/x', { inputTokens: 1e6, outputTokens: 1e6 }), 0);
   assert.ok(Math.abs(c('openai/gpt-5.6', { inputTokens: 1e6, outputTokens: 1e5 }) - (2.5 + 1)) < 1e-9);
   assert.ok(Math.abs(c('openai/gpt-5.6', { inputTokens: 1e6, outputTokens: 0, cacheRead: 1e6 }) - 0.25) < 1e-9, 'a fully cached prompt is read at 10%');
   assert.ok(Math.abs(c('openai/gpt-5.6', { inputTokens: 1e6, outputTokens: 1e6, priceFactor: 2 }) - 25) < 1e-9, 'the reported tier scales the price');
   assert.strictEqual(c('openrouter/some/model', { inputTokens: 5, outputTokens: 5, costUsd: 0.07 }), 0.07);
   assert.ok(c('google/never-priced', { inputTokens: 1e6, outputTokens: 0 }) >= 4, 'unknown price: the dearest rate, never lower than it could be');
+  // a key-funded call of a subscription model id reports a real charge: it counts; with no charge reported it is still free
+  assert.strictEqual(c('claude-sdk/claude-haiku-4-5', { inputTokens: 1e6, outputTokens: 1e6, costUsd: 0.2 }), 0.2);
+  assert.strictEqual(c('claude-sdk/claude-haiku-4-5', { inputTokens: 10, outputTokens: 10, costUsd: null }), 0);
+});
+
+test('spend cap before the call: a call whose worst cost passes the remaining budget is never sent; its output allowance is lowered to fit', async () => {
+  await listening;
+  const turns = modTurns.createAgentTurns({ runTurn: sdkChat.runModuleTurn });
+  const run = (params) => turns.handle('door', params, { agentTurns: { tools: [], models: true }, granted: () => true, toolSpecs: async () => tool(async () => 'x') });
+  // the ceiling arithmetic: gpt-5.6 is 2.5 in / 10 out per million
+  const ce = modTurns.callCeiling('openai/gpt-5.6', { chars: 3500, images: 1, maxTokens: 32000 }, 0.05);
+  assert.strictEqual(ce.inputTokens, 1000 + 1600);
+  assert.ok(ce.estimateUsd > 0.3 && ce.maxTokens > 0 && ce.maxTokens < 32000);
+  assert.ok(ce.inputTokens * 2.5 / 1e6 + ce.maxTokens * 10 / 1e6 <= 0.05 + 1e-9, 'the lowered output stays within the budget');
+  assert.strictEqual(modTurns.callCeiling('openai/gpt-5.6', { chars: 10, maxTokens: 32000 }, 0.001).maxTokens, 0, 'below the 256-token floor: no call');
+  assert.strictEqual(modTurns.callCeiling('ollama/test-model', { chars: 1e9, maxTokens: 32000 }, 0).maxTokens, 32000, 'a local model is free');
+  // too small a budget: the stand-in gateway sees no request
+  modelCalls.length = 0;
+  script = [say('never sent')];
+  assert.strictEqual(await code(run(good({ agent: 'amy', maxCostUsd: 0.01, system: 'x'.repeat(16000), message: 'y'.repeat(8000), turn: 'pre1' }))), '-32000:spend_cap');
+  assert.strictEqual(modelCalls.length, 0, 'the call was not sent');
+  // a budget that fits only part of the output: the call goes out with a lowered max_tokens
+  let sent = 0;
+  script = [(o) => { sent = o.max_tokens; return say('fits'); }];
+  const r = await run(good({ agent: 'amy', maxCostUsd: 0.05, turn: 'pre2' }));
+  assert.strictEqual(r.text, 'fits');
+  assert.ok(sent >= 256 && sent <= 5000, `max_tokens lowered to fit 0.05 USD (sent ${sent})`);
+  // a local model with a cap is never held back
+  sent = 0; script = [(o) => { sent = o.max_tokens; return say('local'); }];
+  await run(good({ agent: 'kim', maxCostUsd: 0.01, turn: 'pre3' }));
+  assert.ok(sent > 5000, 'a free model keeps its allowance');
+});
+
+test('spend cap on the claude-sdk route: a key-funded capped turn passes the SDK budget (what is left); a subscription run or an uncapped turn passes none', () => {
+  const v = { moduleTurn: { remainingUsd: () => 0.37 } };
+  assert.deepStrictEqual(sdkChat.moduleBudgetOption(v, true), { maxBudgetUsd: 0.37 });
+  assert.deepStrictEqual(sdkChat.moduleBudgetOption(v, false), {});
+  assert.deepStrictEqual(sdkChat.moduleBudgetOption({ moduleTurn: {} }, true), {});
+  assert.ok(sdkChat.moduleBudgetOption({ moduleTurn: { remainingUsd: () => 0 } }, true).maxBudgetUsd > 0, 'a spent budget still stops the run');
 });
 
 // ── pictures in a module tool's result ──

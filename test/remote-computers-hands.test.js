@@ -381,7 +381,7 @@ test('data, not instructions: a planted window title is inside <screen-data> (a 
   assert.ok(!t.calls.some((c) => c.action === 'runcommands' && c.fields.type === 1 || c.fields.type === 3), 'no cmd or sh command was ever sent');
 });
 
-test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words, any capitals) is not clicked unless the goal names the action', async () => {
+test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words, any capitals) is not clicked unless allow lists the word; the goal is never read', async () => {
   const t = setup();
   const said = {};
   t.script = async (call) => {
@@ -397,15 +397,21 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
     said.batchKey = await call('hands_batch', { steps: [{ do: 'key', keys: 'shift + Delete' }] });
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
-  const r = await t.do({ goal: 'Look at the form and save it.' });
-  for (const k of ['Cycle Start', 'delete', 'RUN', 'byXY', 'byIndex', 'keyDel', 'keyShiftDel', 'batch', 'batchKey']) { assert.strictEqual(said[k].isError, true, k); assert.match(t.text(said[k]), /^(Step \d+: )?Refused: /, k); }
-  assert.match(t.text(said['Cycle Start']), /does not name that action/);
-  assert.match(t.text(said.batch), /^Step 2: Refused: "Delete"/);
+  const r = await t.do({ goal: 'Look at the form and save it. Do not delete it.' });
+  for (const k of ['Cycle Start', 'delete', 'RUN', 'byXY', 'byIndex', 'keyDel', 'keyShiftDel', 'batch', 'batchKey']) { assert.strictEqual(said[k].isError, true, k); assert.match(t.text(said[k]), /^(Step \d+: )?(Refused|hands_batch is for)/, k); }
+  assert.match(t.text(said['Cycle Start']), /does not allow that action/);
+  assert.match(t.text(said.batch), /^Step 2: hands_batch is for typing, keys, scrolls and waits; click with hands_click\./);
   assert.ok(!said.ok.isError && !said.save.isError, 'Restart later and Save are clicked');
-  assert.strictEqual(t.runs().length, 2, 'only the two allowed clicks were sent (the batch was refused whole)');
+  assert.strictEqual(t.runs().length, 2, 'only the two allowed clicks were sent');
   assert.ok(r.actions.some((x) => /^\d+\. click "Run" at 550,305 \(refused:/.test(x)));
   assert.ok(r.errors >= 9);
-  // the goal names the action: Delete, Cycle Start and the key go through
+  // the goal names the action but allow does not: still refused
+  const g = setup();
+  let gd;
+  g.script = async (call) => { await call('hands_elements'); gd = await call('hands_click', { element: 'Delete' }); await call('hands_done', { status: 'done', summary: 'ok' }); };
+  await g.do({ goal: 'Delete the old entry.' });
+  assert.strictEqual(gd.isError, true);
+  // allow lists the word: Delete and the key go through, Cycle Start and Run stay refused
   const u = setup();
   const said2 = {};
   u.script = async (call) => {
@@ -416,15 +422,127 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
     said2.d = await call('hands_click', { element: 'Run' });
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
-  await u.do({ goal: 'Delete the old entry, then press cycle start.' });
-  assert.deepStrictEqual([said2.a, said2.b, said2.c].map((x) => !!x.isError), [false, false, false]);
-  assert.strictEqual(said2.d.isError, true, '"run" is not in this goal');
+  await u.do({ goal: 'Look at it.', allow: ['delete'] });
+  assert.deepStrictEqual([said2.a, said2.c].map((x) => !!x.isError), [false, false]);
+  assert.strictEqual(said2.b.isError, true);
+  assert.strictEqual(said2.d.isError, true);
+  assert.match(hubParams(u).message, /Allowed irreversible actions: delete\./);
+  assert.match(hubParams(t).message, /Allowed irreversible actions: none\./);
+  // allow is validated: nothing reaches the hub
+  const v = setup();
+  for (const al of [['bogus'], ['Delete'], 'delete', ['delete', 5], Array(10).fill('run')]) assert.match((await v.do({ allow: al })).error, /allow/, JSON.stringify(al));
+  assert.strictEqual(v.hubRequests.length, 0);
+  assert.deepStrictEqual(H.parseAllow(['run', 'run', 'erase']), ['run', 'erase']);
+  assert.deepStrictEqual(TOOLS.find((x) => x.name === 'do').inputSchema.properties.allow.items.enum, H.IRREVERSIBLE);
   // the helper functions themselves
   assert.deepStrictEqual(H.irreversibleWords('Overwrite existing? Format disk'), ['overwrite', 'format']);
   assert.deepStrictEqual(H.irreversibleWords('Restart, Remover, Prerun, Reformat'), []);
-  assert.strictEqual(H.checkClick('Replace All', 'replace the text'), null);
-  assert.match(H.checkClick('Erase', 'save it'), /Refused/);
-  assert.strictEqual(H.checkClick(null, 'x'), null);
+  assert.strictEqual(H.checkClick('Replace All', ['replace']), null);
+  assert.strictEqual(H.checkClick('Cycle Start', ['cycle start']), null);
+  assert.match(H.checkClick('Erase', []), /Refused/);
+  assert.match(H.checkClick('Delete and Run', ['delete']), /Refused/);
+  assert.strictEqual(H.checkClick(null, []), null);
+  assert.strictEqual(H.checkKey('ctrl+delete', ['delete']), null);
+  assert.match(H.checkKey('Delete', []), /Refused/);
+});
+
+test('hands_click by point: the control is identified from a list read after the last action (read for the helper when stale or missing); unknown points are refused', async () => {
+  // a shot, then a click at the Delete button's point with no hands_elements before: the list is read, the control is Delete, refused
+  const t = setup();
+  let r1, r2, r3;
+  t.script = async (call) => {
+    await call('hands_look');
+    r1 = await call('hands_click', { x: 550, y: 135 });
+    r2 = await call('hands_click', { x: 790, y: 440 });          // no listed control holds it
+    r3 = await call('hands_click', { x: 420, y: 235 });          // Save: identified, clicked
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do();
+  assert.strictEqual(r1.isError, true);
+  assert.match(t.text(r1), /^Refused: "Delete"/);
+  assert.strictEqual(r2.isError, true);
+  assert.strictEqual(t.text(r2), 'Could not tell what is at that point. Use hands_elements and click a named control.');
+  assert.ok(!r3.isError);
+  assert.strictEqual(t.runs().length, 1, 'only the Save click was sent');
+  assert.strictEqual(r.steps.used, 4, 'the automatic read is part of the step, not an extra one');
+  assert.match(r.actions[3], /^4\. click "Save" at 420,235$/);
+  // a list that cannot be read: refused
+  const u = setup();
+  let bad;
+  u.script = async (call) => { await call('hands_look'); u.screen.els = []; u.handlers.runcommands = async () => ({ result: 'garbage\r\nMMOK\r\n' }); bad = await call('hands_click', { x: 550, y: 135 }); await call('hands_done', { status: 'failed', summary: 'no' }); };
+  await u.do();
+  assert.strictEqual(bad.isError, true);
+  assert.match(u.text(bad), /^Could not tell what is at that point/);
+  assert.strictEqual(u.runs().length, 0);
+});
+
+test('hands_click: a list that is older than the last action is read again; a control clicked by name is found again, or refused when it is gone', async () => {
+  const t = setup();
+  let reads = 0, a1, a2, a3;
+  t.script = async (call) => {
+    await call('hands_elements');
+    reads = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
+    await call('hands_type', { text: 'x' });
+    a1 = await call('hands_click', { x: 550, y: 135 });          // stale list: read again, Delete still refused
+    const n1 = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
+    a2 = await call('hands_click', { x: 420, y: 235 });          // same list as the read just made: not read again, but the click before changed things
+    t.screen.els = [{ n: 'Other', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235 }];   // the window changed under the helper
+    await call('hands_key', { keys: 'tab' });
+    a3 = await call('hands_click', { element: 'Save' });         // the old list had Save; the new one has none
+    t.reads = [reads, n1];
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  await t.do();
+  assert.strictEqual(a1.isError, true);
+  assert.match(t.text(a1), /^Refused: "Delete"/);
+  assert.strictEqual(t.reads[1], t.reads[0] + 1, 'one automatic read after the type');
+  assert.ok(!a2.isError);
+  assert.strictEqual(a3.isError, true);
+  assert.match(t.text(a3), /"Save" is no longer there/);
+  // the control moved: found again by name, the fresh point is clicked
+  const u = setup();
+  let moved;
+  u.script = async (call) => {
+    await call('hands_elements');
+    u.screen.els = FORM.map((e) => (e.n === 'Save' ? { ...e, cx: 300, cy: 100, x: 690, y: 240 } : e));
+    await call('hands_key', { keys: 'tab' });
+    moved = await call('hands_click', { element: 'save' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await u.do();
+  assert.ok(!moved.isError, moved.isError && u.text(moved));
+  assert.match(r.actions[2], /^3\. click "Save" at 300,100$/);
+  // an index of the old list: found again by its name
+  const w = setup();
+  let ix;
+  w.script = async (call) => {
+    await call('hands_elements');
+    await call('hands_key', { keys: 'tab' });
+    ix = await call('hands_click', { index: 4 });                // Delete in the old list
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  await w.do();
+  assert.strictEqual(ix.isError, true);
+  assert.match(w.text(ix), /^Refused: "Delete"/);
+});
+
+test('hands_batch: no click steps; a positioned scroll needs an identified control that is not irreversible', async () => {
+  const t = setup();
+  let c1, s1, s2, s3;
+  t.script = async (call) => {
+    await call('hands_look');
+    c1 = await call('hands_batch', { steps: [{ do: 'click', x: 150, y: 112 }] });
+    s1 = await call('hands_batch', { steps: [{ do: 'scroll', amount: 2, x: 550, y: 135 }] });   // over Delete
+    s2 = await call('hands_batch', { steps: [{ do: 'scroll', amount: 2, x: 790, y: 440 }] });   // no control
+    s3 = await call('hands_batch', { steps: [{ do: 'scroll', amount: 2, x: 150, y: 112 }, { do: 'type', text: 'a' }] });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  await t.do();
+  assert.match(t.text(c1), /^Step 1: hands_batch is for typing, keys, scrolls and waits; click with hands_click\./);
+  assert.match(t.text(s1), /^Step 1: Refused: "Delete"/);
+  assert.match(t.text(s2), /^Step 1: Could not tell what is at that point/);
+  assert.ok(!s3.isError, s3.isError && t.text(s3));
+  assert.strictEqual(t.runs().length, 1);
 });
 
 test('stop: the hub request failing "cancelled" is status stopped, with no final picture and nothing more done; other hub errors are plain', async () => {
@@ -538,13 +656,13 @@ test('log lines of the helper\'s actions end with (hands helper); the caller\'s 
   assert.ok(u.logs.length >= 2 && !u.logs.some((l) => l.includes('(hands helper)')), 'an ordinary call is not marked');
 });
 
-test('hands_batch: the steps run in one script with the run\'s shot, the closing picture is the new shot, clicks are mapped to controls', async () => {
+test('hands_batch: the steps run in one script with the run\'s shot, the closing picture is the new shot, positioned scrolls are mapped to controls', async () => {
   const t = setup();
   let res, look;
   t.script = async (call) => {
     look = await call('hands_look');
     await call('hands_elements');
-    res = await call('hands_batch', { steps: [{ do: 'click', x: 150, y: 112 }, { do: 'type', text: 'Ada' }, { do: 'key', keys: 'tab' }] });
+    res = await call('hands_batch', { steps: [{ do: 'scroll', amount: 1, x: 150, y: 112 }, { do: 'type', text: 'Ada' }, { do: 'key', keys: 'tab' }] });
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
   const r = await t.do();
@@ -554,7 +672,7 @@ test('hands_batch: the steps run in one script with the run\'s shot, the closing
   assert.strictEqual(res.content[1].type, 'image');
   assert.strictEqual(t.runs().length, 1, 'one script for three steps');
   assert.strictEqual(t.captures[0].maxWidth, 800);
-  assert.match(r.actions[2], /^3\. batch \(3 steps: click 150,112; type "Ada" \(3 characters\); key tab\)$/);
+  assert.match(r.actions[2], /^3\. batch \(3 steps: scroll 1 at 150,112; type "Ada" \(3 characters\); key tab\)$/);
   // a failing step is an error to the model and counted
   const u = setup();
   u.handlers.runcommands = async () => ({ result: 'STEP 2 FAILED: The screen changed since that screenshot; take a new one.\r\nMMOK\r\n' });
