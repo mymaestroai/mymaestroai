@@ -573,3 +573,33 @@ test('save flow: two concurrent additions on the same revision: one lands, the o
   assert.match(t2, CHANGED_RE);
   assert.deepEqual(store.listFor('lead')[0].members, ['lead', 'bo']);
 });
+
+test('save flow: the creator deleted and re-made (new identity) while the owner card is open: no board, the changed line', async () => {
+  let gen = 1;
+  const st = tmpStore((n) => (world[n] ? { identity: `id-${n}-${n === 'lead' ? gen : 1}`, pool: null } : null));
+  const d = { ...deps, store: st, ask: async (card) => { cards.push(card); gen = 2; return 'Add them'; } };
+  const t = await call('board_create', 'lead', { name: 'Remade', purpose: 'x', members: ['cy'], reason: 'r' }, d);
+  assert.equal(cards.length, 1);
+  assert.match(t, CHANGED_RE);
+  assert.equal(st.listAll().length, 0, 'no board was created for the replacement');
+});
+
+test('save flow: the adding agent deleted and re-made while the owner card is open: nothing is added', async () => {
+  let gen = 1;
+  const st = tmpStore((n) => (world[n] ? { identity: `id-${n}-${n === 'lead' ? gen : 1}`, pool: null } : null));
+  const d = { ...deps, store: st, ask: async (card) => { cards.push(card); gen = 2; return 'Add them'; } };
+  const b = st.create({ name: 'Adder', purpose: 'x', members: ['lead', 'ana'], createdBy: 'lead', owner: null }).board;
+  const t = await call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' }, d);
+  assert.equal(cards.length, 1);
+  assert.match(t, CHANGED_RE);
+  assert.deepEqual(st.membership(b.id).members.map((m) => m.name), ['lead', 'ana']);
+});
+
+test('save flow: the adding agent removed from the board while the owner card is open: nothing is added', async () => {
+  const b = mkBoard(['lead', 'ana'], 'ana', 'Left');
+  deps.ask = async (card) => { cards.push(card); store.removeMember(b.id, 'lead', { by: 'lead' }); return 'Add them'; };
+  const t = await call('board_members', 'lead', { board: b.id, add: ['cy'], reason: 'r' });
+  assert.equal(cards.length, 1);
+  assert.match(t, CHANGED_RE);
+  assert.deepEqual(store.membership(b.id).members.map((m) => m.name), ['ana']);
+});
