@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **App rooms: desktop programs your agents can drive, sealed off from everything else.** Add App rooms under Data connectors to run a desktop program (an AppImage or .deb from your Files) in its own sealed container on its own hidden screen; agents you allow can look at it, click and type, and pass files in and out, and it reaches no network unless you list addresses for it. Docker is needed, and nothing changes until you add a room.
 - **Typing on Windows computers arrives exactly as written.** Your Maestro now types ordinary characters as real key presses for the computer's own keyboard layout, so a slow program no longer turns the end of a line into a repeated letter. The fast helper checks typed text on screen before it reports a job done and says "unverified" when it can't, and reading a window works when Windows doesn't name the window in front. Each agent can have its own helper model, and the helper reads back every value it types before moving on.
 - **Meeting alerts only work when a calendar is set up.** Without one, your Maestro no longer tries to reach the calendar every minute or fills its log with errors; it says once at start that meeting alerts are off.
 - **Plan usage is only read when you're signed in to Claude.** Without a Claude sign-in, your Maestro no longer starts a Claude program every few minutes to read plan usage; it starts reading as soon as you sign in.

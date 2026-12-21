@@ -1,0 +1,12 @@
+body { font: 15px/1.4 system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1c1f24; }
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+h1 { margin: .2rem 0; }
+h2 { margin-top: 2rem; font-size: 1.1rem; }
+.muted, .help { color: #5a6270; }
+.help { margin: .15rem 0 .8rem; font-size: .9em; }
+label { display: block; font-weight: 600; margin-top: .6rem; }
+input { width: 100%; box-sizing: border-box; padding: .4rem; font: inherit; }
+button { margin-top: .4rem; padding: .4rem .9rem; font: inherit; }
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #e3e6ea; vertical-align: top; }
+.bad { color: #a11; }

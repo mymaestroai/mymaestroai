@@ -1,0 +1,53 @@
+#!/bin/sh
+# roomd: PID 1 of an app room. Starts the virtual screen, a bare window manager and an accessibility bus,
+# then waits. It exits (so the container stops) when the screen dies. It never starts the app (roomctl app-start does).
+W="${ROOM_W:-1600}"
+H="${ROOM_H:-1000}"
+case "$W" in ''|*[!0-9]*) W=1600 ;; esac
+case "$H" in ''|*[!0-9]*) H=1000 ;; esac
+[ "$W" -lt 640 ] && W=640
+[ "$W" -gt 3840 ] && W=3840
+[ "$H" -lt 480 ] && H=480
+[ "$H" -gt 2160 ] && H=2160
+
+export HOME="${HOME:-/home/room}"
+export DISPLAY=:1
+export XDG_RUNTIME_DIR=/tmp/runtime
+mkdir -p /tmp/.X11-unix "$XDG_RUNTIME_DIR" 2>/dev/null
+chmod 0700 "$XDG_RUNTIME_DIR" 2>/dev/null
+
+Xvfb :1 -screen 0 "${W}x${H}x24" -nolisten tcp >/tmp/xvfb.log 2>&1 &
+XPID=$!
+
+i=0
+while ! xdpyinfo -display :1 >/dev/null 2>&1; do
+  i=$((i + 1))
+  if [ "$i" -gt 100 ] || ! kill -0 "$XPID" 2>/dev/null; then
+    echo "roomd: the screen did not start" >&2
+    cat /tmp/xvfb.log >&2 2>/dev/null
+    exit 1
+  fi
+  sleep 0.1
+done
+
+# One session bus for the room (the accessibility bus hangs off it). Its address goes to a file roomctl reads.
+: >/tmp/room.env
+if command -v dbus-launch >/dev/null 2>&1; then
+  DBUS_OUT="$(dbus-launch --sh-syntax 2>/dev/null)"
+  if [ -n "$DBUS_OUT" ]; then
+    eval "$DBUS_OUT"
+    export DBUS_SESSION_BUS_ADDRESS
+    printf 'DBUS_SESSION_BUS_ADDRESS=%s\n' "$DBUS_SESSION_BUS_ADDRESS" >/tmp/room.env
+  fi
+fi
+
+openbox >/tmp/openbox.log 2>&1 &
+
+# Stop when the screen dies; stop the helpers when told to.
+trap 'kill "$XPID" 2>/dev/null; exit 0' TERM INT
+while kill -0 "$XPID" 2>/dev/null; do
+  sleep 1 &
+  wait $! 2>/dev/null
+done
+echo "roomd: the screen stopped" >&2
+exit 1

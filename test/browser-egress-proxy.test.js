@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const net = require('net');
 const http = require('http');
-const { createFilteringProxy, classifyIp, isBlockedHost, pickTarget } = require('../lib/browser-box/egress-proxy.js');
+const { createFilteringProxy, classifyIp, isBlockedHost, pickTarget, parseAllowHosts } = require('../lib/browser-box/egress-proxy.js');
 
 const PUBLIC = '93.184.216.34';
 
@@ -89,6 +89,49 @@ test('pickTarget: lookup failure is reported as failed, not as a public target',
   assert.ok(r.refused && r.failed);
 });
 
+// ---------- allow list ----------
+
+test('parseAllowHosts keeps valid host / host:port items only', () => {
+  assert.deepStrictEqual(
+    parseAllowHosts('a.example.com, b.example.org:8443,93.184.216.1,bad_name,,c.example.com.'),
+    ['a.example.com:443', 'b.example.org:8443', 'c.example.com:443']);
+  assert.deepStrictEqual(parseAllowHosts(''), []);
+  assert.deepStrictEqual(parseAllowHosts(undefined), []);
+  assert.deepStrictEqual(parseAllowHosts('93.184.216.1, 2001:db8::1, [2001:db8::1]:8443, a.example.com:0, a.example.com:65536, a.example.com:80x, a..b.example.com, .a.example.com, a.example.com:'), []);
+  assert.deepStrictEqual(parseAllowHosts('A.Example.Com. '), ['a.example.com:443']);
+});
+
+test('pickTarget: allow list - exact host+port only', async () => {
+  const lookup = async () => [{ address: PUBLIC, family: 4 }];
+  const allowHosts = ['a.example.com:443'];
+  assert.deepStrictEqual(await pickTarget('a.example.com', 443, { lookup, allowHosts }), { ip: PUBLIC, port: 443 });
+  const wrongPort = await pickTarget('a.example.com', 80, { lookup, allowPorts: '80,443', allowHosts });
+  assert.ok(wrongPort.refused && /allow list/.test(wrongPort.refused));
+  const otherHost = await pickTarget('b.example.com', 443, { lookup, allowHosts });
+  assert.ok(otherHost.refused && /allow list/.test(otherHost.refused));
+  const sub = await pickTarget('sub.a.example.com', 443, { lookup, allowHosts });
+  assert.ok(sub.refused && /allow list/.test(sub.refused));
+  const upper = await pickTarget('A.Example.Com.', 443, { lookup, allowHosts });
+  assert.deepStrictEqual(upper, { ip: PUBLIC, port: 443 });
+});
+
+test('pickTarget: empty allow list behaves exactly as without the option', async () => {
+  const lookup = async () => [{ address: PUBLIC, family: 4 }];
+  for (const [host, port, extra] of [['a.example.com', 443, {}], ['b.example.com', 443, {}], ['a.example.com', 80, { allowPorts: '80,443' }], ['sub.a.example.com', 443, {}]]) {
+    const without = await pickTarget(host, port, { lookup, ...extra });
+    const withEmpty = await pickTarget(host, port, { lookup, allowHosts: [], ...extra });
+    assert.deepStrictEqual(withEmpty, without, `${host}:${port}`);
+  }
+});
+
+test('pickTarget: allow list does not widen allowPorts', async () => {
+  const lookup = async () => [{ address: PUBLIC, family: 4 }];
+  const r = await pickTarget('b.example.org', 8443, { lookup, allowHosts: ['b.example.org:8443'] });
+  assert.ok(r.refused && /not allowed/.test(r.refused));
+  const ok = await pickTarget('b.example.org', 8443, { lookup, allowPorts: '80,443,8443', allowHosts: ['b.example.org:8443'] });
+  assert.deepStrictEqual(ok, { ip: PUBLIC, port: 8443 });
+});
+
 // ---------- real proxy on 127.0.0.1:0 ----------
 
 async function startProxy(opts = {}) {
@@ -98,7 +141,7 @@ async function startProxy(opts = {}) {
     lookup: opts.lookup || (async () => [{ address: PUBLIC, family: 4 }]),
     connect: (ip, port) => { calls.push({ ip, port }); return opts.connect ? opts.connect(ip, port) : net.connect(1, '127.0.0.1'); },
     log: (...a) => logs.push(a.join(' ')),
-    allowPorts: opts.allowPorts, blockPorts: opts.blockPorts,
+    allowPorts: opts.allowPorts, blockPorts: opts.blockPorts, allowHosts: opts.allowHosts,
   });
   await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
   return { proxy, calls, logs, port: proxy.address().port, stop: () => { proxy.closeAll(); proxy.close(); } };
@@ -260,6 +303,19 @@ test('logs never contain headers or bodies', async () => {
     await raw(p.port, 'GET http://127.0.0.1/ HTTP/1.1\r\nHost: x\r\nCookie: secret-cookie\r\nConnection: close\r\n\r\n');
     assert.ok(p.logs.length >= 1);
     assert.ok(!p.logs.join('\n').includes('secret-cookie'));
+  } finally { p.stop(); }
+});
+
+test('createFilteringProxy: allow list - refused CONNECT and plain HTTP get 403 with the reason logged', async () => {
+  const p = await startProxy({ allowHosts: ['a.example.com:443'] });
+  try {
+    assert.strictEqual(status(await raw(p.port, 'CONNECT b.example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n')), 403);
+    assert.strictEqual(status(await raw(p.port, 'CONNECT sub.a.example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n')), 403);
+    assert.strictEqual(status(await raw(p.port, 'CONNECT a.example.com:80 HTTP/1.1\r\nHost: x\r\n\r\n')), 403);   // not the listed port (80 fails the port check first anyway)
+    assert.strictEqual(status(await raw(p.port, 'GET http://b.example.com/ HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n')), 403);
+    assert.strictEqual(p.calls.length, 0);
+    assert.ok(p.logs.some((l) => /REFUSE b\.example\.com 443 .*allow list/.test(l)));
+    assert.ok(p.logs.some((l) => /REFUSE sub\.a\.example\.com 443 .*allow list/.test(l)));
   } finally { p.stop(); }
 });
 

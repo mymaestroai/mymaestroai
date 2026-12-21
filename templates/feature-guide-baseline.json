@@ -1094,6 +1094,7 @@
     "write_shared_memory"
   ],
   "modules": [
+    "app-rooms",
     "google-drive",
     "oura",
     "remote-computers",

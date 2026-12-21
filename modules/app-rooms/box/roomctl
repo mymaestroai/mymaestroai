@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""roomctl: the control tool inside an app room (run with `docker exec <container> roomctl ...`).
+
+  roomctl shot                 PNG of the whole screen on stdout
+  roomctl size                 {"w":1600,"h":1000}
+  roomctl input [--dry-run]    JSON array of steps on stdin -> {"ok":true,"done":N} or {"ok":false,"step":i,"error":"..."}
+  roomctl app-start            run $ROOM_LAUNCH detached -> {"ok":true,"pid":n}
+  roomctl app-stop             TERM the app's process group, KILL after 5 s -> {"ok":true}
+  roomctl app-status           {"running":bool,"pid":n|null,"windows":["title",...]}
+
+Exit codes: 0 ok, 2 refused (bad input, app already running, ...), 1 error ({"error":"..."}).
+Python standard library only. --dry-run validates and prints the xdotool argument lists without running them
+(optionally with --size WxH instead of asking the screen).
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+PID_FILE = "/tmp/app.pid"
+LOG_FILE = "/tmp/app.log"
+ENV_FILE = "/tmp/room.env"
+HOME_DIR = "/home/room"
+KEYS_RE = re.compile(r"^[A-Za-z0-9_+]{1,64}$")
+MAX_STEPS = 100
+MAX_TEXT = 2000
+MAX_WAIT_ONE = 3000
+MAX_WAIT_ALL = 10000
+CMD_TIMEOUT = 20
+
+BUTTONS = {"left": "1", "middle": "2", "right": "3"}
+SCROLL = {"up": "4", "down": "5", "left": "6", "right": "7"}
+
+
+class Refused(Exception):
+    def __init__(self, msg, step=None):
+        Exception.__init__(self, msg)
+        self.msg = msg
+        self.step = step
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def run(argv, timeout=CMD_TIMEOUT, binary=False):
+    p = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    if p.returncode != 0:
+        err = p.stderr.decode("utf8", "replace").strip()[:300]
+        raise RuntimeError("%s failed: %s" % (argv[0], err or ("exit %d" % p.returncode)))
+    return p.stdout if binary else p.stdout.decode("utf8", "replace")
+
+
+def screen_size():
+    parts = run(["xdotool", "getdisplaygeometry"]).split()
+    return int(parts[0]), int(parts[1])
+
+
+def child_env():
+    env = dict(os.environ)
+    env.setdefault("DISPLAY", ":1")
+    env.setdefault("HOME", HOME_DIR)
+    try:
+        with open(ENV_FILE, "r") as f:
+            for line in f:
+                k, _, v = line.rstrip("\n").partition("=")
+                if k and v:
+                    env[k] = v
+    except OSError:
+        pass
+    return env
+
+
+# ---------- input ----------
+
+def need_int(step, key, lo, hi, i):
+    v = step.get(key)
+    if not is_int(v):
+        raise Refused("%s must be an integer" % key, i)
+    if v < lo or v > hi:
+        raise Refused("%s %d is outside %d..%d" % (key, v, lo, hi), i)
+    return v
+
+
+def plan_input(steps, w, h):
+    """Validate every step first; return [(step, [argv, ...])]. Nothing runs here."""
+    if not isinstance(steps, list):
+        raise Refused("input must be a JSON array")
+    if len(steps) > MAX_STEPS:
+        raise Refused("too many steps (max %d)" % MAX_STEPS)
+    plan = []
+    text_total = 0
+    wait_total = 0
+    for i, s in enumerate(steps):
+        if not isinstance(s, dict):
+            raise Refused("step must be an object", i)
+        do = s.get("do")
+        if not isinstance(do, str):
+            raise Refused("step needs a 'do' string", i)
+        if do == "click":
+            x = need_int(s, "x", 0, w - 1, i)
+            y = need_int(s, "y", 0, h - 1, i)
+            button = s.get("button", "left")
+            if not isinstance(button, str) or button not in BUTTONS:
+                raise Refused("button must be left, right or middle", i)
+            dbl = s.get("double", False)
+            if not isinstance(dbl, bool):
+                raise Refused("double must be true or false", i)
+            click = ["xdotool", "click"] + (["--repeat", "2", "--delay", "60"] if dbl else []) + [BUTTONS[button]]
+            plan.append((s, [["xdotool", "mousemove", "--sync", str(x), str(y)], click]))
+        elif do == "move":
+            x = need_int(s, "x", 0, w - 1, i)
+            y = need_int(s, "y", 0, h - 1, i)
+            plan.append((s, [["xdotool", "mousemove", "--sync", str(x), str(y)]]))
+        elif do == "type":
+            t = s.get("text")
+            if not isinstance(t, str) or t == "":
+                raise Refused("text must be a non-empty string", i)
+            if "\x00" in t:
+                raise Refused("text may not contain a NUL character", i)
+            text_total += len(t)
+            if text_total > MAX_TEXT:
+                raise Refused("too much text (max %d characters in one batch)" % MAX_TEXT, i)
+            plan.append((s, [["xdotool", "type", "--delay", "12", "--", t]]))
+        elif do == "key":
+            k = s.get("keys")
+            if not isinstance(k, str) or not KEYS_RE.match(k):
+                raise Refused("keys must match [A-Za-z0-9_+]{1,64}", i)
+            plan.append((s, [["xdotool", "key", "--clearmodifiers", k]]))
+        elif do == "scroll":
+            x = need_int(s, "x", 0, w - 1, i)
+            y = need_int(s, "y", 0, h - 1, i)
+            d = s.get("direction")
+            if not isinstance(d, str) or d not in SCROLL:
+                raise Refused("direction must be up, down, left or right", i)
+            n = need_int(s, "amount", 1, 10, i)
+            plan.append((s, [["xdotool", "mousemove", "--sync", str(x), str(y)],
+                             ["xdotool", "click", "--repeat", str(n), "--delay", "30", SCROLL[d]]]))
+        elif do == "wait":
+            ms = need_int(s, "ms", 0, MAX_WAIT_ONE, i)
+            wait_total += ms
+            if wait_total > MAX_WAIT_ALL:
+                raise Refused("waits add up to more than %d ms" % MAX_WAIT_ALL, i)
+            plan.append((s, [["sleep", "%.3f" % (ms / 1000.0)]]))
+        elif do == "drag":
+            x = need_int(s, "x", 0, w - 1, i)
+            y = need_int(s, "y", 0, h - 1, i)
+            x2 = need_int(s, "x2", 0, w - 1, i)
+            y2 = need_int(s, "y2", 0, h - 1, i)
+            plan.append((s, [["xdotool", "mousemove", "--sync", str(x), str(y)],
+                             ["xdotool", "mousedown", "1"],
+                             ["xdotool", "mousemove", "--sync", str(x2), str(y2)],
+                             ["xdotool", "mouseup", "1"]]))
+        else:
+            raise Refused("unknown action '%s'" % do[:40], i)
+    return plan
+
+
+def cmd_input(args):
+    dry = "--dry-run" in args
+    size = None
+    if "--size" in args:
+        try:
+            m = re.match(r"^(\d+)x(\d+)$", args[args.index("--size") + 1])
+            size = (int(m.group(1)), int(m.group(2)))
+        except (IndexError, AttributeError):
+            raise Refused("--size needs WxH")
+    raw = sys.stdin.read(1024 * 1024 + 1)
+    if len(raw) > 1024 * 1024:
+        raise Refused("input is too large")
+    try:
+        steps = json.loads(raw)
+    except ValueError:
+        raise Refused("stdin is not valid JSON")
+    if size is None:
+        size = (1600, 1000) if dry else screen_size()
+    plan = plan_input(steps, size[0], size[1])
+    if dry:
+        out({"ok": True, "steps": [argvs for _, argvs in plan]})
+        return 0
+    for i, (_, argvs) in enumerate(plan):
+        try:
+            for argv in argvs:
+                if argv[0] == "sleep":
+                    time.sleep(float(argv[1]))
+                else:
+                    run(argv)
+        except Exception as e:  # stop at the first failing step
+            out({"ok": False, "step": i, "error": str(e)[:300]})
+            return 1
+    out({"ok": True, "done": len(plan)})
+    return 0
+
+
+# ---------- app ----------
+
+def read_pid():
+    try:
+        with open(PID_FILE, "r") as f:
+            n = int(f.read().strip())
+        return n if n > 1 else None
+    except (OSError, ValueError):
+        return None
+
+
+def pid_alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:  # a zombie is not running
+        with open("/proc/%d/stat" % pid, "r") as f:
+            if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                return False
+    except (OSError, IndexError):
+        pass
+    return True
+
+
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def cmd_app_start():
+    launch = os.environ.get("ROOM_LAUNCH", "").strip()
+    if not launch:
+        raise Refused("ROOM_LAUNCH is not set")
+    if pid_alive(read_pid()):
+        raise Refused("the app is already running")
+    log = open(LOG_FILE, "ab")
+    cwd = HOME_DIR if os.path.isdir(HOME_DIR) else "/"
+    p = subprocess.Popen(["sh", "-c", launch], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                         cwd=cwd, env=child_env(), start_new_session=True, close_fds=True)
+    log.close()
+    with open(PID_FILE, "w") as f:
+        f.write(str(p.pid))
+    out({"ok": True, "pid": p.pid})
+    return 0
+
+
+def cmd_app_stop():
+    pid = read_pid()
+    if pid and group_alive(pid):
+        try:
+            os.killpg(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        end = time.time() + 5
+        while time.time() < end and group_alive(pid):
+            time.sleep(0.1)
+        if group_alive(pid):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            time.sleep(0.2)
+    try:
+        os.unlink(PID_FILE)
+    except OSError:
+        pass
+    out({"ok": True})
+    return 0
+
+
+def cmd_app_status():
+    pid = read_pid()
+    running = pid_alive(pid)
+    windows = []
+    try:
+        ids = run(["xdotool", "search", "--onlyvisible", "--name", "."]).split()
+        for wid in ids:
+            if len(windows) >= 20:
+                break
+            try:
+                name = run(["xdotool", "getwindowname", wid]).strip()
+            except Exception:
+                continue
+            if name:
+                windows.append(name[:200])
+    except Exception:
+        pass
+    out({"running": running, "pid": pid if running else None, "windows": windows})
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2:
+        raise Refused("usage: roomctl shot|size|input|app-start|app-stop|app-status")
+    c = argv[1]
+    if c == "shot":
+        png = run(["import", "-window", "root", "png:-"], binary=True)
+        if not png.startswith(b"\x89PNG"):
+            raise RuntimeError("the screen capture was not a PNG")
+        sys.stdout.buffer.write(png)
+        sys.stdout.buffer.flush()
+        return 0
+    if c == "size":
+        w, h = screen_size()
+        out({"w": w, "h": h})
+        return 0
+    if c == "input":
+        return cmd_input(argv[2:])
+    if c == "app-start":
+        return cmd_app_start()
+    if c == "app-stop":
+        return cmd_app_stop()
+    if c == "app-status":
+        return cmd_app_status()
+    raise Refused("unknown command '%s'" % c[:40])
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except Refused as e:
+        o = {"ok": False, "error": e.msg}
+        if e.step is not None:
+            o["step"] = e.step
+        out(o)
+        sys.exit(2)
+    except Exception as e:
+        out({"error": str(e)[:300]})
+        sys.exit(1)
