@@ -48,16 +48,16 @@ const PICK = '$mmpick = { param($e, $r) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [
   + '$hit = $null; try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($sxp, $syp))) } catch { $hit = $null }; '
   + '$a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { return @($px, $py, $sxp, $syp) }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ } } }; return $null }';
 
-// The exact variant (the hands helper only; option `exact`): the same walk up from the hit element, but any element strictly between the hit and the control
-// whose control type is in ACTIONABLE (a constant of this file, no agent input) rejects that candidate: only plain decoration (text, images, panes...) may
-// sit on top of the control. A type that cannot be read counts as actionable.
-const ACTIONABLE = ['Button', 'SplitButton', 'MenuItem', 'ListItem', 'TreeItem', 'TabItem', 'Hyperlink', 'CheckBox', 'RadioButton', 'ComboBox', 'Edit', 'Slider', 'Spinner', 'ScrollBar', 'DataItem', 'HeaderItem'];
+// The exact variant (the hands helper only; option `exact`): a whitelist instead of the walk up. A candidate pixel is accepted only when the hit element IS the
+// control (Automation.Compare), or the hit element's control type is exactly Text or Image and its direct parent is the control. Nothing else, no further walk;
+// any exception or unreadable type rejects the candidate (the loop goes on to the next pixel). Constant text, no agent input.
+const WALK_FROM = '$a = $hit; $steps = 0; while (';
 const WALK_UP = 'try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ }';
-if (!PICK.includes(WALK_UP)) throw new Error('uia.js: PICK changed');
-const PICK_HEAD = '$mmpick = { param($e, $r) ';
-const EXACT_HEAD = `${PICK_HEAD}$mmact = @(${ACTIONABLE.map((t) => `'${t}'`).join(', ')}); `;
-const EXACT_STEP = "$mmty = ''; try { $mmty = ($a.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '') } catch { $mmty = 'Button' }; if ($mmact -contains $mmty) { break }; ";
-const PICK_EXACT = PICK.replace(PICK_HEAD, () => EXACT_HEAD).replace(WALK_UP, () => EXACT_STEP + WALK_UP);
+if (!PICK.includes(WALK_FROM) || !PICK.includes(WALK_UP)) throw new Error('uia.js: PICK changed');
+const EXACT_CHECK = '$mmok = $false; try { if ([System.Windows.Automation.Automation]::Compare($hit, $e)) { $mmok = $true } else { $mmht = [string]$hit.Current.ControlType.ProgrammaticName; '
+  + "if ($mmht -eq 'ControlType.Text' -or $mmht -eq 'ControlType.Image') { $mmpp = $mmwalker.GetParent($hit); if ([System.Windows.Automation.Automation]::Compare($mmpp, $e)) { $mmok = $true } } } } catch { $mmok = $false }; "
+  + 'if ($mmok) { return @($px, $py, $sxp, $syp) }';
+const PICK_EXACT = PICK.slice(0, PICK.indexOf(WALK_FROM)) + EXACT_CHECK + PICK.slice(PICK.indexOf(WALK_UP) + WALK_UP.length);
 
 // The fixed part. $mmcut cuts a text to MAX_TEXT characters; the walk is breadth first over the control view.
 const BODY = [
@@ -212,4 +212,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n };
 }
 
-module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, ACTIONABLE, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };

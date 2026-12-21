@@ -505,16 +505,17 @@ test('uia parse: hx and hy are kept only as whole numbers inside the screen', ()
 test('uia script: exact only switches constant text (the actionable-types check); the default script is unchanged and exact accepts only a boolean', () => {
   const base = uia.uiaScript({}), exact = uia.uiaScript({ exact: true });
   assert.strictEqual(uia.uiaScript({ exact: false }), base, 'exact false is the old script, byte for byte');
-  assert.ok(!base.includes('$mmact') && base.includes(uia.PICK), 'the old script has no type check');
-  assert.ok(exact.includes(uia.PICK_EXACT) && !exact.includes(uia.PICK) && exact.includes('$mmact'));
+  assert.ok(base.includes(uia.PICK) && /while \(\$a -ne \$null -and \$steps -lt 30\)/.test(base), 'the old script keeps its walk up');
+  assert.ok(exact.includes(uia.PICK_EXACT) && !exact.includes(uia.PICK));
   // the only difference is the constant text of the pick block: the same numbers, filter data and everything else
-  assert.strictEqual(exact.split(uia.PICK_EXACT).join(uia.PICK), base);
-  const list = uia.ACTIONABLE.map((t) => `'${t}'`).join(', ');
-  assert.ok(exact.includes(`$mmact = @(${list})`));
-  for (const t of ['Button', 'SplitButton', 'MenuItem', 'ListItem', 'TreeItem', 'TabItem', 'Hyperlink', 'CheckBox', 'RadioButton', 'ComboBox', 'Edit', 'Slider', 'Spinner', 'ScrollBar', 'DataItem', 'HeaderItem']) assert.ok(uia.ACTIONABLE.includes(t), t);
-  assert.strictEqual(uia.ACTIONABLE.length, 16);
-  // the walk up rejects an actionable element strictly between the hit and the control, after the Compare check
-  assert.match(exact, /if \(\[System\.Windows\.Automation\.Automation\]::Compare\(\$a, \$e\)\) \{ return @\(\$px, \$py, \$sxp, \$syp\) \}; \$mmty = ''; try \{ \$mmty = \(\$a\.Current\.ControlType\.ProgrammaticName -replace '\^ControlType\\\.', ''\) \} catch \{ \$mmty = 'Button' \}; if \(\$mmact -contains \$mmty\) \{ break \}; try \{ \$a = \$mmwalker\.GetParent\(\$a\)/);
+  assert.strictEqual(exact.split(uia.PICK_EXACT).join(uia.PICK), base, 'the pick block is the only difference from the default script');
+  assert.ok(!uia.PICK_EXACT.includes(' while ') && !/\bwhile\b/.test(uia.PICK_EXACT) && !uia.PICK_EXACT.includes('$steps'), 'the exact block has no walk up');
+  assert.ok(!uia.PICK_EXACT.includes('$a ') && !uia.PICK_EXACT.includes('$mmact'), 'no blacklist either');
+  // the whitelist: the hit is the control, or a Text/Image whose DIRECT parent is the control; anything else, or any failure, rejects the pixel
+  assert.ok(uia.PICK_EXACT.includes('[System.Windows.Automation.Automation]::Compare($hit, $e)'));
+  assert.ok(uia.PICK_EXACT.includes("if ($mmht -eq 'ControlType.Text' -or $mmht -eq 'ControlType.Image') { $mmpp = $mmwalker.GetParent($hit); if ([System.Windows.Automation.Automation]::Compare($mmpp, $e)) { $mmok = $true } }"));
+  assert.strictEqual((uia.PICK_EXACT.match(/GetParent/g) || []).length, 1, 'one parent step only');
+  assert.match(uia.PICK_EXACT, /catch \{ \$mmok = \$false \}; if \(\$mmok\) \{ return @\(\$px, \$py, \$sxp, \$syp\) \} \} \}; return \$null \}$/, 'an exception rejects the candidate and the loop moves on');
   // still the same rules: one line, nothing forbidden, the numbers and the filter data the only variable parts
   const full = uia.uiaScript({ exact: true, window: 'a"b$(x)`c;\n', sx: 2.4, sy: 2.4, shotWidth: 1600, shotHeight: 900, screenWidth: 3840, screenHeight: 2160, depth: 3, limit: 50, taskbar: true });
   assert.strictEqual(skeleton(full), skeleton(uia.uiaScript({ exact: true })), 'only the numbers and data differ');

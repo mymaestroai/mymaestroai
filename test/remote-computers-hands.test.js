@@ -472,7 +472,7 @@ test('hands_click by name only: x and y are refused; an unnamed control and a co
   assert.strictEqual(t.runs().length, 1, 'only the named Save click was sent');
   // every read of the helper is the exact script
   const reads = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS'));
-  assert.ok(reads.length >= 1 && reads.every((c) => String(c.fields.cmds).includes('$mmact')), 'the helper reads exact');
+  assert.ok(reads.length >= 1 && reads.every((c) => String(c.fields.cmds).includes('$mmok')), 'the helper reads exact');
   // a control that has a point in the list, but none in the fresh exact list after an action: refused
   const u = setup();
   let gone;
@@ -494,7 +494,7 @@ test('hands_click by name only: x and y are refused; an unnamed control and a co
   await v.raw('elements', { __agent: 'sam', __call: 'call-1', computer: 'demo-pc', shot, exact: true });
   const own = v.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS'));
   assert.ok(own.length >= 1, 'the elements tool ran');
-  assert.ok(own.every((c) => !String(c.fields.cmds).includes('$mmact') && String(c.fields.cmds).includes('$mmpick')), 'not exact');
+  assert.ok(own.every((c) => !String(c.fields.cmds).includes('$mmok') && String(c.fields.cmds).includes('$mmpick')), 'not exact');
   // the hands tool entries no longer offer x and y on a click
   assert.ok(!('x' in TOOLS.find((x) => x.name === 'hands_click').inputSchema.properties));
   assert.match(TOOLS.find((x) => x.name === 'hands_click').description, /no clicking by x and y/);
