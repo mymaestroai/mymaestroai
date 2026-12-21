@@ -93,6 +93,7 @@ function harness(model, respond, agentName = 'coord') {
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
     temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '' },
+    noteModuleTurnUsage: () => {}, moduleTurnRuns: new Set(), runModuleToolRich: async () => ({ text: '', images: [] }),
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     sendSSEDone() {}, safeEnd: res => res.end(), pendingToolConfirms: new Map(),
     history: [], appendConversationLog: () => false,
