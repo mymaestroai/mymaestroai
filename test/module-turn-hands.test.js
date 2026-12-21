@@ -191,8 +191,8 @@ test('spend cap before the call: a call whose worst cost passes the remaining bu
   const turns = modTurns.createAgentTurns({ runTurn: sdkChat.runModuleTurn });
   const run = (params) => turns.handle('door', params, { agentTurns: { tools: [], models: true }, granted: () => true, toolSpecs: async () => tool(async () => 'x') });
   // the ceiling arithmetic: gpt-5.6 is 2.5 in / 10 out per million
-  const ce = modTurns.callCeiling('openai/gpt-5.6', { bytes: 3500, images: 1, imageSizes: [{ width: 800, height: 450 }], maxTokens: 32000 }, 0.05);
-  assert.strictEqual(ce.inputTokens, 3500 + 3000, 'a byte is a token at most; an image is 3000');
+  const ce = modTurns.callCeiling('openai/gpt-5.6', { bytes: 3500, maxTokens: 32000 }, 0.05);
+  assert.strictEqual(ce.inputTokens, 3500, 'a byte is a token at most');
   assert.ok(ce.estimateUsd > 0.3 && ce.maxTokens > 0 && ce.maxTokens < 32000);
   assert.ok(ce.inputTokens * 2.5 / 1e6 + ce.maxTokens * 10 / 1e6 <= 0.05 + 1e-9, 'the lowered output stays within the budget');
   assert.strictEqual(modTurns.callCeiling('openai/gpt-5.6', { bytes: 10, maxTokens: 32000 }, 0.001).maxTokens, 0, 'below the 256-token floor: no call');
@@ -239,45 +239,37 @@ const be16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; }
 const sizedPng = (w, h) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), be32(13), Buffer.from('IHDR'), be32(w), be32(h), Buffer.from([8, 2, 0, 0, 0]), Buffer.alloc(32)]).toString('base64');
 const sizedJpg = (w, h) => Buffer.concat([Buffer.from([0xff, 0xd8]), Buffer.from([0xff, 0xc0]), be16(17), Buffer.from([8]), be16(h), be16(w), Buffer.from([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]), Buffer.alloc(32)]).toString('base64');
 
-test('spend cap and pictures: a paid capped call is admitted only when every picture is at most 1600 px a side and its header says so; a free route is unaffected', async () => {
+test('spend cap and pictures: a paid capped call never carries a picture (a text note instead); a free route or an uncapped paid turn sends it', async () => {
   await listening;
   const turns = modTurns.createAgentTurns({ runTurn: sdkChat.runModuleTurn });
   const withPics = (images) => async () => tool(async () => ({ text: 'shot', images }));
   const run = (params, images) => turns.handle('door', params, { agentTurns: { tools: [], models: true }, granted: () => true, toolSpecs: withPics(images) });
   const small = [{ mime: 'image/jpeg', base64: sizedJpg(800, 450) }];
-  // the arithmetic: 3000 an image once the size is known and within the limit
-  const two = [{ width: 800, height: 450 }, { width: 1600, height: 1600 }];
-  assert.strictEqual(modTurns.callCeiling('openai/gpt-5.6', { bytes: 100, images: 2, imageSizes: two, maxTokens: 100 }, 1).inputTokens, 100 + 6000);
-  for (const [sizes, why] of [[undefined, /no known size/], [[], /no known size/], [[null], /could not be read/], [[{ width: 1601, height: 10 }], /1601x10/], [[{ width: 10, height: 2000 }], /10x2000/], [[{ width: 800, height: 450 }, null], /no known size|could not be read/]]) {
-    const c = modTurns.callCeiling('openai/gpt-5.6', { bytes: 100, images: sizes && sizes.length === 2 ? 2 : 1, imageSizes: sizes, maxTokens: 100 }, 1);
-    assert.strictEqual(c.maxTokens, 0, JSON.stringify(sizes)); assert.match(c.reason, why);
+  // the ceiling: a picture that is still in a capped paid call fails closed; a free route needs nothing
+  for (const imgs of [1, 2]) {
+    const c = modTurns.callCeiling('openai/gpt-5.6', { bytes: 100, images: imgs, maxTokens: 100 }, 1);
+    assert.strictEqual(c.maxTokens, 0); assert.strictEqual(c.inputTokens, Infinity); assert.strictEqual(c.estimateUsd, Infinity); assert.strictEqual(c.free, false);
   }
   assert.strictEqual(modTurns.callCeiling('ollama/test-model', { bytes: 100, images: 3, maxTokens: 100 }, 0).maxTokens, 100, 'a free route needs no size');
-  // an 800x450 jpeg: the second call is sent
+  // a capped paid call: the picture is not sent, the note is, the turn goes on
+  const NOTE = 'picture not sent: its cost cannot be bounded under this turn';
+  for (const imgs of [small, [{ mime: 'image/png', base64: sizedPng(2000, 1000) }], [{ mime: 'image/png', base64: png }]]) {
+    modelCalls.length = 0;
+    script = [callToolU('c1', 'door__look', {}), say('worked from text')];
+    const ok = await run(good({ agent: 'amy', maxCostUsd: 1, turn: `img-capped-${imgs[0].base64.length}` }), imgs);
+    assert.strictEqual(ok.text, 'worked from text');
+    assert.strictEqual(modelCalls.length, 2, 'both calls went out');
+    const body = JSON.stringify(modelCalls[1].messages);
+    assert.ok(!body.includes('image_url') && !body.includes('base64,'), 'no image part reached the gateway');
+    assert.ok(body.includes(NOTE), 'the note stands where the picture was');
+  }
+  // an uncapped paid turn: the picture is sent
   modelCalls.length = 0;
   script = [callToolU('c1', 'door__look', {}), say('saw it')];
-  const ok = await run(good({ agent: 'amy', maxCostUsd: 1, turn: 'img-ok' }), small);
-  assert.strictEqual(ok.text, 'saw it');
-  assert.strictEqual(modelCalls.length, 2, 'both calls went out');
+  const un = await run(good({ agent: 'amy', turn: 'img-uncapped' }), small);
+  assert.strictEqual(un.text, 'saw it');
   assert.ok(JSON.stringify(modelCalls[1].messages).includes('image_url'), 'the picture was in the second call');
-  // a 2000x1000 png: the call that carries it is not sent, the turn ends spend_cap
-  modelCalls.length = 0;
-  script = [callToolU('c1', 'door__look', {}), say('never sent')];
-  let err = null;
-  try { await run(good({ agent: 'amy', maxCostUsd: 1, turn: 'img-big' }), [{ mime: 'image/png', base64: sizedPng(2000, 1000) }]); } catch (e) { err = e; }
-  assert.strictEqual(`${err && err.code}:${err && err.message}`, '-32000:spend_cap');
-  assert.match(String(err && err.data && err.data.reason), /2000x1000/, 'the error says why');
-  assert.strictEqual(modelCalls.length, 1, 'only the first call (no picture yet) was sent');
-  // a picture whose header cannot be read (the fake png / jpeg of the tests above)
-  for (const [mime, b64] of [['image/png', png], ['image/jpeg', jpg]]) {
-    modelCalls.length = 0;
-    script = [callToolU('c1', 'door__look', {}), say('never sent')];
-    err = null;
-    try { await run(good({ agent: 'amy', maxCostUsd: 1, turn: `img-bad-${mime.slice(6)}` }), [{ mime, base64: b64 }]); } catch (e) { err = e; }
-    assert.strictEqual(`${err && err.code}:${err && err.message}`, '-32000:spend_cap', mime);
-    assert.match(String(err && err.data && err.data.reason), /could not be read/);
-    assert.strictEqual(modelCalls.length, 1, `${mime}: the call with the picture was not sent`);
-  }
+  assert.ok(!JSON.stringify(modelCalls[1].messages).includes(NOTE));
   // a free route (local model) with the same pictures, capped: unaffected
   for (const imgs of [[{ mime: 'image/png', base64: sizedPng(2000, 1000) }], [{ mime: 'image/png', base64: png }]]) {
     modelCalls.length = 0;
