@@ -19,16 +19,20 @@ const path = require('path');
 
 const { mock } = require('node:test');
 
-const skillManager = require('../lib/skills/skill-manager');
-const scheduler = require('../lib/scheduler');
+// The scheduler and skill-manager load chains (sdk-chat, sounds, hub-secrets, mcp-stdio ...) read this install's own data/ at
+// load time, which no test may touch. They are loaded from a throwaway COPY of lib/ instead (test/helpers/isolated-install.js).
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const iso = makeIsolatedInstall('mtgalerts-install-');
+const skillManager = require(path.join(iso.lib, 'skills', 'skill-manager'));
+const scheduler = require(path.join(iso.lib, 'scheduler'));
 
 const GW_COMMAND = skillManager.SKILLS['google-workspace'].command; // 'google-workspace-mcp' (or GOOGLE_WORKSPACE_MCP_PATH)
 
-// startScheduler() calls the module-internal loadAllTasks(), which scans the real
-// workspaces dir, so the start-up tests create a TASKS.md fixture there and remove it
-// again in their finally block. Without a task file startScheduler() returns early with
+// startScheduler() calls the module-internal loadAllTasks(), which scans <install>/workspaces
+// (here the throwaway install's, never the real one), so the start-up tests create a TASKS.md
+// fixture there and remove it again in their finally block. Without a task file startScheduler() returns early with
 // "No tasks found" and never reaches the meeting-alert block.
-const TEST_AGENT_DIR = path.join(path.dirname(__dirname), 'workspaces', 'mtgalerts-test-agent');
+const TEST_AGENT_DIR = path.join(iso.inst, 'workspaces', 'mtgalerts-test-agent');
 const TEST_TASKS_FILE = path.join(TEST_AGENT_DIR, 'TASKS.md');
 
 function createTestWorkspace() {
