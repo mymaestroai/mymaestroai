@@ -2309,6 +2309,7 @@ async function handleHttpRequest(req, res) {
 
     // ── Trading wallet (owner controls; agents only ever get the wallet_* tools) ──────────
     if (pathname.startsWith('/api/wallet/')) {
+      outflowWatch.ensure();   // a keystore that appeared another way (a restore) still gets its timer
       const svc = require('./lib/wallet/service').getWalletService();
       const ks = svc.keystore;
       try {
@@ -4835,10 +4836,9 @@ async function handleHttpRequest(req, res) {
 
 
 // Leaked-key detector: if ETH leaves a trading wallet and the hub sent nothing, say so loudly.
-setInterval(() => {
-  try { const svc = require('./lib/wallet/service').getWalletService(); if (svc.keystore.list().length) svc.checkOutflows('base').catch(() => {}); }
-  catch { /* wallet feature unused */ }
-}, 60 * 1000).unref();
+// The minute timer starts only once the install has a wallet (lib/wallet/outflow-watch); a wallet added later starts it.
+const outflowWatch = require('./lib/wallet/outflow-watch').createOutflowWatch({ service: () => require('./lib/wallet/service').getWalletService() });
+outflowWatch.ensure();
 
 // First run (or a new default agent in this release): create missing workspaces from
 // templates. Never overwrites - workspaces are user data and are not tracked in git.
