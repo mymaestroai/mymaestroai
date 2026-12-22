@@ -381,9 +381,8 @@ test('no setting any more: the Claude client, Codex and the gateway ask uncondit
   assert.ok(!/showReasoning/.test(fs.readFileSync(path.join(root, 'lib', 'gateway-client.js'), 'utf8')) || !/getSetting\('showReasoning'/.test(fs.readFileSync(path.join(root, 'lib', 'gateway-client.js'), 'utf8')));
   assert.ok(!/billed as reply tokens/.test(fs.readFileSync(path.join(root, 'app.js'), 'utf8')), 'no settings help text any more');
   const log = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
-  // Unreleased or, once released, the newest release section
-  const first = log.indexOf('## [', log.indexOf('## [Unreleased]') + 5);
-  assert.ok(/billed as reply tokens/.test(log.slice(0, log.indexOf('## [', first + 5))), 'the Unreleased or newest release entry carries the cost note');
+  // Unreleased or any release section: a later hotfix release must not hide it
+  assert.ok(/billed as reply tokens/.test(log), 'the CHANGELOG carries the cost note');
 });
 
 // ── google/: the recorded real stream, end to end (fetch stubbed) ─────────
