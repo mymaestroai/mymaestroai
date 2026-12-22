@@ -5043,7 +5043,8 @@ server.listen(PORT, HOST, () => {
       agentDisplay: (agent) => { try { const a = require('./lib/agents').getAgentsSync().find((x) => x.name === agent); return (a && (a.display || a.name)) || agent; } catch { return agent; } },
     });
     watcher.start();
-    console.log(`[agent-mail] watcher started (${am.store.watchable().length} mailbox(es) to watch now)`);
+    const mailboxesNow = am.store.watchable().length;
+    if (mailboxesNow >= 1) console.log(`[agent-mail] watcher started (${mailboxesNow} mailbox(es) to watch now)`);
   } catch (e) { console.error('[agent-mail] watcher failed to start:', e.message); }
   // Hand-offs (lib/hand-offs): a hand-off whose turn died with the restart is reported to its caller as interrupted.
   try { require('./lib/sdk-chat').getHandOffRunner().start(); } catch (e) { console.error('[hand-offs] could not start:', e.message); }
