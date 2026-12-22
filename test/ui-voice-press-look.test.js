@@ -271,7 +271,7 @@ test('ready 7 phone: #mic-btn is marked data-press while a Tap to talk call is u
   const b = fakeBtn(); b.innerHTML = '<svg></svg>'; b.querySelector = (q) => (q === 'svg' ? {} : null);
   const ctx = {
     voiceStripPaint() {}, $: (id) => (id === 'mic-btn' ? b : { hidden: false, style: {} }), voiceCall: { press: true }, VOICE_MIC_SVG: '<svg></svg>', VOICE_HANGUP_SVG: '<svg class="hang"></svg>',
-    voiceCallPressAttach() {}, voiceRec: { state: 'idle', t0: 0 }, voicePrefsNow: () => ({ mode: 'press' }), voiceBarPaint() {}, Date,
+    voiceCallPressAttach() {}, voiceRec: { state: 'idle', t0: 0 }, voicePrefsNow: () => ({ mode: 'press' }), voiceBarPaint() {}, Date, voiceGettingLook() {},
   };
   vm.createContext(ctx);
   // changed (voice entry): the idle mic's tooltip comes from voiceReadyTitle (it names the agent), so the sandbox needs it too

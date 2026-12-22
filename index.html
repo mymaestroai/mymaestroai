@@ -1640,6 +1640,12 @@
     .input-area .mic-btn.rec:hover { background: var(--mic-btn-rec-hover-bg); }
     .input-area .mic-btn.listening, .input-area .mic-btn.listening:hover { background: var(--voice-listening); border-color: var(--voice-listening); color: var(--on-voice-listening); }   /* a Tap to talk call while listening */
     .input-area .mic-btn.wait { opacity: 0.7; cursor: progress; }
+    /* Getting voice ready (the speech engines are downloading) or the setup failed: the button stays, dimmed, with the percentage as small text (data-pct); it is aria-disabled but still pressable (a press only says so). No size change: the text is laid over the button. */
+    .input-area .mic-btn.voice-getting { position: relative; cursor: default; }
+    .input-area .mic-btn.voice-getting svg { opacity: 0.4; }
+    .input-area .mic-btn.voice-getting[data-pct] svg { transform: translateY(-4px); }   /* room for the percentage; the button keeps its size */
+    .input-area .mic-btn.voice-getting[data-pct]::after { content: attr(data-pct); position: absolute; left: 0; right: 0; bottom: 1px; font-size: 9px; line-height: 1; font-weight: 600; text-align: center; color: var(--text); pointer-events: none; }
+    html.mm-simple .input-area .mic-btn.simple-call.voice-getting, html.mm-simple .input-area .mic-btn.simple-call.voice-getting:hover { background: var(--bg-input); border: 0; box-shadow: inset 0 0 0 1px var(--border); color: var(--text); }   /* the same size as the filled call button: the ring is inside */
     /* The one-time "talk to your agents" callout, above the microphone (placed by voiceHintPlace, inside the window) */
     .voice-hint { position: fixed; z-index: 60; max-width: min(260px, calc(100vw - 16px)); box-sizing: border-box; padding: 8px 28px 8px 12px; border-radius: 10px; background: var(--accent-fill); color: var(--on-color-text); font-size: 0.85rem; line-height: 1.3; box-shadow: 0 4px 14px var(--shadow-color); --voice-hint-arrow: 20px; }
     .voice-hint::after { content: ''; position: absolute; bottom: -6px; right: var(--voice-hint-arrow); width: 12px; height: 12px; background: inherit; transform: rotate(45deg); }

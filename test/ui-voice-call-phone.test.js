@@ -210,7 +210,7 @@ test('voiceCallStart calls call.start() inside the tap, before anything is await
   const src = sliceBetween('function voiceCallStart()', 'function voiceCallWire()');
   const els = {};
   const env = {
-    voiceCall: null, current: 'bob', toast: (t) => order.push('toast:' + t), voiceOn: () => true,
+    voiceCall: null, current: 'bob', toast: (t) => order.push('toast:' + t), voiceOn: () => true, voiceGettingPress: () => false,
     voiceRec: { state: 'recording' }, voiceMicCancel: () => order.push('micCancel'), voiceTest: { handle: null }, voiceTestStop() {}, voiceRoomStop: () => order.push('roomStop'),
     voiceStopPlayback: () => order.push('stopPlayback'), voiceUnlockAudio: () => order.push('unlock'),
     voicePrefsNow: () => ({ micLevel: 60, interruptSensitivity: 40 }), voiceEffNow: () => ({ micLevel: 60, interruptSensitivity: 40, endPause: 1200 }), voiceEndPauseNow: () => 1200,
@@ -234,7 +234,7 @@ test('voiceCallStart calls call.start() inside the tap, before anything is await
 test('voiceCallStart does nothing without an agent or while voice is not ready', () => {
   const src = sliceBetween('function voiceCallStart()', 'function voiceCallWire()');
   const toasts = [];
-  const mk = (current, on) => new Function('voiceCall', 'current', 'toast', 'voiceOn', 'voiceUnused', 'voiceFirstUse', src + '\nreturn voiceCallStart;')(null, current, (t) => toasts.push(t), () => on, () => false, () => toasts.push('FIRST USE'));   // not never-used: the first-use press has its own tests
+  const mk = (current, on) => new Function('voiceCall', 'current', 'toast', 'voiceOn', 'voiceUnused', 'voiceFirstUse', 'voiceGettingPress', src + '\nreturn voiceCallStart;')(null, current, (t) => toasts.push(t), () => on, () => false, () => toasts.push('FIRST USE'), () => false);   // not never-used: the first-use press has its own tests
   mk(null, true)(); mk('bob', false)();
   assert.deepStrictEqual(toasts, ['Pick an agent first', 'Voice is not ready on your Maestro yet']);
 });

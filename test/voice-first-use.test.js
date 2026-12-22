@@ -10,7 +10,7 @@ const path = require('path');
 const vm = require('vm');
 const { Readable, Writable } = require('node:stream');
 const routes = require('../lib/voice/routes');
-const { voiceGettingReadyText } = require('../lib/ui-voice');   // the real shared helper, for the page stand-ins
+const { voiceGettingReadyText, voiceStillReadyText, voiceGettingReadyLabel } = require('../lib/ui-voice');   // the real shared helper, for the page stand-ins
 
 // ── server side ──
 function fakeRes() {
@@ -319,12 +319,12 @@ const INSTALLING = { enabled: true, ready: false, installing: true, wanted: true
 function desktop(status) {
   const fetches = [], toasts = [], refreshes = [];
   const mic = { style: {} };
-  const body = [fnSrc(app, 'voiceKind'), lineSrc(app, /^ {4}const voiceUnused = /m), fnSrc(app, 'voiceUse'), fnSrc(app, 'voiceNotReadyPress'), fnSrc(app, 'voiceRefreshStatus'), fnSrc(app, 'voiceSettingsLine'),
+  const body = [fnSrc(app, 'voiceKind'), lineSrc(app, /^ {4}const voiceUnused = /m), fnSrc(app, 'voiceGettingKind'), fnSrc(app, 'voiceUse'), fnSrc(app, 'voiceNotReadyPress'), fnSrc(app, 'voiceRefreshStatus'), fnSrc(app, 'voiceSettingsLine'),
     fnSrc(app, 'voiceMbText'), fnSrc(app, 'voicePctText'), lineSrc(app, /^ {4}const voiceReady = /m), lineSrc(app, /^ {4}function voicePollWanted\(\)/m), lineSrc(app, /^ {4}function voiceOffText\(\)/m)].join('\n')
     + '\nreturn { voiceKind, voiceUnused, voiceUse, voiceNotReadyPress, voiceRefreshStatus, voiceSettingsLine, voiceReady, voicePollWanted, setStatus: (s) => { voiceStatus = s; }, getStatus: () => voiceStatus };';
   const answers = [], posts = [], failNext = { v: false };
   const stubs = {
-    voiceGettingReadyText,   // the real shared helper (lib/ui-voice.js), the stand-in carries no copy
+    voiceGettingReadyText, voiceStillReadyText,   // the real shared helpers (lib/ui-voice.js), the stand-in carries no copy
     fetch: async (url, opts) => { fetches.push(opts && opts.method ? `${opts.method} ${url}` : url); posts.push({ url, opts }); if (failNext.v) return { ok: false, status: 500, json: async () => ({}) }; const a = answers.shift() || status; return { ok: true, json: async () => a }; },
     voicePaint: () => { mic.style.display = (voiceReadyNow() || (api.voiceUnused())) ? '' : 'none'; }, voiceWakeRecheck() {}, hubToast: (t) => toasts.push(t), isHubAdmin: () => true, voiceAdminName: () => 'an admin',
     document: { hidden: false },
@@ -392,7 +392,8 @@ test('desktop source: only voiceUse sends first-use (a POST, never on load); the
   assert.match(fnSrc(app, 'voiceCallStart'), /if \(!voiceReady\(\)\) \{ voiceNotReadyPress\(\); return; \}/);
   assert.match(fnSrc(app, 'voicePlaySample'), /if \(voiceUnused\(\)\) voiceUse\(\);/);
   assert.match(app, /if \(voiceUnused\(\)\) voiceUse\(\);   \/\/ pressing Read aloud/);
-  assert.match(app, /querySelectorAll\('\.input-area \.mic-btn'\)\) b\.style\.display = voiceReady\(\) \|\| voiceUnused\(\)/);
+  // (changed on purpose: the buttons stay while voice gets ready or the setup failed, not only before the first use)
+  assert.match(app, /b\.style\.display = voiceReady\(\) \|\| voiceUnused\(\) \|\| voiceGettingKind\(\) \? '' : 'none';/);
   assert.match(app, /classList\.toggle\('voice-on', voiceReady\(\) \|\| voiceUnused\(\) \|\| voiceDeviceFallback\(\)\)/);
   for (const f of ['lib/ui-agent-card-basics.js', 'lib/ui-voice.js']) assert.ok(!/use=1|first-use/.test(read(f)), `${f} only lists voices / reads defaults: not a use`);
   // Simple mode (desktop): its call button is the ordinary call start, which routes a not-ready press through voiceNotReadyPress
@@ -413,7 +414,7 @@ function phone(status, over = {}) {
   vm.createContext(ctx);
   vm.runInContext(`var voiceStatus = ${JSON.stringify(status)};`, ctx);
   Object.assign(ctx, over);
-  vm.runInContext([fnSrc(mob, 'voiceOn'), fnSrc(mob, 'voiceUnused'), fnSrc(mob, 'voiceFirstUse'), fnSrc(mob, 'voiceStatusRefresh')].join('\n'), ctx);
+  vm.runInContext([fnSrc(mob, 'voiceOn'), fnSrc(mob, 'voiceUnused'), fnSrc(mob, 'voiceGettingKind'), fnSrc(mob, 'voiceMicShown'), fnSrc(mob, 'voiceFirstUse'), fnSrc(mob, 'voiceStatusRefresh')].join('\n'), ctx);
   return { ctx, fetches, toasts, painted, mic, answers, posts, failNext };
 }
 
@@ -429,7 +430,7 @@ test('phone: the mic stays shown before the first use; loading reads the plain s
   const post = p.posts[1].opts; assert.strictEqual(post.body, '{}'); assert.strictEqual(post.headers['Content-Type'], 'application/json');
   assert.strictEqual(p.ctx.voiceStatus.installing, true);
   assert.strictEqual(p.ctx.voiceUnused(), false);
-  assert.strictEqual(p.mic.hidden, true, 'as today while it installs: the mic is back when ready');
+  assert.strictEqual(p.mic.hidden, false, 'changed on purpose: while it installs the mic STAYS (dimmed, with the percentage); the normal one is back when ready');
   assert.ok(p.painted.includes('poll'), 'the 20 s read goes on until ready');
   assert.strictEqual(p.toasts[p.toasts.length - 1], voiceGettingReadyText(INSTALLING), 'the first-press words are the shared helper\'s, on every screen');
 });
@@ -477,7 +478,7 @@ test('phone: never-used is not set for off, unsupported, installing, failed or a
   for (const st of [{ ...UNUSED, enabled: false }, { ...UNUSED, platformSupported: false }, INSTALLING, { ...UNUSED, failed: true }, { ...UNUSED, error: 'x' }, { ...UNUSED, wanted: undefined }, { ...UNUSED, ready: true }]) {
     assert.strictEqual(phone(st).ctx.voiceUnused(), false, JSON.stringify(st));
   }
-  assert.match(mob, /const need = !!\(st && st\.enabled && st\.platformSupported !== false && !st\.ready && st\.wanted !== false\)/);
+  assert.match(fnSrc(mob, 'voiceReadyPollNeed'), /return !!\(st && st\.enabled && st\.platformSupported !== false && !st\.ready && st\.wanted !== false\)/);
 });
 
 test('phone source: the mic tap, the call start and Read aloud start the setup on a never-used install; the sheet says it in plain words', () => {
@@ -485,7 +486,7 @@ test('phone source: the mic tap, the call start and Read aloud start the setup o
   assert.ok(!/use=1/.test(mob), 'the old query is gone');
   assert.match(fnSrc(mob, 'voiceFirstUse'), /api\('\/api\/voice\/first-use', \{ method: 'POST'/);
   // Simple mode on the phone: #simple-call-btn starts a call through voiceCallStart, which is the same first-use path
-  assert.match(mob, /onComposerTap\(cb, \(\) => \{ if \(typeof voiceCall !== 'undefined' && voiceCall\) voiceCallHangUp\(\); else \{ if \(typeof voiceHintDone === 'function'\) voiceHintDone\(\); voiceCallStart\(\); \}/, '#simple-call-btn only calls voiceCallStart on a tap');
+  assert.match(mob, /onComposerTap\(cb, \(\) => \{ if \(typeof voiceCall !== 'undefined' && voiceCall\) voiceCallHangUp\(\); else if \(!voiceGettingPress\(\)\) \{ if \(typeof voiceHintDone === 'function'\) voiceHintDone\(\); voiceCallStart\(\); \}/, '#simple-call-btn calls voiceCallStart on a tap (changed on purpose: a press while voice gets ready only shows the message)');
   assert.match(fnSrc(mob, 'voiceMicTap'), /if \(voiceUnused\(\)\) \{ voiceFirstUse\(\); return; \}/);
   assert.match(fnSrc(mob, 'voiceCallStart'), /if \(voiceUnused\(\)\) voiceFirstUse\(\); else toast\('Voice is not ready on your Maestro yet'\)/);
   assert.ok(!/voiceFirstUse|voiceUnused/.test(fnSrc(mob, 'voiceSpeak')), 'voiceSpeak is shared with narration and the automatic read: never a use');
@@ -494,7 +495,8 @@ test('phone source: the mic tap, the call start and Read aloud start the setup o
   assert.match(mob, /querySelector\('\.vs-sample'\)\.addEventListener\('click', \(\) => \{ voiceUnlockAudio\(\); if \(voicePressFirstUse\(\)\) return; voiceSpeak/);
   assert.match(mob, /if \(typeof voiceUnlockAudio === 'function'\) \{ try \{ voiceUnlockAudio\(\); \} catch \{[^}]*\} \}[^\n]*\n {2}if \(voicePressFirstUse\(\)\) return;\n {2}const r = holder\.rsn/);
   assert.match(fnSrc(mob, 'paintVoiceSheet'), /else if \(voiceUnused\(\)\) noteText = 'Voice gets ready the first time you use it\.';/);
-  assert.match(mob, /b\.hidden = !\(voiceOn\(\) \|\| voiceUnused\(\)\)/);
+  assert.match(mob, /b\.hidden = !voiceMicShown\(\)/);   // changed on purpose: shown when ready, never used, getting ready or failed
+  assert.match(fnSrc(mob, 'voiceMicShown'), /voiceOn\(\) \|\| voiceUnused\(\) \|\| !!voiceGettingKind\(\)/);
 });
 
 test('source: the first-press words live only in the shared helper; both pages call it, no page holds the sentence outside the block', () => {
@@ -506,4 +508,297 @@ test('source: the first-press words live only in the shared helper; both pages c
   }
   assert.match(fnSrc(app, 'voiceUse'), /voiceKind\(voiceStatus\) === 'installing' \? voiceGettingReadyText\(voiceStatus\)/, 'the desktop first-press toast, while installing, shows the shared words');
   assert.match(fnSrc(mob, 'voiceFirstUse'), /voiceStatus\.installing \? voiceGettingReadyText\(voiceStatus\)/, 'the phone first-press toast, while installing, shows the shared words');
+});
+
+// ── getting voice ready: the buttons STAY (dimmed, with the percentage), a press only says so, the status is read every 3 s while installing ──
+const GETTING = {
+  unused: UNUSED,
+  installing: { enabled: true, ready: false, installing: true, wanted: true, progress: 0.42, platformSupported: true, downloadBytes: 600000000 },
+  installingNoPct: { enabled: true, ready: false, installing: true, wanted: true, progress: null, platformSupported: true },
+  waiting: { enabled: true, ready: false, installing: false, wanted: true, platformSupported: true },
+  failed: { enabled: true, ready: false, installing: false, wanted: true, failed: true, error: 'x', failReason: 'network', progress: 0.4, platformSupported: true },
+  ready: { enabled: true, ready: true, installing: false, wanted: true, platformSupported: true },
+  off: { enabled: false, ready: false, installing: false, wanted: false, platformSupported: true },
+  unsupported: { enabled: false, ready: false, installing: false, wanted: false, platformSupported: false },
+};
+function fakeBtn(id, classes = []) {
+  const cls = new Set(classes), attrs = {};
+  return {
+    id, title: '', innerHTML: '', style: {}, attrs, cls,
+    classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c), toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); } },
+    hasAttribute: (n) => n in attrs, getAttribute: (n) => (n in attrs ? attrs[n] : null), setAttribute: (n, v) => { attrs[n] = String(v); }, removeAttribute: (n) => { delete attrs[n]; },
+  };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+const liveTimers = (timers) => timers.filter((t) => t.live);
+
+// The desktop page's real functions with a fake browser: one idle mic (and, with simple, the Simple call button, the same button with the simple-call class).
+function deskGetting(status, { simple = false } = {}) {
+  const fetches = [], toasts = [], timers = [], doc = { hidden: false }, bodyClasses = {};
+  const mic = fakeBtn('mic-c1', simple ? ['mic-btn', 'simple-call'] : ['mic-btn']), extra = fakeBtn('x', []);
+  mic.innerHTML = '<svg></svg>'; mic.attrs['aria-label'] = 'Talk hands-free'; mic.title = 'Talk to Maestro: hands-free call';
+  let nextId = 1;
+  const body = [lineSrc(app, /^ {4}const VOICE_POLL_MS/m), lineSrc(app, /^ {4}let voiceWaitTimer/m), lineSrc(app, /^ {4}const SIMPLE_CALL_SVG/m),
+    fnSrc(app, 'voiceKind'), lineSrc(app, /^ {4}const voiceUnused = /m), fnSrc(app, 'voiceGettingKind'), fnSrc(app, 'voiceMicLookApply'), fnSrc(app, 'voiceNotReadyPress'),
+    fnSrc(app, 'voiceRefreshStatus'), fnSrc(app, 'voiceSettingsLine'), fnSrc(app, 'voiceMbText'), fnSrc(app, 'voicePctText'), lineSrc(app, /^ {4}const voiceReady = /m),
+    lineSrc(app, /^ {4}function voicePollWanted\(\)/m), fnSrc(app, 'voiceWaitSchedule'), fnSrc(app, 'voiceMicIdleLabel'), fnSrc(app, 'voiceMicIdleTitle'), lineSrc(app, /^ {4}function voiceOffText\(\)/m),
+    fnSrc(app, 'simpleCallLook'), fnSrc(app, 'voicePaint'), fnSrc(app, 'voiceMicPointer'), lineSrc(app, /^ {4}const voiceMicPtr = /m), 'function voiceMicHeldMs() { started.push("held"); return 0; }',
+    fnSrc(app, 'voiceMicToggle'), fnSrc(app, 'voiceCallStart')].join('\n')
+    + '\nreturn { voiceKind, voiceGettingKind, voiceMicLookApply, voiceNotReadyPress, voiceRefreshStatus, voiceReady, voicePollWanted, voiceWaitSchedule, voicePaint, voiceMicPointer, voiceMicToggle, voiceCallStart, simpleCallLook, voiceMicIdleLabel, voiceMicIdleTitle, setStatus: (s) => { voiceStatus = s; }, getStatus: () => voiceStatus };';
+  const started = [];   // anything that would record, call or ask for the microphone lands here (or throws: those names are not defined in the stand-in)
+  const stubs = {
+    voiceGettingReadyText, voiceStillReadyText, voiceGettingReadyLabel, started,
+    fetch: async (url, opts) => { fetches.push(opts && opts.method ? `${opts.method} ${url}` : url); return { ok: true, json: async () => api.getStatus() }; },
+    hubToast: (t) => toasts.push(t), isHubAdmin: () => true, voiceAdminName: () => 'an admin', voiceWakeRecheck() {}, voiceSummaryPaint() {}, voiceHintTick() {}, voiceById: () => null, voiceDeviceFallback: () => false,
+    voiceHintDismiss() {}, voiceCallS: { active: false, starting: false, press: false, call: null }, voiceRec: { busy: false, guard: { pending: false }, chatId: null }, voicePressEndedAt: 0,
+    voicePrefsNow: () => ({ mode: 'hands' }), voiceAgentName: () => 'Maestro', simpleOn: () => simple, chats: { c1: { agent: 'maestro' } },
+    document: { get hidden() { return doc.hidden; }, querySelectorAll: (sel) => (sel === '.input-area .mic-btn' ? [mic] : sel === '.input-area .voice-extra' ? [extra] : []), body: { classList: { toggle: (c, on) => { bodyClasses[c] = !!on; } } } },
+    setTimeout: (fn, ms) => { const t = { id: nextId++, fn, ms, live: true }; timers.push(t); return t.id; },
+    clearTimeout: (id) => { for (const t of timers) if (t.id === id) t.live = false; },
+  };
+  const names = Object.keys(stubs);
+  const api = new Function(...names, `let voiceStatus = ${JSON.stringify(status)};\n` + body)(...names.map((n) => stubs[n]));
+  return { api, mic, extra, fetches, toasts, timers, doc, bodyClasses, started };
+}
+const shown = (d) => d.mic.style.display === '';
+
+test('desktop: the mic is shown and dimmed while voice gets ready (installing with / without a percentage, waiting) and when the setup failed; normal when ready or never used; hidden when off or unsupported', () => {
+  const expectLook = (name, label, pct) => {
+    const d = deskGetting(GETTING[name]); d.api.voicePaint();
+    assert.ok(shown(d), `${name}: shown`);
+    assert.ok(d.mic.cls.has('voice-getting'), `${name}: the getting-ready look`);
+    assert.strictEqual(d.mic.attrs['aria-disabled'], 'true', `${name}: aria-disabled, never the disabled property (it must stay pressable)`);
+    assert.strictEqual(d.mic.attrs['aria-label'], label, name); assert.strictEqual(d.mic.title, label, name);
+    assert.strictEqual(d.mic.attrs['data-pct'], pct, `${name}: the small percentage`);
+    assert.ok(!('disabled' in d.mic), `${name}: not disabled`);
+    assert.strictEqual(d.extra.style.display, 'none', `${name}: the .voice-extra controls keep their rule (ready only)`);
+    assert.strictEqual(d.bodyClasses['voice-on'], false, `${name}: the body class / speaker buttons keep their rule`);
+  };
+  expectLook('installing', 'Getting voice ready, 42%', '42%');
+  expectLook('installingNoPct', 'Getting voice ready', undefined);
+  expectLook('waiting', 'Getting voice ready', undefined);
+  expectLook('failed', 'Getting voice ready', undefined);   // failed: the same dimmed look and no percentage, whatever the old progress was
+  for (const name of ['unused', 'ready']) {
+    const d = deskGetting(GETTING[name]); d.api.voicePaint();
+    assert.ok(shown(d), name); assert.ok(!d.mic.cls.has('voice-getting'), `${name}: exactly as today`); assert.strictEqual(d.mic.attrs['aria-disabled'], undefined);
+    assert.strictEqual(d.mic.attrs['aria-label'], 'Talk hands-free', `${name}: the normal name`);
+    assert.strictEqual(d.bodyClasses['voice-on'], true, `${name}: voice-on as today`);
+    assert.strictEqual(d.extra.style.display, name === 'ready' ? '' : 'none');
+  }
+  for (const name of ['off', 'unsupported']) {
+    const d = deskGetting(GETTING[name]); d.api.voicePaint();
+    assert.ok(!shown(d), `${name}: hidden as today`); assert.ok(!d.mic.cls.has('voice-getting'));
+  }
+});
+
+test('desktop: the look goes back to the normal button when voice is ready, and a Simple call button keeps the getting-ready name through its own repaint', () => {
+  const d = deskGetting(GETTING.installing); d.api.voicePaint();
+  assert.strictEqual(d.mic.attrs['aria-label'], 'Getting voice ready, 42%');
+  d.api.setStatus({ ...GETTING.installing, progress: 0.43 }); d.api.voicePaint();
+  assert.strictEqual(d.mic.attrs['data-pct'], '43%', 'the percentage moves');
+  d.api.setStatus(GETTING.ready); d.api.voicePaint();
+  assert.ok(!d.mic.cls.has('voice-getting')); assert.strictEqual(d.mic.attrs['data-pct'], undefined); assert.strictEqual(d.mic.attrs['aria-disabled'], undefined);
+  assert.strictEqual(d.mic.attrs['aria-label'], 'Talk hands-free'); assert.strictEqual(d.mic.title, 'Talk to Maestro: hands-free call');
+  const s = deskGetting(GETTING.installing, { simple: true }); s.api.voicePaint();
+  assert.ok(shown(s), 'Simple call button shown while installing');
+  assert.strictEqual(s.mic.attrs['aria-label'], 'Getting voice ready, 42%');
+  s.api.simpleCallLook(s.mic, false);   // what a repaint of the Simple call button does
+  assert.strictEqual(s.mic.attrs['aria-label'], 'Getting voice ready, 42%', 'its own repaint keeps the name'); assert.strictEqual(s.mic.title, 'Getting voice ready, 42%');
+  s.api.setStatus(GETTING.ready); s.api.voicePaint();
+  assert.strictEqual(s.mic.attrs['aria-label'], 'Talk to Maestro', 'ready: the Simple call button is itself again'); assert.ok(!s.mic.cls.has('voice-getting'));
+});
+
+test('desktop: a press while voice gets ready (tap, press-and-hold, keyboard click, Simple call button, call start) shows one message and starts nothing', async () => {
+  const cases = [['installing', 'Still getting voice ready (42%).'], ['installingNoPct', 'Still getting voice ready.'], ['waiting', 'Still getting voice ready.']];
+  for (const simple of [false, true]) {
+    for (const [name, text] of cases) {
+      for (const way of ['tap', 'hold', 'keyboard', 'callStart']) {
+        const d = deskGetting(GETTING[name], { simple }), api = d.api;
+        const before = JSON.stringify(api.getStatus());
+        if (way === 'tap') { api.voiceMicPointer(false); api.voiceMicPointer(true); await api.voiceMicToggle('c1'); }
+        else if (way === 'hold') { api.voiceMicPointer(false); await new Promise((r) => setTimeout(r, 5)); api.voiceMicPointer(true); await api.voiceMicToggle('c1'); }   // a held press: the same click
+        else if (way === 'keyboard') await api.voiceMicToggle('c1');   // Enter / Space click with no pointer
+        else await api.voiceCallStart('c1');   // "Call again", a shortcut: any start of a call
+        await tick();
+        const tag = `${name}/${way}/${simple ? 'simple' : 'advanced'}`;
+        assert.deepStrictEqual(d.toasts, [text], `${tag}: exactly one short message`);
+        assert.ok(d.fetches.length <= 1 && d.fetches.every((u) => u === '/api/voice/status'), `${tag}: no request but at most one plain status read: ${d.fetches}`);
+        assert.deepStrictEqual(d.started, [], `${tag}: nothing started`);
+        assert.ok(before.length > 0);
+      }
+    }
+  }
+});
+
+test('desktop: a press after the setup failed shows the existing plain reason (voiceSettingsLine) and starts nothing; a press when off shows the old guard text', async () => {
+  for (const simple of [false, true]) {
+    const d = deskGetting(GETTING.failed, { simple }); d.api.voicePaint();
+    assert.ok(shown(d), 'failed: the button stays, so Simple is never left without one');
+    await d.api.voiceMicToggle('c1'); await d.api.voiceCallStart('c1'); await tick();
+    const line = "Voice isn't ready: this computer couldn't reach the internet to download the speech engines. It tries again by itself.";
+    assert.deepStrictEqual(d.toasts, [line, line]);
+    assert.ok(d.fetches.every((u) => u === '/api/voice/status'), 'only plain status reads'); assert.deepStrictEqual(d.started, []);
+  }
+  const off = deskGetting(GETTING.off); await off.api.voiceMicToggle('c1'); await tick();
+  assert.deepStrictEqual(off.toasts, ['Voice is off. Turn it on in Settings, Voice']);
+});
+
+test('desktop: the status is read every 3 s while installing, every 20 s while waiting or failed, never when unused, ready, off, unsupported or hidden; one timer at most', async () => {
+  const want = { unused: null, installing: 3000, installingNoPct: 3000, waiting: 20000, failed: 20000, ready: null, off: null, unsupported: null };
+  for (const [name, ms] of Object.entries(want)) {
+    const d = deskGetting(GETTING[name]); d.api.voicePaint(); d.api.voicePaint();
+    const live = liveTimers(d.timers);
+    assert.deepStrictEqual(live.map((t) => t.ms), ms === null ? [] : [ms], `${name}: ${ms === null ? 'no polling' : `one timer at ${ms} ms`}`);
+    assert.strictEqual(d.timers.length, ms === null ? 0 : 1, `${name}: a repaint adds no second timer`);
+  }
+  const hid = deskGetting(GETTING.installing); hid.doc.hidden = true; hid.api.voicePaint();
+  assert.strictEqual(liveTimers(hid.timers).length, 0, 'a hidden page is not polled');
+  // the pace follows the state with exactly one live timer: waiting (20 s) -> installing (3 s) -> ready (none)
+  const d = deskGetting(GETTING.waiting); d.api.voicePaint();
+  assert.deepStrictEqual(liveTimers(d.timers).map((t) => t.ms), [20000]);
+  d.api.setStatus(GETTING.installing); d.api.voicePaint();
+  assert.deepStrictEqual(liveTimers(d.timers).map((t) => t.ms), [3000], 'installing replaces the slow timer, it does not add one');
+  const t = liveTimers(d.timers)[0]; t.live = false; t.fn(); await tick();   // the timer fires: one plain status read, then the next timer
+  assert.deepStrictEqual(d.fetches, ['/api/voice/status']);
+  assert.deepStrictEqual(liveTimers(d.timers).map((x) => x.ms), [3000]);
+  d.api.setStatus(GETTING.ready); d.api.voicePaint();
+  assert.strictEqual(liveTimers(d.timers).length, 0, 'ready: the polling stops');
+  assert.match(app, /const VOICE_POLL_MS = 20000, VOICE_POLL_INSTALLING_MS = 3000;/);
+});
+
+test('desktop source: the words come from the shared helper (the page holds no copy of them outside the block); every press path goes through voiceNotReadyPress', () => {
+  const outside = outsideBlock(app);
+  assert.ok(!/Still getting voice ready/.test(outside) && !/'Getting voice ready'/.test(outside) && !/Getting voice ready, /.test(outside), 'the button words live only in the shared block');
+  assert.match(fnSrc(app, 'voiceNotReadyPress'), /voiceStillReadyText\(voiceStatus\)/);
+  assert.match(fnSrc(app, 'voiceMicLookApply'), /voiceGettingReadyLabel\(voiceStatus\)/);
+  assert.match(fnSrc(app, 'voiceMicIdleLabel'), /voiceGettingReadyLabel\(voiceStatus\)/); assert.match(fnSrc(app, 'voiceMicIdleTitle'), /voiceGettingReadyLabel\(voiceStatus\)/);
+  // the only places a call or a dictation starts: the mic's click (voiceMicToggle) and voiceCallStart: both stop at the not-ready guard, before anything starts
+  assert.strictEqual((app.match(/voiceMicToggle\(/g) || []).length, 2, 'the click handler and the definition only: no shortcut starts dictation another way');
+  for (const f of ['voiceMicToggle', 'voiceCallStart']) assert.match(fnSrc(app, f), /if \(!voiceReady\(\)\) \{ voiceNotReadyPress\(\); return; \}/);
+  assert.ok(fnSrc(app, 'voiceMicToggle').indexOf('voiceNotReadyPress') < fnSrc(app, 'voiceMicToggle').indexOf('voiceOpenMic'), 'the guard comes before the microphone is asked for');
+  assert.ok(fnSrc(app, 'voiceCallStart').indexOf('voiceNotReadyPress') < fnSrc(app, 'voiceCallStart').indexOf('voiceCreateVad'), 'the guard comes before the call is built');
+  assert.match(app, /\.input-area \.mic-btn\.voice-getting|voice-getting/, 'the look class exists');
+  const html = read('index.html');
+  assert.match(html, /\.input-area \.mic-btn\.voice-getting\[data-pct\]::after \{ content: attr\(data-pct\);/);
+  assert.match(html, /html\.mm-simple \.input-area \.mic-btn\.simple-call\.voice-getting/);
+  assert.ok(!/(?<![\w-])(width|height|padding|margin|min-width|min-height)\s*:/.test(html.split('\n').filter((l) => /voice-getting/.test(l)).join('\n')), 'no size change: the getting-ready look touches no width, height, padding or margin');
+});
+
+// The phone page's real functions in a vm with a fake browser.
+function phoneGetting(status, { simple = false } = {}) {
+  const fetches = [], toasts = [], timers = [], doc = { hidden: false }, started = [];
+  const mic = fakeBtn('mic-btn', []), call = fakeBtn('simple-call-btn', []);
+  mic.attrs['aria-label'] = 'Talk hands-free'; mic.title = 'Talk to Maestro: hands-free call'; mic.hidden = true; call.attrs['aria-label'] = 'Talk to Maestro'; call.title = 'Talk to Maestro: hands-free call';
+  let nextId = 1;
+  const ctx = {
+    console, JSON, Promise, started, doc, setImmediate,
+    api: async (url, opts) => { fetches.push(opts && opts.method ? `${opts.method} ${url}` : url); return { ok: true, json: async () => ctx.voiceStatus }; },
+    $: (id) => (id === 'mic-btn' ? mic : id === 'simple-call-btn' ? call : null), toast: (t) => toasts.push(t),
+    document: { get hidden() { return doc.hidden; } },
+    setTimeout: (fn, ms) => { const t = { id: nextId++, fn, ms, live: true }; timers.push(t); return t.id; },
+    clearTimeout: (id) => { for (const t of timers) if (t.id === id) t.live = false; },
+    voiceGettingReadyText, voiceStillReadyText, voiceGettingReadyLabel, keepKeyboard: null, voiceCall: null, voiceRec: { state: 'idle', guard: { pending: false } }, voiceTest: { guard: { pending: false } },
+    voiceLocalProbe() {}, voiceCallHangUp() {}, voiceMicCancel() {}, voiceSpeakPaint() {}, paintVoiceSheet() {}, voiceAutoReadReset() { started.push('autoread'); }, voiceHintHide() { started.push('hintHide'); },
+    voiceHintDone() { started.push('hintDone'); }, simpleOn: () => simple,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(`var voiceStatus = ${JSON.stringify(status)}; var voicePressEndedAt = 0;`, ctx);
+  vm.runInContext([lineSrc(mob, /^const VOICE_READY_POLL_MS/m), lineSrc(mob, /^let voiceReadyPollTimer/m), lineSrc(mob, /^const voiceMicPtr = /m), fnSrc(mob, 'voiceOn'), fnSrc(mob, 'voiceUnused'), fnSrc(mob, 'voiceGettingKind'),
+    fnSrc(mob, 'voiceMicShown'), fnSrc(mob, 'voiceGettingLook'), fnSrc(mob, 'voiceFailedText'), fnSrc(mob, 'voiceGettingPress'), fnSrc(mob, 'voiceMicHeldMs'), fnSrc(mob, 'voiceMicPointer'),
+    fnSrc(mob, 'voiceMicTap'), fnSrc(mob, 'voiceCallStart'), fnSrc(mob, 'voiceReadyPollNeed'), fnSrc(mob, 'voiceReadyPollSync'), fnSrc(mob, 'voiceStatusRefresh'),
+    // what the page's painters do to the two buttons: set the normal name, then the getting-ready look
+    `function voiceMicPaint() { MICB.setAttribute('aria-label', 'Talk hands-free'); MICB.title = 'Talk to Maestro: hands-free call'; voiceGettingLook(MICB); CALLB.setAttribute('aria-label', 'Talk to Maestro'); CALLB.title = 'Talk to Maestro: hands-free call'; voiceGettingLook(CALLB); }`].join('\n'), Object.assign(ctx, { MICB: mic, CALLB: call }) && ctx);
+  return { ctx, mic, call, fetches, toasts, timers, doc, started };
+}
+const phoneShown = (p) => p.mic.hidden === false;
+
+test('phone: the mic and Simple\'s call button stay while voice gets ready or failed (dimmed, percentage, name and title); normal when ready or never used; hidden when off or unsupported', async () => {
+  const want = { unused: [true, false], installing: [true, true, 'Getting voice ready, 42%', '42%'], installingNoPct: [true, true, 'Getting voice ready', undefined], waiting: [true, true, 'Getting voice ready', undefined],
+    failed: [true, true, 'Getting voice ready', undefined], ready: [true, false], off: [false, false], unsupported: [false, false] };
+  for (const [name, [isShown, getting, label, pct]] of Object.entries(want)) {
+    const p = phoneGetting(GETTING[name]);
+    await p.ctx.voiceStatusRefresh();
+    assert.strictEqual(phoneShown(p), isShown, `${name}: visibility`);
+    for (const b of [p.mic, p.call]) {
+      assert.strictEqual(b.cls.has('voice-getting'), getting, `${name}: look`);
+      if (getting) {
+        assert.strictEqual(b.attrs['aria-disabled'], 'true', name); assert.strictEqual(b.attrs['aria-label'], label, name); assert.strictEqual(b.title, label, name); assert.strictEqual(b.attrs['data-pct'], pct, name);
+        assert.ok(!('disabled' in b), `${name}: pressable`);
+      } else { assert.strictEqual(b.attrs['aria-disabled'], undefined, name); assert.strictEqual(b.attrs['data-pct'], undefined, name); assert.strictEqual(b.attrs['aria-label'], b === p.mic ? 'Talk hands-free' : 'Talk to Maestro', `${name}: the normal name`); }
+    }
+  }
+  // installing -> ready: the normal buttons are back
+  const p = phoneGetting(GETTING.installing); await p.ctx.voiceStatusRefresh();
+  vm.runInContext(`voiceStatus = ${JSON.stringify(GETTING.ready)};`, p.ctx); await p.ctx.voiceStatusRefresh();
+  assert.ok(!p.mic.cls.has('voice-getting') && !p.call.cls.has('voice-getting')); assert.strictEqual(p.mic.attrs['aria-label'], 'Talk hands-free'); assert.strictEqual(p.call.attrs['aria-label'], 'Talk to Maestro');
+});
+
+test('phone: a press while voice gets ready (tap, press-and-hold, keyboard, Simple call button, call start, Call again) shows one message and starts nothing', async () => {
+  for (const [name, text] of [['installing', 'Still getting voice ready (42%).'], ['installingNoPct', 'Still getting voice ready.'], ['waiting', 'Still getting voice ready.']]) {
+    for (const way of ['tap', 'hold', 'keyboard', 'callStart']) {
+      const p = phoneGetting(GETTING[name]); await p.ctx.voiceStatusRefresh(); p.fetches.length = 0;
+      if (way === 'tap') { p.ctx.voiceMicPointer(false); p.ctx.voiceMicPointer(true); await p.ctx.voiceMicTap(); }
+      else if (way === 'hold') { p.ctx.voiceMicPointer(false); await new Promise((r) => setTimeout(r, 5)); p.ctx.voiceMicPointer(true); await p.ctx.voiceMicTap(); }
+      else if (way === 'keyboard') await p.ctx.voiceMicTap();
+      else p.ctx.voiceCallStart();   // Simple's call button and "Call again" both end here
+      await tick();
+      const tag = `${name}/${way}`;
+      assert.deepStrictEqual(p.toasts, [text], `${tag}: one short message`);
+      assert.ok(p.fetches.length <= 1 && p.fetches.every((u) => u === '/api/voice/status'), `${tag}: no request but at most one plain status read: ${p.fetches}`);
+      assert.deepStrictEqual(p.started, [], `${tag}: nothing started, the one-time hint is not used up`);
+      assert.strictEqual(p.ctx.voiceCall, null);
+    }
+  }
+  // Simple's call button: the tap handler of the page itself
+  const p = phoneGetting(GETTING.installing, { simple: true }); await p.ctx.voiceStatusRefresh(); p.fetches.length = 0;
+  vm.runInContext(`function simpleCallPaint() {} var simpleTap = null; function onComposerTap(b, act) { simpleTap = act; } var cb = {};\n${lineSrc(mob, /^ {2}onComposerTap\(cb, /m)}`, p.ctx);
+  vm.runInContext('voiceCallStart = function () { started.push("callStart"); };', p.ctx);   // the handler must not even reach it
+  p.ctx.simpleTap(); await tick();
+  assert.deepStrictEqual(p.toasts, ['Still getting voice ready (42%).']); assert.deepStrictEqual(p.started, []); assert.ok(p.fetches.every((u) => u === '/api/voice/status'));
+});
+
+test('phone: a press after the setup failed shows the Voice sheet\'s plain reason; off / unsupported never reach the guard (the mic is hidden)', async () => {
+  const p = phoneGetting(GETTING.failed); await p.ctx.voiceStatusRefresh(); p.fetches.length = 0;
+  await p.ctx.voiceMicTap(); p.ctx.voiceCallStart(); await tick();
+  const line = "Voice isn't ready: this computer couldn't reach the internet to download the speech engines. It tries again by itself.";
+  assert.deepStrictEqual(p.toasts, [line, line]); assert.deepStrictEqual(p.started, []); assert.ok(p.fetches.every((u) => u === '/api/voice/status'));
+  assert.ok(phoneShown(p), 'the button stays');
+  for (const name of ['off', 'unsupported', 'ready', 'unused']) assert.strictEqual(phoneGetting(GETTING[name]).ctx.voiceGettingPress(), false, `${name}: not a getting-ready press`);
+  assert.match(fnSrc(mob, 'paintVoiceSheet'), /noteText = voiceFailedText\(st\)/, 'the sheet and the press say it in the same words');
+});
+
+test('phone: the status is read every 3 s while installing, every 20 s while waiting or failed-and-wanted, never when unused, ready or off, nothing read while hidden; one timer at most', async () => {
+  const want = { unused: null, installing: 3000, installingNoPct: 3000, waiting: 20000, failed: 20000, ready: null, off: null, unsupported: null };
+  for (const [name, ms] of Object.entries(want)) {
+    const p = phoneGetting(GETTING[name]); p.ctx.voiceReadyPollSync(); p.ctx.voiceReadyPollSync();
+    assert.deepStrictEqual(liveTimers(p.timers).map((t) => t.ms), ms === null ? [] : [ms], name);
+    assert.strictEqual(p.timers.length, ms === null ? 0 : 1, `${name}: no second timer`);
+  }
+  const hid = phoneGetting(GETTING.installing); hid.doc.hidden = true; hid.ctx.voiceReadyPollSync();
+  assert.deepStrictEqual(liveTimers(hid.timers).map((t) => t.ms), [20000], 'a hidden page: the one timer only checks again every 20 s');
+  const ht = liveTimers(hid.timers)[0]; ht.live = false; ht.fn(); await tick();
+  assert.deepStrictEqual(hid.fetches, [], 'a hidden page is not read');
+  const p = phoneGetting(GETTING.waiting); p.ctx.voiceReadyPollSync();
+  assert.deepStrictEqual(liveTimers(p.timers).map((t) => t.ms), [20000]);
+  vm.runInContext(`voiceStatus = ${JSON.stringify(GETTING.installing)};`, p.ctx); p.ctx.voiceReadyPollSync();
+  assert.deepStrictEqual(liveTimers(p.timers).map((t) => t.ms), [3000], 'installing replaces the slow timer');
+  const t = liveTimers(p.timers)[0]; t.live = false; t.fn(); await tick();
+  assert.deepStrictEqual(p.fetches, ['/api/voice/status']); assert.deepStrictEqual(liveTimers(p.timers).map((x) => x.ms), [3000]);
+  vm.runInContext(`voiceStatus = ${JSON.stringify(GETTING.ready)};`, p.ctx); p.ctx.voiceReadyPollSync();
+  assert.strictEqual(liveTimers(p.timers).length, 0, 'ready: stops');
+});
+
+test('phone source: the words come from the shared helper; the CSS keeps the size and uses existing variables; the Simple call button follows the mic', () => {
+  const outside = outsideBlock(mob);
+  assert.ok(!/Still getting voice ready/.test(outside) && !/Getting voice ready, /.test(outside) && !/'Getting voice ready'/.test(outside), 'the button words live only in the shared block');
+  assert.match(fnSrc(mob, 'voiceGettingPress'), /voiceStillReadyText\(voiceStatus\)/); assert.match(fnSrc(mob, 'voiceGettingLook'), /voiceGettingReadyLabel\(voiceStatus\)/);
+  assert.match(fnSrc(mob, 'simpleCallPaint'), /voiceGettingLook\(cb\)/); assert.match(fnSrc(mob, 'voiceMicPaint'), /voiceGettingLook\(b\)/);
+  assert.ok(fnSrc(mob, 'voiceMicTap').indexOf('voiceGettingPress()') < fnSrc(mob, 'voiceMicTap').indexOf('voiceHintDone'), 'a press while getting ready does not use up the hint');
+  const html = read('mobile.html');
+  assert.match(html, /#mic-btn\.voice-getting\[data-pct\]::after, #simple-call-btn\.voice-getting\[data-pct\]::after \{ content: attr\(data-pct\);/);
+  assert.match(html, /html\.mm-simple #composer \.row:has\(#mic-btn\[hidden\]\) #simple-call-btn \{ display: none; \}/, 'the existing rule: the call button follows #mic-btn[hidden], and the mic is no longer hidden while getting ready');
+  const css = html.split('\n').filter((l) => /voice-getting/.test(l)).join('\n');
+  assert.ok(!/(?<![\w-])(width|height|padding|margin|min-width|min-height)\s*:/.test(css), 'no size change');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(css.replace(/&#\d+;/g, '')), 'colours come from existing variables');
+  assert.ok(!/#[0-9a-fA-F]{3,8}\b/.test(read('index.html').split('\n').filter((l) => /voice-getting/.test(l)).join('\n')), 'desktop: colours come from existing variables');
 });

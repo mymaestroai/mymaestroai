@@ -16,7 +16,7 @@ test('mic button sits before Send, hidden until the hub says voice is enabled an
   assert.ok(html.indexOf('id="mic-btn"') > html.indexOf('id="msg-input"') && html.indexOf('id="mic-btn"') < html.indexOf('id="send-btn"'), 'right of the box, before Send');
   assert.match(js, /onComposerTap\(\$\('mic-btn'\), voiceMicTap\)/);
   assert.match(js, /api\('\/api\/voice\/status'\)/);
-  assert.match(js, /b\.hidden = !\(voiceOn\(\) \|\| voiceUnused\(\)\)/);   // ready, or never used (the first press starts the setup)
+  assert.match(js, /b\.hidden = !voiceMicShown\(\)/);   // ready, never used (the first press starts the setup), getting ready or failed (changed on purpose: the mic stays, dimmed; voiceMicShown)
   assert.match(js, /voiceStatus\.enabled && voiceStatus\.ready/);
   assert.match(js, /setInterval\(\(\) => \{ if \(!document\.hidden && current\) voiceStatusRefresh\(\); \}, 60000\)/, 'every 60 s while visible');
   assert.match(js, /localStorage\.setItem\('hub-mobile-last', name\);\n\s*voiceStatusRefresh\(\)/, 'on chat open');

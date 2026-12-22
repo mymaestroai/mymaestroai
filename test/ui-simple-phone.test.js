@@ -349,7 +349,7 @@ test('call and effort buttons use onComposerTap; the call button has an in-call 
   assert.ok(!/eb\.addEventListener\('click'/.test(block) && !/cb\.addEventListener\('click'/.test(block));
   const cl = new Set(); const attrs = {};
   const cb = { classList: { toggle: (c, on) => (on ? cl.add(c) : cl.delete(c)) }, setAttribute(k, v) { attrs[k] = v; }, title: '', dataset: { icon: 'wave' }, innerHTML: 'WAVE' };
-  const w = sandbox({ voiceCall: null, VOICE_HANGUP_SVG: 'HANGUP', SIMPLE_CALL_WAVE_SVG: 'WAVE', current: 'household', agents: [{ name: 'household', display: 'Household Operations Coordinator' }] });
+  const w = sandbox({ voiceCall: null, voiceGettingLook() {}, VOICE_HANGUP_SVG: 'HANGUP', SIMPLE_CALL_WAVE_SVG: 'WAVE', current: 'household', agents: [{ name: 'household', display: 'Household Operations Coordinator' }] });
   w.ctx.document.getElementById = (id) => (id === 'simple-call-btn' ? cb : null);
   w.h.simpleCallPaint(); assert.ok(!cl.has('in-call'));
   assert.strictEqual(attrs['aria-label'], 'Talk to Household Operations Coordinator', 'the same words as the computer\'s Simple call button');

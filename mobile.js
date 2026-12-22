@@ -5986,6 +5986,18 @@ function voiceGettingReadyText(st) {
   const size = mb !== null && mb >= 1000 ? ` (about ${(mb / 1000).toFixed(1)} GB)` : mb !== null ? ` (about ${mb} MB)` : '';
   return `Getting voice ready: downloading the speech engines${size}. It takes a few minutes.`;
 }
+// The short words of the getting-ready button and of a press on it. The percentage is a whole number 0..99 (never 100: at 100 voice is
+// ready and the normal button is back) and only while the progress is known and the setup has not failed; st may be null.
+function voiceStillReadyText(st) {
+  const p = st && !st.ready && !st.failed && !st.error && st.progress !== null && st.progress !== undefined && st.progress !== '' ? Number(st.progress) : NaN;
+  const pct = Number.isFinite(p) ? Math.max(0, Math.min(99, Math.round(p * 100))) : null;
+  return pct === null ? 'Still getting voice ready.' : `Still getting voice ready (${pct}%).`;
+}
+function voiceGettingReadyLabel(st) {
+  const p = st && !st.ready && !st.failed && !st.error && st.progress !== null && st.progress !== undefined && st.progress !== '' ? Number(st.progress) : NaN;
+  const pct = Number.isFinite(p) ? Math.max(0, Math.min(99, Math.round(p * 100))) : null;
+  return pct === null ? 'Getting voice ready' : `Getting voice ready, ${pct}%`;
+}
 // ── voice helpers (end) ──
 
 // Hands-free call controller: shared with lib/ui-voice-call.js, kept in step by test/ui-voice-call.test.js.
@@ -13282,6 +13294,45 @@ function voiceUnused() {
   const st = voiceStatus;
   return !!(st && st.enabled && st.platformSupported !== false && !st.ready && !st.installing && !st.failed && !st.error && st.wanted === false);
 }
+// Voice is being set up ('installing', or on and wanted and 'waiting') or the setup failed ('failed': it tries again by itself): '' otherwise (off,
+// unsupported, ready, never used). The mic and Simple's call button then STAY, dimmed with the percentage when known, and a press only says so.
+function voiceGettingKind() {
+  const st = voiceStatus;
+  if (!st || !st.enabled || st.platformSupported === false || st.ready) return '';
+  if (st.installing) return 'installing';
+  if (st.failed || st.error) return 'failed';
+  return st.wanted === false ? '' : 'waiting';
+}
+// The mic is shown when voice is ready, never used, getting ready or failed to set up; hidden when off or unsupported.
+function voiceMicShown() { return voiceOn() || voiceUnused() || !!voiceGettingKind(); }
+// The getting-ready look on the mic and on Simple's call button (class voice-getting, aria-disabled but still pressable, data-pct for the small
+// percentage, name and title), or taken off again (the painters of the buttons have set their normal name and title just before).
+function voiceGettingLook(b) {
+  if (!b || !b.classList) return;
+  if (!voiceGettingKind()) { if (b.classList.contains('voice-getting')) { b.classList.remove('voice-getting'); b.removeAttribute('aria-disabled'); b.removeAttribute('data-pct'); } return; }
+  const label = voiceGettingReadyLabel(voiceStatus), pct = /(\d+)%/.exec(label);
+  b.classList.add('voice-getting'); b.setAttribute('aria-disabled', 'true');
+  if (pct) b.setAttribute('data-pct', `${pct[1]}%`); else b.removeAttribute('data-pct');
+  b.setAttribute('aria-label', label); b.title = label;
+}
+// The plain reason the setup failed (the Voice sheet's words; it tries again by itself).
+function voiceFailedText(st) {
+  const mb = Math.round((Number(st && st.downloadBytes) || Number(st && st.bytesTotal) || 0) / 1e6);   // 0: size unknown, left out
+  const why = st && st.failReason === 'network' ? "this computer couldn't reach the internet to download the speech engines."
+    : st && st.failReason === 'disk' ? `not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.`
+    : st && st.failReason === 'damaged' ? 'a download was damaged.' : "the speech engines didn't install.";
+  return `Voice isn't ready: ${why} It tries again by itself.`;
+}
+// A press on the mic or Simple's call button while voice gets ready (or failed to): one short message, nothing recorded or started, no request but at
+// most one plain status read. Returns true when it handled the press.
+function voiceGettingPress() {
+  const g = voiceGettingKind();
+  if (!g) return false;
+  voiceMicHeldMs();   // the pointer of this press is used up
+  toast(g === 'failed' ? voiceFailedText(voiceStatus) : voiceStillReadyText(voiceStatus), 4000);
+  voiceStatusRefresh();
+  return true;
+}
 // A voice control was pressed: POST /api/voice/first-use (any signed-in person may) records it and starts the setup; the page then shows the
 // plain "Getting voice ready" state with progress and keeps reading the status until ready. Only a press sends it, never loading. Never throws.
 async function voiceFirstUse() {
@@ -13291,29 +13342,36 @@ async function voiceFirstUse() {
     if (r.ok) { voiceStatus = (await r.json()) || voiceStatus; sent = true; }
   } catch { /* offline: the next press tries again */ }
   if (!sent) { toast('Voice could not start getting ready. Try again in a moment.', 4000); return; }   // the previous status stays; nothing new is read
-  const b = $('mic-btn'); if (b) b.hidden = !(voiceOn() || voiceUnused());
+  const b = $('mic-btn'); if (b) b.hidden = !voiceMicShown();
   voiceMicPaint();
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
   voiceSpeakPaint();
   paintVoiceSheet();
   if (!voiceOn() && voiceStatus && voiceStatus.enabled) toast(voiceStatus.installing ? voiceGettingReadyText(voiceStatus) : voiceStatus.wanted === false ? 'Voice could not start getting ready. Try again in a moment.' : 'Getting voice ready. It starts now.', 4000);
 }
-// ── The microphone appears only when voice is ready (on and everything downloaded); until then it is hidden, as before ──
+// ── The microphone is the normal one only when voice is ready (on and everything downloaded); while it gets ready or failed it stays, dimmed; off: hidden ──
 function voiceAgentLabel() { try { return (current && typeof displayName === 'function' && displayName(current)) || 'your agent'; } catch { return 'your agent'; } }
 function voiceAdminLabel() { return (voiceStatus && voiceStatus.adminName) || 'an admin'; }
 function voiceReadyTitle(mode) {
   const a = voiceAgentLabel();
   return mode === 'press' ? `Talk to ${a}: tap to talk` : mode === 'tap' ? `Dictate a message to ${a}` : `Talk to ${a}: hands-free call`;
 }
-// While voice is on, supported and not ready yet, and the page is visible, the status is read every 20 s so the microphone
-// appears by itself when the download ends (one timer at most; it stops when voice is ready or off).
-let voiceReadyPollTimer = null;
-function voiceReadyPollSync() {
+// While voice is on, supported and not ready yet, and the page is visible, the status is read every 20 s (every 3 s while it is installing, so the
+// percentage moves and the normal mic returns soon after ready) so the microphone appears by itself when the download ends (one timer at most; it
+// stops when voice is ready or off; while the page is hidden the one timer only checks again every 20 s, nothing is read).
+const VOICE_READY_POLL_MS = 20000, VOICE_READY_POLL_INSTALLING_MS = 3000;
+let voiceReadyPollTimer = null, voiceReadyPollMs = 0;
+function voiceReadyPollNeed() {
   const st = voiceStatus;
-  const need = !!(st && st.enabled && st.platformSupported !== false && !st.ready && st.wanted !== false);   // not before the first use: nothing is being set up
-  if (!need) { clearTimeout(voiceReadyPollTimer); voiceReadyPollTimer = null; return; }
-  if (voiceReadyPollTimer) return;
-  voiceReadyPollTimer = setTimeout(() => { voiceReadyPollTimer = null; if (!document.hidden) voiceStatusRefresh(); else voiceReadyPollSync(); }, 20000);
+  return !!(st && st.enabled && st.platformSupported !== false && !st.ready && st.wanted !== false);   // not before the first use: nothing is being set up
+}
+function voiceReadyPollSync() {
+  if (!voiceReadyPollNeed()) { clearTimeout(voiceReadyPollTimer); voiceReadyPollTimer = null; voiceReadyPollMs = 0; return; }
+  const ms = voiceStatus.installing && !document.hidden ? VOICE_READY_POLL_INSTALLING_MS : VOICE_READY_POLL_MS;
+  if (voiceReadyPollTimer && voiceReadyPollMs === ms) return;   // one timer: a change of pace replaces it, never adds one
+  clearTimeout(voiceReadyPollTimer);
+  voiceReadyPollMs = ms;
+  voiceReadyPollTimer = setTimeout(() => { voiceReadyPollTimer = null; voiceReadyPollMs = 0; if (!document.hidden) voiceStatusRefresh(); else voiceReadyPollSync(); }, ms);
 }
 // ── One-time voice hint (phone): "New: talk to your agents. Tap the microphone." ──
 // Once per person per device (localStorage mm-voice-hint:<user id>, set the moment it is shown, when it is closed and when the mic is used).
@@ -13420,7 +13478,7 @@ async function voiceStatusRefresh() {
     if (r.ok) voiceStatus = (await r.json()) || { enabled: false, ready: false };
   } catch { /* offline: keep what was known */ }
   const b = $('mic-btn');
-  if (b) { b.hidden = !(voiceOn() || voiceUnused()); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
+  if (b) { b.hidden = !voiceMicShown(); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
   if (!voiceOn() && voiceCall) { toast('Voice was turned off, the call ended'); voiceCallHangUp('voice.off'); }
   voiceMicPaint();
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
@@ -13503,6 +13561,7 @@ function voiceMicPaint() {
   if (rec) b.textContent = `● ${Math.floor((Date.now() - voiceRec.t0) / 1000)}s`;
   else if (voiceRec.state === 'sending') b.textContent = '…';
   else if (!b.querySelector('svg') || b.querySelector('svg.hang')) b.innerHTML = VOICE_MIC_SVG;
+  voiceGettingLook(b);   // while voice gets ready: dimmed, with the percentage, named for it (its name and title override the ones above)
   const bar = $('voice-level'); if (bar) bar.hidden = !rec;
   if (!rec) voiceBarPaint(0);
 }
@@ -13527,6 +13586,7 @@ function voiceMicHeldMs() {
 async function voiceMicTap() {
   keepKeyboard && keepKeyboard.elsewhere();   // the mic button took the touch: the keyboard guard must not bring the keyboard back
   if (voiceCall) { if (voiceCall.press) return; voiceCallHangUp(); return; }   // during a call it is the red phone: it hangs up first, whatever else is busy (in a Tap to talk call it is the press button, voicePressButton; Hang up is the panel's)
+  if (voiceGettingPress()) return;   // getting voice ready (or the setup failed): one short message, nothing starts, and the one-time hint is kept for when voice is ready
   if (typeof voiceHintDone === 'function') voiceHintDone();   // the microphone is used: the one-time hint is over
   if (voicePressEndedAt && Date.now() - voicePressEndedAt < 1000) return;   // the trailing click of a press that outlived a Tap to talk call
   if (voiceRec.state === 'starting' || voiceRec.state === 'sending' || voiceRec.guard.pending || voiceTest.guard.pending) return;
@@ -15228,6 +15288,7 @@ function voiceLinkMake(vc) {
 // The tap on the mic button. call.start() runs synchronously in the tap (the controller starts the microphone and
 // the audio context first, which iOS only allows inside the tap), so nothing is awaited before it.
 function voiceCallStart() {
+  if (!voiceCall && voiceGettingPress()) return;   // getting voice ready (or the setup failed): the call does not start, one short message says why (every way in: the mic, Simple's call button, "Call again")
   if (typeof voiceAutoReadReset === 'function') voiceAutoReadReset();   // a reply to an earlier dictation is not read aloud over the call
   if (voiceCall) return;
   if (typeof voiceHintHide === 'function') voiceHintHide();   // a call is starting: the one-time hint goes
@@ -16065,10 +16126,7 @@ function paintVoiceSheet() {
     noteText = `Getting voice ready: downloading the speech engines${mb ? `, about ${mb} MB` : ''}${pct}.`;
     showBox = true;
   } else if (failed) {
-    const why = st.failReason === 'network' ? "this computer couldn't reach the internet to download the speech engines."
-      : st.failReason === 'disk' ? `not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.`
-      : st.failReason === 'damaged' ? 'a download was damaged.' : "the speech engines didn't install.";
-    noteText = `Voice isn't ready: ${why} It tries again by itself.`;
+    noteText = voiceFailedText(st);   // the same words a press on the dimmed mic shows
     if (admin) { showBox = true; btnText = 'Retry now'; retryBtn = true; boxText = st.error || ''; }   // the raw error is for admins only, in small text
   } else if (voiceUnused()) noteText = 'Voice gets ready the first time you use it.';
   else if (st.enabled) noteText = `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are to be downloaded.'} It starts by itself.`;
@@ -18265,6 +18323,8 @@ function hubAwayKind(s) {
   const p = s.lastProbe || {};
   if (s.online === false) return 'unreachable';
   const st = Number(p.status);
+  const signal = s.pageStarted === true || (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000);
+  if (st === 503 && p.starting === true) return signal ? 'restarting' : 'starting';
   if (st === 502 || st === 503 || st === 504) return 'restarting';
   if (p.error && Number.isFinite(s.errorSince) && now - s.errorSince > 60000) return 'unreachable';
   if (signal) return 'restarting';
@@ -18322,8 +18382,6 @@ function connectEvents() {
   on('provider_ramp', (ev) => upsertPacing(ev, 'ramping'));
   on('provider_recovered', (ev) => { if (ev && ev.provider) clearPacing(ev.provider); });
   on('turn_start', onTurnStart);
-  const signal = s.pageStarted === true || (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000);
-  if (st === 503 && p.starting === true) return signal ? 'restarting' : 'starting';
   on('background', onBackgroundEvent);
   on('boards_changed', () => { if (typeof BoardsView !== 'undefined') BoardsView.onChanged(); });   // the Boards screen looks again (about a second later)
   on('tasks_changed', () => { if (typeof TasksView !== 'undefined') { TasksView.onChanged(); if (typeof window.tasksLinkSoon === 'function') window.tasksLinkSoon(); } });   // the Tasks screen looks again (about a second later)
@@ -22817,7 +22875,7 @@ function simpleComposerEnsure() {
   sheet.id = 'simple-effort-sheet'; sheet.setAttribute('role', 'menu'); sheet.setAttribute('aria-label', 'Reasoning level'); sheet.hidden = true;
   $('composer').appendChild(sheet);
   onComposerTap(eb, () => simpleEffortSheet(sheet.hidden));   // acts on the touch like the other composer buttons (the keyboard stays)
-  onComposerTap(cb, () => { if (typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp(); else { if (typeof voiceHintDone === 'function') voiceHintDone(); voiceCallStart(); } simpleCallPaint(); });
+  onComposerTap(cb, () => { if (typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp(); else if (!voiceGettingPress()) { if (typeof voiceHintDone === 'function') voiceHintDone(); voiceCallStart(); } simpleCallPaint(); });   // getting voice ready: one short message, no call, and the one-time hint stays for when voice is ready
   sheet.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-level]'); if (!b || !current) return;
     window.hubSimple.setEffort(current, b.dataset.level);
@@ -22869,7 +22927,8 @@ function simpleCallPaint() {
   if (cb.dataset.icon !== icon) { cb.innerHTML = up ? VOICE_HANGUP_SVG : SIMPLE_CALL_WAVE_SVG; cb.dataset.icon = icon; }
   const a = typeof agentByName === 'function' ? agentByName(current) : null;
   cb.setAttribute('aria-label', up ? 'End the call' : `Talk to ${a ? (a.display || a.name) : 'your agent'}`);
-  cb.title = up ? 'End the voice call' : typeof voiceReadyTitle === 'function' ? voiceReadyTitle(voicePrefsNow().mode === 'press' ? 'press' : 'hands') : 'Start a voice call';   // names the agent; the button itself follows #mic-btn[hidden] (CSS), so it exists only when voice is ready
+  cb.title = up ? 'End the voice call' : typeof voiceReadyTitle === 'function' ? voiceReadyTitle(voicePrefsNow().mode === 'press' ? 'press' : 'hands') : 'Start a voice call';   // names the agent; the button itself follows #mic-btn[hidden] (CSS): it shows when the mic does (ready, never used, getting ready, failed)
+  if (!up) voiceGettingLook(cb);   // getting voice ready: dimmed, the percentage, named for it
 }
 function simpleRoute(route) {
   if (!simpleOn() || !route) return;
