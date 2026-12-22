@@ -202,7 +202,7 @@ test('hint (phone): the offer / Undo slot and the Working on bar are inside #com
 });
 
 // ── the Voice sheet tells the truth until ready ──
-const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {') + '\n' + between(mob, 'function voiceUnused() {', '// A voice control was pressed: GET');   // + the never-used test (its wording: voice-first-use)
+const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {') + '\n' + between(mob, 'function voiceUnused() {', '// A voice control was pressed: POST');   // + the never-used test (its wording: voice-first-use)
 function sheet(status, me = { user: { id: 'u' }, isAdmin: true }, apiFn) {
   const el = () => new Proxy({ hidden: false, textContent: '', value: '', checked: false, disabled: false, classList: { toggle() {}, contains: () => true, add() {}, remove() {} } }, { get: (t, k) => (k in t ? t[k] : undefined), set: (t, k, v) => { t[k] = v; return true; } });
   const els = {}; for (const s of ['.vs-note', '.vs-enable', '.vs-enable-text', '.vs-enable-btn', '.vs-progress', '.vs-progress-line']) els[s] = el();

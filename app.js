@@ -23893,13 +23893,16 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     }
     // Voice is on but has never been used: the buttons stay visible, and the first press starts the download (voiceUse).
     const voiceUnused = () => voiceKind(voiceStatus) === 'unused';
-    // A voice control was pressed: tell the hub (GET /api/voice/status?use=1, allowed for every person), which records it and starts the
+    // A voice control was pressed: tell the hub (POST /api/voice/first-use, allowed for every signed-in person), which records it and starts the
     // setup; the page then shows the plain "Getting voice ready" state with its progress and keeps reading the status until ready.
+    // Only a press sends it, never loading the page.
     async function voiceUse() {
+      let sent = false;
       try {
-        const r = await fetch('/api/voice/status?use=1', { credentials: 'include' });
-        if (r.ok) voiceStatus = await r.json();
+        const r = await fetch('/api/voice/first-use', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (r.ok) { voiceStatus = await r.json(); sent = true; }
       } catch {}
+      if (!sent) { try { hubToast('Voice could not start getting ready. Try again in a moment.'); } catch {} return voiceStatus; }   // the previous status stays
       voicePaint();
       voiceWakeRecheck();
       try { const line = voiceSettingsLine(voiceStatus, isHubAdmin()); if (line && !voiceReady()) hubToast(line); } catch {}
@@ -24446,6 +24449,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const msgId = b.dataset.msg, n = narrateGet();
       if (!n) return;
       const st = reasonState.get(msgId) || { text: '', total: 0, live: false };
+      if (voiceUnused()) { voiceUse(); if (!voiceDeviceFallback()) return; }   // pressing Narrate before voice was ever used starts the setup (the device voice, if allowed, still reads meanwhile)
       const r = n.toggle(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
       if (r && r.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: r.blocked, action: isHubAdmin() ? { label: 'Open Voice settings', run: () => openSettingsAt('st-voice-section') } : null });
       narratePaintAt(msgId, b.parentElement, null);

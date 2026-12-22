@@ -13273,13 +13273,15 @@ function voiceUnused() {
   const st = voiceStatus;
   return !!(st && st.enabled && st.platformSupported !== false && !st.ready && !st.installing && !st.failed && !st.error && st.wanted === false);
 }
-// A voice control was pressed: GET /api/voice/status?use=1 (any person may) records it and starts the setup; the page then shows the plain
-// "Getting voice ready" state with progress and keeps reading the status until ready. Never throws.
+// A voice control was pressed: POST /api/voice/first-use (any signed-in person may) records it and starts the setup; the page then shows the
+// plain "Getting voice ready" state with progress and keeps reading the status until ready. Only a press sends it, never loading. Never throws.
 async function voiceFirstUse() {
+  let sent = false;
   try {
-    const r = await api('/api/voice/status?use=1');
-    if (r.ok) voiceStatus = (await r.json()) || voiceStatus;
+    const r = await api('/api/voice/first-use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (r.ok) { voiceStatus = (await r.json()) || voiceStatus; sent = true; }
   } catch { /* offline: the next press tries again */ }
+  if (!sent) { toast('Voice could not start getting ready. Try again in a moment.', 4000); return; }   // the previous status stays; nothing new is read
   const b = $('mic-btn'); if (b) b.hidden = !(voiceOn() || voiceUnused());
   voiceMicPaint();
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
@@ -13839,7 +13841,6 @@ async function voiceSpeak(markdown, agent, el) {
   if (!sentences.length) { toast('Nothing to read aloud'); return; }
   voiceMarkPlaying(el);
   const fallback = voicePrefsNow().deviceVoiceFallback;
-  if (!voiceOn() && voiceUnused()) { voiceFirstUse(); if (!fallback) { voiceStopPlayback(); return; } }   // Read aloud pressed before voice was ever used: the setup starts
   let rest = sentences;   // what the phone's own voice has to say when the hub voice cannot
   if (voiceOn()) {
     rest = [];
@@ -13860,11 +13861,18 @@ async function voiceSpeak(markdown, agent, el) {
   }
   if (my === voicePlay.token) voiceStopPlayback();
 }
+// A pressed read-aloud control before voice was ever used starts the setup; true means nothing can speak yet.
+function voicePressFirstUse() {
+  if (voiceOn() || !voiceUnused()) return false;
+  voiceFirstUse();
+  return !voicePrefsNow().deviceVoiceFallback;
+}
 function voiceSpeakToggle(msgEl) {
   if (voicePlay.el === msgEl) { voiceStopPlayback(); return; }
   const text = rawText.get(msgEl);
   if (text === undefined || text === '') { toast('Nothing to read yet'); return; }
   voiceUnlockAudio();
+  if (voicePressFirstUse()) return;
   voiceSpeak(text, current, msgEl);
 }
 // A call starting or ending drops any read-aloud still owed to an earlier dictation.
@@ -13959,6 +13967,7 @@ document.addEventListener('click', (e) => {
   const holder = narrateHolders.get(b.dataset.msg), n = narrateGet();
   if (!holder || !n) return;
   if (typeof voiceUnlockAudio === 'function') { try { voiceUnlockAudio(); } catch { /* the first sentence decides */ } }   // inside the tap: the phone's audio may start
+  if (voicePressFirstUse()) return;
   const r = holder.rsn || { text: '', total: 0, live: false };
   const res = n.toggle(b.dataset.msg, { text: r.text, total: r.total, live: r.live, chatId: holder.agent });
   if (res && res.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: res.blocked, action: hubMe && hubMe.isAdmin === true ? { label: 'Open Voice settings', run: () => openVoiceSheet() } : null });
@@ -15984,7 +15993,7 @@ function voiceSheet() {
   sh.querySelector('.vs-read').addEventListener('change', (e) => voicePrefsSave({ readAloud: !!e.target.checked }));
   sh.querySelector('.vs-fallback').addEventListener('change', (e) => { voicePrefsSave({ deviceVoiceFallback: !!e.target.checked }); voiceSpeakPaint(); });
   sh.querySelector('.vs-test').addEventListener('click', voiceTestToggle);
-  sh.querySelector('.vs-sample').addEventListener('click', () => { voiceUnlockAudio(); voiceSpeak('This is how replies will sound.', current, null); });
+  sh.querySelector('.vs-sample').addEventListener('click', () => { voiceUnlockAudio(); if (voicePressFirstUse()) return; voiceSpeak('This is how replies will sound.', current, null); });
   sh.closeSheet = close;
   document.body.appendChild(sh);
   return sh;

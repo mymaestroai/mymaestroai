@@ -14,7 +14,7 @@ const between = (src, a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i 
 
 // ── the Voice sheet: Enable voice ──
 const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {');
-const unusedSrc = between(mob, 'function voiceUnused() {', '// A voice control was pressed: GET');   // never-used voice: the sheet's own wording is tested in voice-first-use
+const unusedSrc = between(mob, 'function voiceUnused() {', '// A voice control was pressed: POST');   // never-used voice: the sheet's own wording is tested in voice-first-use
 const sheetSrc = between(mob, 'function voiceSheet() {', 'function paintVoiceSheet() {');
 
 function el() { return new Proxy({ hidden: false, textContent: '', value: '', checked: false, disabled: false, classList: { toggle() {}, contains: () => true, add() {}, remove() {} }, listeners: {} }, { get: (t, k) => (k in t ? t[k] : undefined), set: (t, k, v) => { t[k] = v; return true; } }); }

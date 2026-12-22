@@ -227,7 +227,8 @@ test('status carries nextRetryAt after a failed install', async () => {
   routes.resetEnsureForTests();
   const ft = fakeTimers(); const eng = failingEngine(); const stored = { v: undefined }; const clock = { t: 50000 };
   const t = routes_setup({ stored, ft, eng, clock });
-  const first = (await t.call('GET', '/api/voice/status')).json();   // starts the install (voice on by default); it fails
+  // The status read starts nothing any more: the install starts from /enable (admin; the start-up steps and first-use do the same through startInstall); it fails
+  const first = (await t.call('POST', '/api/voice/enable')).json().status;
   assert.strictEqual(first.nextRetryAt, null);
   await tick();
   const s = (await t.call('GET', '/api/voice/status')).json();
@@ -239,7 +240,7 @@ test('POST /api/voice/retry: admin starts a forced try, a member gets 403 admin_
   routes.resetEnsureForTests();
   const ft = fakeTimers(); const eng = failingEngine(); const stored = { v: undefined }; const clock = { t: 1 };
   const t = routes_setup({ stored, ft, eng, clock });
-  await t.call('GET', '/api/voice/status'); await tick();   // first try (fails): the 10-minute gap and a 2-minute timer are now in force
+  await t.call('POST', '/api/voice/enable'); await tick();   // first try (fails; started by /enable, since a status read starts nothing): the 10-minute gap and a 2-minute timer are now in force
   assert.strictEqual(eng.installs.length, 1);
   const r = await t.call('POST', '/api/voice/retry');
   assert.strictEqual(r.statusCode, 200);
