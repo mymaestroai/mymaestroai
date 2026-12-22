@@ -15459,9 +15459,10 @@ document.addEventListener('click', csHealthButtonClick);
       if (s.online === false) return 'unreachable';
       const st = Number(p.status);
       if (st === 502 || st === 503 || st === 504) return 'restarting';
+      const signal = s.pageStarted === true || (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000);
+      if (st === 503 && p.starting === true) return signal ? 'restarting' : 'starting';
       if (p.error && Number.isFinite(s.errorSince) && now - s.errorSince > 60000) return 'unreachable';
-      if (s.pageStarted === true) return 'restarting';
-      if (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000) return 'restarting';
+      if (signal) return 'restarting';
       return 'unreachable';
     }
     let hubAnnouncedAt = 0, hubPageRestartAt = 0;

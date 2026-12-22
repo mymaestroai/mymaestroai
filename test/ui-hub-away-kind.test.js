@@ -188,3 +188,134 @@ test('sign-in and welcome pages: the bar words come from the shared decision; th
   assert.match(welcome, /noteRestartAnnounced\(\); hubUpdateShow\(HUB_UPDATE_WORDS\.restarting\)/);
   assert.doesNotMatch(login, /bar\.show\(RW\.WORDS\.restarting\)/);
 });
+
+// ── a 503 { status: 'starting' } (the server's first 10 s after any start): "Starting…", unless a restart is going on ──
+const STARTING = 'Starting… this takes a few seconds.';
+const STARTING_BUTTON = 'Starting…, one moment';
+const startingRes = (status = 503, body = { status: 'starting' }) => res(status, body);
+const unreadableRes = (status = 503) => ({ status, ok: false, json: async () => { throw new SyntaxError('Unexpected token <'); }, clone() { return unreadableRes(status); } });
+
+const STARTING_CASES = [
+  ['starting, nothing says restart', { now: T, lastProbe: { status: 503, starting: true } }, 'starting'],
+  ['starting, offline', { now: T, online: false, lastProbe: { status: 503, starting: true } }, 'unreachable'],
+  ['starting, this page started a restart', { now: T, pageStarted: true, lastProbe: { status: 503, starting: true } }, 'restarting'],
+  ['starting, announced 1 s ago', { now: T, announcedAt: T - 1000, lastProbe: { status: 503, starting: true } }, 'restarting'],
+  ['starting, announced 119 s ago', { now: T, announcedAt: T - 119000, lastProbe: { status: 503, starting: true } }, 'restarting'],
+  ['starting, announced 121 s ago is a plain start', { now: T, announcedAt: T - 121000, lastProbe: { status: 503, starting: true } }, 'starting'],
+  ['a 503 without starting stays restarting', { now: T, lastProbe: { status: 503, starting: false } }, 'restarting'],
+  ['a 502 / 504 never says starting', { now: T, lastProbe: { status: 502, starting: true } }, 'restarting'],
+  ['starting on a network error is ignored', { now: T, lastProbe: { error: true, starting: true }, errorSince: T }, 'unreachable'],
+];
+for (const [name, input, want] of STARTING_CASES) {
+  test(`hubAwayKind: ${name}`, () => {
+    for (const [file, fn] of Object.entries(COPIES)) assert.equal(fn(input), want, `${file}`);
+    assert.equal(RW.hubAwayKind(input), want);
+  });
+}
+
+test('the starting words are the exact sentences, and awayWords / awayButtonWords map the kinds', () => {
+  assert.equal(RW.WORDS.starting, STARTING);
+  assert.equal(RW.WORDS.startingButton, STARTING_BUTTON);
+  const info = { now: T, status: 503, starting: true };
+  const idle = () => ({ pageStarted: false, announcedAt: 0 });
+  assert.equal(RW.awayWords(info, { state: idle }), STARTING);
+  assert.equal(RW.awayWords(info, { state: () => ({ pageStarted: true, announcedAt: 0 }) }), RESTARTING);
+  assert.equal(RW.awayWords(info, { state: () => ({ pageStarted: false, announcedAt: T - 5000 }) }), RESTARTING);
+  assert.equal(RW.awayWords({ now: T, status: 503 }, { state: idle }), RESTARTING, '503 without starting');
+  assert.equal(RW.awayWords({ now: T, status: 502, starting: true }, { state: idle }), RESTARTING, '502');
+  // every page's own copy picks the same words through awayWords (kindOf)
+  for (const [file, fn] of Object.entries(COPIES)) {
+    assert.equal(RW.awayWords(info, { state: idle, kindOf: fn }), STARTING, file);
+    assert.equal(RW.awayWords(info, { state: () => ({ pageStarted: true }), kindOf: fn }), RESTARTING, file);
+  }
+  assert.equal(RW.awayButtonWords(STARTING), STARTING_BUTTON);
+  assert.equal(RW.awayButtonWords(RESTARTING), RW.WORDS.retrying);
+  assert.equal(RW.awayButtonWords(UNREACHABLE), 'Trying again…');
+  for (const w of [STARTING_BUTTON, RW.WORDS.retrying, RW.WORDS.trying]) assert.equal(RW.isAwayButtonWords(w), true, w);
+  assert.equal(RW.isAwayButtonWords(STARTING), false);
+  assert.ok(read('welcome.html').includes(STARTING_BUTTON), 'the welcome page knows the button words');
+});
+
+test('starting: asked again every 1 s, back-off begins again at 1 s when the answer changes, the bar hides on the first 200', async () => {
+  const events = [];
+  const { shown, waits } = await watcherRun([startingRes(), startingRes(), startingRes(), startingRes(), res(502, {}), res(502, {}), res(502, {}), res(200, {})], { hide: () => events.push('hide'), onBack: () => events.push('back') });
+  assert.deepEqual(waits, [1000, 1000, 1000, 1000, 1000, 2000, 4000], '1 s while starting, then 1, 2, 4 for a 502');
+  assert.deepEqual(shown, [STARTING, RESTARTING], 'words change once, when the answer changes');
+  assert.deepEqual(events, ['hide', 'back']);
+  // a network error after starting: back-off from 1 s again, unreachable words
+  const b = await watcherRun([startingRes(), startingRes(), new TypeError('x'), new TypeError('x'), new TypeError('x'), res(200, {})]);
+  assert.deepEqual(b.waits, [1000, 1000, 1000, 2000, 4000]);
+  assert.deepEqual(b.shown, [STARTING, UNREACHABLE]);
+  // long starting never grows the gap; the first 200 hides the bar at once
+  const c = await watcherRun([...Array(12).fill(null).map(() => startingRes()), res(200, {})], { hide: () => {} });
+  assert.deepEqual(c.waits, Array(12).fill(1000));
+  // other away cases keep today's back-off (1, 2, 4, 8, 10, 10)
+  const d = await watcherRun([res(503, { restarting: true }), res(503, {}), res(502, {}), res(504, {}), new TypeError('x'), res(503, 'not json'), res(200, {})]);
+  assert.deepEqual(d.waits, [1000, 2000, 4000, 8000, 10000, 10000]);
+});
+
+test('starting with a restart signal keeps Restarting… and still asks every 1 s', async () => {
+  const state = () => ({ pageStarted: true, announcedAt: 0 });
+  const { shown, waits } = await watcherRun([new TypeError('x'), startingRes(), startingRes(), startingRes(), res(200, {})], { state });
+  assert.deepEqual(shown, [RESTARTING]);
+  assert.deepEqual(waits, [1000, 1000, 1000, 1000]);
+});
+
+test('starting: an unreadable body, a non-JSON body or a 503 without status starting is not "starting"', async () => {
+  for (const r of [unreadableRes(), startingRes(503, 'starting'), startingRes(503, null), startingRes(503, { status: 'ready' }), startingRes(503, { error: 'busy' }), { status: 503, ok: false, json: async () => ({ status: 'starting' }) }]) {
+    const { shown, waits } = await watcherRun([r, res(200, {})]);
+    assert.deepEqual(shown, [RESTARTING]);
+    assert.deepEqual(waits, [1000]);
+    const w = await watcherRun([r, r, r, res(200, {})]);
+    assert.deepEqual(w.waits, [1000, 2000, 4000], 'back-off as before');
+  }
+});
+
+test('starting: the probe body is read from a clone, the caller\'s response stays readable', async () => {
+  let reads = 0;
+  const mk = () => ({ status: 503, ok: false, _used: false, async json() { if (this._used) throw new Error('used'); this._used = true; reads++; return { status: 'starting' }; }, clone: () => mk() });
+  const infos = [];
+  let n = 0;
+  const first = mk();
+  const out = await RW.waitForHub(async () => (++n === 1 ? first : res(200, {})), { isAway: async (r) => r.status === 503, onProbe: (i) => infos.push(i), setTimer: fastTimer([]) });
+  assert.equal(out.status, 200);
+  assert.equal(infos[0].starting, true);
+  assert.equal(first._used, false, 'the original was never read');
+  assert.ok(reads >= 1);
+  // retryFetch for a normal API call: a 503 from another route has no status starting, back-off unchanged
+  const waits = [];
+  let k = 0;
+  const r = await RW.retryFetch('/api/agents', {}, { fetch: async () => (++k < 4 ? res(503, { error: 'busy' }) : res(200, { ok: true })), setTimer: fastTimer(waits), onProbe: (i) => assert.notEqual(i.starting, true) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(waits, [1000, 2000, 4000]);
+});
+
+for (const file of ['app.js', 'mobile.js']) {
+  test(`${file}: the bar says Starting… on a first start and Restarting… when this page or the hub started the restart`, async () => {
+    const src = read(file);
+    const code = file === 'app.js' ? src.slice(src.indexOf('const HUB_UPDATE_WORDS'), src.indexOf('let hubEventSource')) : src.slice(src.indexOf('const HUB_UPDATE_WORDS'), src.indexOf('let esLastEventAt'));
+    const run = async (setup) => {
+      const shown = []; let i = 0;
+      const probes = [startingRes(), startingRes(), res(200, {})];
+      const ctx = {
+        window: { __hubBoot: 'boot-A', HubRestartWait: { ...RW, awayWatcher: (o) => RW.awayWatcher({ ...o, setTimer: fastTimer([]), fetch: async () => probes[Math.min(i++, probes.length - 1)] }) } },
+        document: { body: { prepend() {} }, createElement: () => ({ setAttribute() {}, remove() {}, set textContent(v) { shown.push(v); }, get textContent() { return ''; }, style: {} }), getElementById: () => null, querySelectorAll: () => [] },
+        fetch: async () => { throw new TypeError('Failed to fetch'); },
+        setInterval: () => 1, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
+        hubResendKept() {}, hubUpdatePlace() {}, location: { reload() {} },
+        streams: new Set(), reattaches: new Set(), typingNow: () => false, chats: {}, dialogGuard: { hasChanges: () => false },
+        Date, String, Array, Object, Promise, Number,
+      };
+      ctx.globalThis = ctx; vm.createContext(ctx);
+      const api = vm.runInContext(`(function () { ${code}\nreturn { watch: hubAwayWatch, onEvent: hubUpdateOnEvent, started: () => { hubPageRestartAt = Date.now(); } }; })()`, ctx);
+      if (setup) setup(api, shown);
+      await api.watch(false); await new Promise((r) => setTimeout(r, 20));
+      return shown;
+    };
+    const plain = await run();
+    assert.equal(plain[0], STARTING);
+    assert.ok(!plain.slice(0, 1).includes(RESTARTING));
+    assert.equal((await run((a) => a.started()))[0], RESTARTING, 'this page started it');
+    assert.equal((await run((a, s) => { a.onEvent({ phase: 'restarting', what: 'claude' }); s.length = 0; }))[0], RESTARTING, 'announced by the hub');
+  });
+}

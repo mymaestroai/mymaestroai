@@ -580,7 +580,7 @@
     hubUpdateShow(words);
     const l = $('loading');
     if (l && !l.hidden) { if (awayLoadingText === null) awayLoadingText = l.textContent; l.textContent = words; }
-    const buttonWords = words === HUB_UPDATE_WORDS.restarting ? 'Restarting…, one moment' : 'Trying again…';
+    const buttonWords = words === HUB_UPDATE_WORDS.restarting ? 'Restarting…, one moment' : (RW && words === RW.WORDS.starting ? 'Starting…, one moment' : 'Trying again…');
     const b = awayButton || lastPressed;   // (a button that disables itself loses the focus: the last pressed one is remembered)
     if (b && b.isConnected) { if (!awayButton) { awayButton = b; awayButtonText = b.textContent; } b.textContent = buttonWords; }
   }
@@ -588,7 +588,7 @@
     hubUpdateHide();
     const l = $('loading');
     if (l && awayLoadingText !== null) { if (!l.hidden) l.textContent = awayLoadingText; awayLoadingText = null; }
-    if (awayButton) { if (awayButton.textContent === 'Restarting…, one moment' || awayButton.textContent === 'Trying again…') awayButton.textContent = awayButtonText; awayButton = null; }
+    if (awayButton) { if (awayButton.textContent === 'Restarting…, one moment' || awayButton.textContent === 'Trying again…' || awayButton.textContent === 'Starting…, one moment') awayButton.textContent = awayButtonText; awayButton = null; }
   }
   function retryFetchHub(url, init, o = {}) {
     if (!RW) return fetch(url, init);
