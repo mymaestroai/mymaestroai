@@ -414,7 +414,7 @@ test('windows: the longest text the type tool takes (2000 characters) and the lo
     assert.ok(line.length < 60000, `${name}: ${line.length}`);
     assert.doesNotMatch(line, /[\r\n]/);
   }
-  assert.ok(typed.length < 10000, `type of 2000 characters is ${typed.length} characters on the line`);
+  assert.ok(typed.length < 12000, `type of 2000 characters is ${typed.length} characters on the line`);
   assert.ok(run.length < 10000, `run of 8000 characters is ${run.length} characters on the line`);
   assert.ok(typedWide.length < 40000, `2000 wide characters: ${typedWide.length}`);
 });
@@ -2604,7 +2604,7 @@ test('windows: TypeText stops when a modifier is held or the window / layout in 
   assert.ok(cs.includes('GetForegroundWindow() != fg || GetKeyboardLayout(GetWindowThreadProcessId(fg, out gp)) != hkl'));
   assert.ok(cs.includes('throw new Exception("the window in front changed while typing")'));
   const m = /public static void TypeText\(string s\) \{([\s\S]*?)\}\s*public static void Pause/.exec(cs)[1];
-  assert.ok(m.includes('try { Guard(fg, hkl, false); for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i];'), 'checked before the loop and before every character');
+  assert.ok(m.includes('try { Guard(fg, hkl, false); IntPtr foc = Focus(tid);') && m.includes('return; } for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i];'), 'checked before the loop and before every character');
   assert.match(m, /finally \{ if \(shiftDown\) \{ Key\(16, 2\); \} \}/);
   assert.doesNotMatch(cs, /FromBase64String|\/\//);
   assert.strictEqual(win.typeStopped('Exception calling "TypeText" with "1" argument(s): "a modifier key is held down"'), win.TYPE_HELD);

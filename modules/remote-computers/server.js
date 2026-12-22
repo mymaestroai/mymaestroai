@@ -618,9 +618,11 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const raw = await onScreen(pc, line, timeoutMs, sendCheck({ who, pc, need: batch ? batch.need : 'drive', deadline, tool, timeoutMs }), t);
     const out = raw.split(line).join('');   // the shell may echo the line, which is readable text now and quotes the typed text and the messages checked below
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
-    if (tool === 'type' && !batch && !win.sawOk(out)) {
+    if ((tool === 'type' || tool === 'key') && !batch && !win.sawOk(out)) {
       const why = win.typeStopped(out);
-      if (why) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
+      if (why === win.TYPE_DESKTOP || why === win.TYPE_PASSWORD) throw new ToolError(`Nothing was ${tool === 'key' ? 'pressed' : 'typed'} on ${pc.name}: ${why}.${why === win.TYPE_DESKTOP ? ' Click the window you want first.' : ''}`);
+      if (why === win.TYPE_NOANSWER || why === win.TYPE_NOTAKEN) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. The text may already be in the field; read the field first and do not type it again until you know what is there.`);
+      if (why && tool === 'type') throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
     }
     if (!win.sawOk(out)) {
       if (out.includes(win.SCREEN_CHANGED)) throw new ToolError(win.SCREEN_CHANGED);
@@ -1023,7 +1025,10 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   // The same gate, shot rules, approval, busy-lock and send check as the single tools; the script is built only by lib/windows.js (batchScript). Every step
   // is checked before anything is asked or sent. The script stops at the first step that fails and says which one; the answer never claims a step after it.
   // What a failing step may say to the agent: only these words (the computer's own error text is never passed on).
-  const STEP_WHY = [[win.SCREEN_CHANGED, win.SCREEN_CHANGED], ['outside the screen', 'That place is outside the screen.'], ['did not accept the input', 'The computer did not accept the input (is a secure screen showing?).']];
+  const STEP_WHY = [[win.SCREEN_CHANGED, win.SCREEN_CHANGED], ['outside the screen', 'That place is outside the screen.'], ['did not accept the input', 'The computer did not accept the input (is a secure screen showing?).'],
+    [win.TYPE_DESKTOP, 'The desktop is in front, not a program window. Click the window you want first.'], [win.TYPE_PASSWORD, 'That is a password field, so the text was not typed.'],
+    [win.TYPE_NOANSWER, 'The program did not answer. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
+    [win.TYPE_NOTAKEN, 'The program did not take the text as written. The text may be in the field in part; read the field first and do not type it again until you know what is there.']];
   const stepWhy = (m) => { const hit = STEP_WHY.find(([part]) => String(m).includes(part)); return hit ? hit[1] : 'The computer reported an error for it.'; };
   const stepRange = (from, to) => (from > to ? '' : from === to ? `Step ${from}` : `Steps ${from} to ${to}`);
   const toolBatch = (a, who, call, deadline) => timed('batch', (T, track) => batchRun(a, who, call, deadline, T, track));
