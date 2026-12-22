@@ -628,7 +628,7 @@ test('17. no more recoveries allowed: the soft path declines, and the source sen
   assert.equal(r.canRecover(), false);
   const src = fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8');
   assert.match(src, /if \(soft\) \{\s*if \(!recovery\.canRecover\(\)\) return null;/, 'a soft try that cannot recover returns before onFailure');
-  assert.match(src, /if \(d\.messages && !d\.cut\) \{ softDigest = d; break; \}/);
+  assert.match(src, /if \(!d\.messages \|\| d\.cut\) continue;[^]*?\{ softDigest = d; break; \}/);
   assert.match(src, /if \(!softDigest\) return null;/);
   assert.ok(src.indexOf('if (!recovery.canRecover()) return null;') < src.indexOf('const r = recovery.onFailure(kind);'), 'nothing is recorded before the checks');
   assert.ok(src.indexOf('if (!softDigest) return null;') < src.indexOf('const r = recovery.onFailure(kind);'), 'a declined soft try returns before anything is recorded');
@@ -678,4 +678,68 @@ test('20. more fills than the recovery cap: the early digest never ends the turn
     assert.match(out, /I stopped after \d+ automatic recoveries \([^)]*the request no longer fit the model's memory/, 'the stop names a real failure, not only the room');
     assert.equal(turnErrors(h).length, 1);
   }
+});
+
+// Count the recoveries the loop records: the sandbox gets the module with createRecovery wrapped.
+function countRecoveries(h) {
+  const seen = [];
+  h.ctx.turnRecover = { ...h.ctx.turnRecover, createRecovery: (o) => { const r = tr.createRecovery(o); const on = r.onFailure.bind(r); r.onFailure = (k) => { seen.push(k); return on(k); }; return r; } };
+  return seen;
+}
+const lastReq = h => h.requests[h.requests.length - 1];
+
+test('21. a small local window: a digest that would not leave the floor changes nothing', async () => {
+  // The real headroom of a 4,096-token local window is 25% (3,072 usable; floor 409). With the request of 6,400 characters the first call has 458 tokens
+  // of reply room and each tool step takes ~31 more: from the third call on the room is below the floor, yet always above the 256 minimum. The old digest
+  // was sized with the 6% headroom, so it was accepted, and the next call still had less than the floor.
+  const h = makeHarness(MODEL, n => (n <= 5 ? toolCall({ n }) : said('DONE')), 'coord', { window: 4096, tool: async () => 'ok', prompt: 'w'.repeat(6400) });
+  const seen = countRecoveries(h);
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.deepEqual(seen, [], 'no recovery was recorded');
+  assert.ok(!progressSeen(h), 'no digest');
+  assert.ok(!roomNotice(h), 'no room notice');
+  const last = lastReq(h);
+  assert.equal(last[0].content, 'w'.repeat(6400), 'the last request starts with the whole request');
+  const calls = last.filter(m => m.role === 'assistant' && m.tool_calls).flatMap(m => m.tool_calls);
+  const tools = last.filter(m => m.role === 'tool');
+  assert.equal(calls.length, 5, 'every earlier tool call is still there');
+  assert.equal(tools.length, 5);
+  assert.ok(tools.every(m => m.content === 'ok'), 'with its full result');
+  assert.ok(h.optsSeen.some(o => o.maxTokens < 409), 'the room fell below the floor');
+  assert.ok(h.optsSeen.every(o => o.maxTokens >= 256), 'allowances ' + JSON.stringify(h.optsSeen.map(o => o.maxTokens)));
+  assert.equal(turnErrors(h).length, 0);
+  sameModel(h);
+});
+
+test('22. a 131,072-token window: the early digest still works', async () => {
+  const h = makeHarness(MODEL, n => (n <= 20 ? toolCall({ n, q: String(n % 10).repeat(40000) + n }) : said('DONE')), 'coord', { window: 131072, tool: async () => 'ok' });
+  const seen = countRecoveries(h);
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.ok(!out.includes('ERR:'), out);
+  assert.ok(seen.includes('room'), 'the early digest was used');
+  assert.ok(seen.every(k => k === 'room'), 'only early digests: ' + JSON.stringify(seen));
+  assert.ok(roomNotice(h), 'the room notice was sent');
+  for (const o of h.optsSeen) assert.ok(o.maxTokens >= 4096, 'allowance ' + o.maxTokens);
+  const i = h.requests.findIndex(r => JSON.stringify(r).includes('Progress so far in this reply'));
+  assert.ok(i > 0, 'a digest was built');
+  assert.ok(h.optsSeen[i].maxTokens >= 16000, 'allowance after the digest ' + h.optsSeen[i].maxTokens);
+  assertPairsWhole(lastReq(h));
+  sameModel(h);
+});
+
+test('23. a small local window, nothing fits any more: the recovery digest is sized for the real call, so one is enough', async () => {
+  // Two calls with 6,400 characters of arguments each overflow the 4,096-token window. The old digest was sized with the 6% headroom, so the call
+  // that followed it still did not fit, and the turn went through four recoveries.
+  const h = makeHarness(MODEL, n => (n <= 2 ? toolCall({ n, q: String(n).repeat(6400) }) : said('DONE')), 'coord', { window: 4096, tool: async () => 'ok' });
+  const seen = countRecoveries(h);
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.equal(seen.length, 1, 'exactly one recovery: ' + JSON.stringify(seen));
+  assertPairsWhole(lastReq(h));
+  sameModel(h);
 });
