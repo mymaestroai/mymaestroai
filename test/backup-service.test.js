@@ -395,7 +395,7 @@ test('the routes: admin only, the password asked again for restore, undo and dow
   assert.ok(start > 0 && welcomeAt > start);
   const block = server.slice(start, welcomeAt);
   assert.match(block, /^[^\n]*\n\s+if \(!access\.isAdmin\(req\.hubUser\) \|\| req\.hubPendingTotp\) return jsonResponse\(res, 403/, 'people only: no programs, no half-signed-in sessions');
-  for (const route of ['restore/confirm', 'undo', 'download-link', 'password', 'rotate', 'recovery-key', 'setup', 'folders', 'rotate/finish']) {
+  for (const route of ['restore/confirm', 'undo', 'download-link', 'password', 'rotate', 'recovery-key', 'setup', 'folders', 'schedule', 'rotate/finish']) {
     const at = block.indexOf(`pathname === '/api/backups/${route}'`);
     assert.ok(at > 0, route);
     assert.match(block.slice(at, block.indexOf('\n        if (', at + 10)), /const no = stepUp\(b\); if \(no\) return jsonResponse\(res, 403/, route);
@@ -417,6 +417,40 @@ test('the routes: admin only, the password asked again for restore, undo and dow
   assert.match(wel, /if \(hubAuth\.hasUsers\(\)\) return jsonResponse\(res, 403[\s\S]*?const sentToken = String\(req\.headers\['x-setup-token'\] \|\| ''\);\s*if \(!welcome\.checkSetupToken\(sentToken\)\) return jsonResponse\(res, 403/, 'the setup code, from a header, before any body is read, on every step');
   assert.ok(wel.indexOf('checkSetupToken(sentToken)') < wel.indexOf('acceptUpload'), 'checked before the body is read');
   assert.match(wel, /checkStagedAdmin\(\{ login: b\.login, password: b\.password, code: b\.code \}\)[\s\S]{0,80}confirmRestore/);
+});
+
+test('the skip switch: on unless exactly false; saved with the schedule, or left alone; a wrong type refuses everything; other backup keys kept', async () => {
+  const inst = makeInstall(TMP, 'skipswitch');
+  const { svc, settings } = serviceFor(inst);
+  const sch = { enabled: true, at: '04:15', keepNightly: 5, keepWeekly: 2 };
+  assert.strictEqual(svc.status().skipRebuildable, true, 'on by default');
+  settings.obj.backup = { folders: [{ dir: '/x', label: 'X' }], needsPassword: false, marker: 'kept' };
+  assert.deepStrictEqual(svc.setSchedule(sch), sch);   // absent: unchanged (still on, and not written)
+  assert.strictEqual(svc.status().skipRebuildable, true);
+  assert.ok(!('skipRebuildable' in settings.obj.backup), 'nothing written when the request does not carry it');
+  svc.setSchedule(sch, { skipRebuildable: false });
+  assert.strictEqual(svc.status().skipRebuildable, false);
+  assert.strictEqual(settings.obj.backup.skipRebuildable, false);
+  assert.deepStrictEqual([settings.obj.backup.marker, settings.obj.backup.folders.length], ['kept', 1], 'the other backup settings stay');
+  svc.setSchedule({ ...sch, keepNightly: 6 }, {});
+  assert.strictEqual(svc.status().skipRebuildable, false, 'absent = unchanged (still off)');
+  assert.strictEqual(svc.status().schedule.keepNightly, 6);
+  const before = JSON.stringify(settings.obj);
+  for (const bad of ['yes', 1, 0, null, 'false', [], {}]) {
+    assert.throws(() => svc.setSchedule({ ...sch, keepNightly: 9 }, { skipRebuildable: bad }), (e) => e.code === 'EBADSCHEDULE' && /Say whether rebuildable and scratch folders are skipped\./.test(e.message), String(bad));
+    assert.strictEqual(JSON.stringify(settings.obj), before, 'nothing saved for ' + String(bad));
+  }
+  assert.throws(() => svc.setSchedule({ ...sch, at: '4am' }, { skipRebuildable: true }), /like 03:30/);
+  assert.strictEqual(JSON.stringify(settings.obj), before, 'a bad schedule saves no switch either');
+  svc.setSchedule(sch, { skipRebuildable: true });
+  assert.strictEqual(svc.status().skipRebuildable, true);
+  // the route: the same step-up and the switch passed on
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const at = server.indexOf("pathname === '/api/backups/schedule'");
+  const route = server.slice(at, server.indexOf('\n        }', at));
+  assert.match(route, /const no = stepUp\(b\); if \(no\) return jsonResponse\(res, 403/);
+  assert.match(route, /svc\.setSchedule\(b\.schedule, \{ skipRebuildable: b\.skipRebuildable \}\)/);
+  assert.ok(route.indexOf('stepUp(b)') < route.indexOf('setSchedule'), 'the step-up comes first');
 });
 
 test('no backup test reached the real modules or connectors (a live install\'s connectors would start)', () => {

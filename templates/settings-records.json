@@ -31986,6 +31986,43 @@
    "anchors": [],
    "facts": "Stored agents[].browser (true or absent) lib/agents.js updateAgentField; read by lib/browser-tools.js (isGranted); the tools browser_open, browser_click, browser_type, browser_scroll, browser_back, browser_screenshot and browser_close are offered only when the agent has it and the sealed browser box (lib/browser-box) is available. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). No restart; the agent's browser session is closed at the end of each turn.",
    "leadAgentAccess": true
+  },
+  {
+   "id": "OPT-1123",
+   "kind": "setting",
+   "name": "Skip rebuildable and scratch folders in backups",
+   "labels": [
+    "Skip rebuildable and scratch folders"
+   ],
+   "what": "Leaves Python environments, installed packages (node_modules) and caches out of every backup, and any folder your agents marked as scratch with an empty file named .nobackup (or a standard CACHEDIR.TAG file). It applies only inside agents' workspaces and the shared files, never to agent records or memory. The agent that uses a skipped folder makes it again.",
+   "when": "Leave it on so backups stay small. Turn it off only if you want every folder kept and have the disk space.",
+   "risk": "A folder wrongly marked as scratch is not in the backup. The Backups page lists every skipped folder, so you can check. Switched off, backups can grow many times larger.",
+   "def": "On. We recommend leaving it on.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "backup size",
+    "venv",
+    "scratch",
+    "cache",
+    "node_modules",
+    "nobackup",
+    "python environment",
+    "skip folders",
+    "smaller backups"
+   ],
+   "scope": "install",
+   "home": "Settings > Upkeep > More",
+   "storedAs": "settings.backup skipRebuildable",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#bk-skip-rebuild"
+    }
+   ],
+   "facts": "settings.backup.skipRebuildable, on unless exactly false; saved with the schedule through POST /api/backups/schedule behind the same step-up check; the backup's index record and a restore's prepare report carry skippedFolders."
   }
  ]
 }

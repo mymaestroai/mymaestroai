@@ -284,7 +284,7 @@ test('guidance: the .text hint is in the Files folder section only when that fol
   // folder had none. It is now shown only when hasTextCopies(filesRoot) is true (one level down at most,
   // cached 60 s) — the section must gate the hint on that check, and nothing else in the section changes.
   assert.match(read('lib/agents.js'), /const hint = require\('\.\/doc-text'\)\.hasTextCopies\(filesRoot\) \? ` \$\{require\('\.\/box-guidance'\)\.DOC_TEXT_HINT\}` : '';/);
-  assert.match(read('lib/agents.js'), /Keep deliverables for the owner here\.\$\{hint\}\\n\\n\$\{fileMentionRule\(filesRoot\)\}/);
+  assert.match(read('lib/agents.js'), /Keep deliverables for the owner here\.\$\{nobackupHint\(filesRoot\)\}\$\{hint\}\\n\\n\$\{fileMentionRule\(filesRoot\)\}/);
   assert.match(read('lib/doc-text.js'), /getSetting\('docTextCopies'\) !== false/);
 });
 

@@ -3979,7 +3979,7 @@ async function handleHttpRequest(req, res) {
         // Nightly backups: turning them off or keeping fewer would let older backups go, so the step-up first
         if (pathname === '/api/backups/schedule' && req.method === 'POST') {
           const b = await body(); const no = stepUp(b); if (no) return jsonResponse(res, 403, { error: no });
-          const v = svc.setSchedule(b.schedule);
+          const v = svc.setSchedule(b.schedule, { skipRebuildable: b.skipRebuildable });
           const sch = require('./lib/backup/schedule').current(); if (sch) sch.rescheduled();
           return jsonResponse(res, 200, { schedule: v, nightly: sch ? sch.info() : null });
         }

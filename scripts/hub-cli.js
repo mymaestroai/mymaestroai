@@ -348,6 +348,13 @@ function restoreWarning(r) {
   if (r.summary && rep.keyStatus === 'other') lines.push('This backup was made with a different backup key than this install\'s (another computer, or a setup from before). Restore it only if you made it yourself.');
   if (rep.linksDropped && rep.linksDropped.length) lines.push(`${rep.linksDropped.length} links pointed outside the backup and are left out.`);
   if (rep.skipped && rep.skipped.length) lines.push(`${rep.skipped.length} files were left out of this backup when it was made (changing, unreadable, or leading outside their folder).`);
+  if (rep.skippedFolders && rep.skippedFolders.folders > 0) {
+    const sf = rep.skippedFolders, n = sf.folders, mb = sf.bytes;
+    const sz = mb == null ? '' : ` (${sf.atLeast ? 'at least ' : ''}${mb >= 1e9 ? (mb / 1e9).toFixed(1) + ' GB' : mb >= 1e6 ? (mb / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(mb / 1e3)) + ' KB'})`;
+    lines.push(n === 1
+      ? `1 folder was left out of this backup because it can be rebuilt or was marked scratch${sz}. The restored setup won't have it: the agent that uses a Python environment or installed packages makes it again. If this computer still has that folder, it is set aside with your current setup and comes back only if you undo the restore within 7 days.`
+      : `${n} folders were left out of this backup because they can be rebuilt or were marked scratch${sz}. The restored setup won't have them: the agent that uses a Python environment or installed packages makes them again. If this computer still has those folders, they are set aside with your current setup and come back only if you undo the restore within 7 days.`);
+  }
   if (rep.unsettled && rep.unsettled.length) lines.push(`${rep.unsettled.length} files were changing while the backup was made; they may be a little older.`);
   lines.push('After the restore, agents and schedules wait until you press Resume (Settings → Backups); tasks that came due wait for Run or Skip.');
   lines.push('Today\'s setup is kept for 7 days: mymaestro restore --undo puts it back.');
@@ -829,7 +836,7 @@ const commands = {
   help() { const L = fs.readFileSync(__filename, 'utf8').split('\n'); out(L.slice(3, L.indexOf(' */')).map(l => l.replace(/^ \* ?/, '')).join('\n')); },
 };
 
-module.exports = { resetPassword, connectClaude, defaultCheck, readHidden, endHidden, rootOwnerNote };   // for tests: the command's logic with an injectable password reader
+module.exports = { restoreWarning, resetPassword, connectClaude, defaultCheck, readHidden, endHidden, rootOwnerNote };   // for tests: the command's logic with an injectable password reader
 
 if (require.main === module) (async () => {
   const fn = commands[cmd] || (cmd === '--help' || cmd === '-h' ? commands.help : null);

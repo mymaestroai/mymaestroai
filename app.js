@@ -1427,6 +1427,26 @@
       return tz && tz !== mine ? `${t} (${tz.replace(/_/g, ' ')} time)` : t;
     }
     const bkSize = (n) => n == null ? '?' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+    // "Skipped 6 folders that can be rebuilt or were marked scratch (61 GB)" + the list behind "Show them" (sf = the backup's skippedFolders)
+    const bkSkipSize = (sf) => sf.bytes == null ? '' : ` (${sf.atLeast ? 'at least ' : ''}${bkSize(sf.bytes)})`;
+    function bkSkippedHtml(sf) {
+      if (!sf) return '';
+      const n = Number(sf.folders) || 0, top = Array.isArray(sf.top) ? sf.top : [], ign = Number(sf.markersIgnored) || 0;
+      if (n <= 0 && ign <= 0) return '';
+      const ignText = ign > 0 ? `${ign} marker${ign === 1 ? ' was' : 's were'} ignored because the folder is always backed up or the marker is a link.` : '';
+      if (n <= 0) return `<div class="bk-dim">${esc(ignText)}</div>`;
+      const nice = (p) => String(p || '').replace(/^home\//, '');
+      const rows = top.map(f => `<div class="bk-dim">${esc(nice(f.path))}: ${esc(f.why || '')}, ${f.atLeast ? 'at least ' : ''}${esc(bkSize(f.bytes))}</div>`).join('');
+      const more = n > top.length ? `<div class="bk-dim">and ${esc(String(n - top.length))} smaller one${n - top.length === 1 ? '' : 's'}</div>` : '';
+      return `<div>Skipped ${esc(String(n))} folder${n === 1 ? '' : 's'} that can be rebuilt or ${n === 1 ? 'was' : 'were'} marked scratch${esc(bkSkipSize(sf))}</div><details><summary>Show them</summary>${rows}${more}${ign > 0 ? `<div class="bk-dim">${esc(ignText)}</div>` : ''}</details>`;
+    }
+    // The restore warning's sentence for the folders a backup left out (same words in the terminal: scripts/hub-cli.js restoreWarning)
+    function bkSkippedRestoreNote(sf) {
+      const n = sf && Number(sf.folders) || 0; if (n <= 0) return '';
+      const one = n === 1, sz = bkSkipSize(sf);
+      return one ? `1 folder was left out of this backup because it can be rebuilt or was marked scratch${sz}. The restored setup won't have it: the agent that uses a Python environment or installed packages makes it again. If this computer still has that folder, it is set aside with your current setup and comes back only if you undo the restore within 7 days.`
+        : `${n} folders were left out of this backup because they can be rebuilt or were marked scratch${sz}. The restored setup won't have them: the agent that uses a Python environment or installed packages makes them again. If this computer still has those folders, they are set aside with your current setup and come back only if you undo the restore within 7 days.`;
+    }
     const bkPlaceName = (p) => p.kind === 'local' ? 'This computer' : p.kind === 'module' ? (p.label || p.id) : ((bkState && bkState.folders || []).find(f => f.dir === p.dir) || {}).label || p.dir;
     async function bkApi(url, body, method = 'POST') {
       const r = await fetch(url, { method, credentials: 'include', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -1470,7 +1490,8 @@
       const lastText = run ? `Backing up… <span class="bk-dim">(${esc(run.step || 'starting')})</span>`
         : s.lastError ? `The last backup failed: ${esc(s.lastError.message)}`
         : last ? `✓ <b>Last backup: ${esc(bkWhen(last.created))}</b> · ${esc(bkSize(last.size))}${last.skipped ? ` · <span class="bk-dim">${esc(String(last.skipped))} file${last.skipped === 1 ? '' : 's'} left out (changing or unreadable)</span>` : ''}` : 'No backup yet.';
-      html += `<div class="bk-strip ${s.lastError && !run ? 'bk-bad' : last || run ? 'bk-ok' : 'bk-warn'}"><span class="bk-strip-text">${lastText}</span><button class="st-test-btn bk-primary" id="bk-now" onclick="backUpNow(this)"${run ? ' disabled' : ''}>Back up now</button></div>`;
+      const skipHtml = !run && !s.lastError && last ? bkSkippedHtml(last.skippedFolders) : '';
+      html += `<div class="bk-strip ${s.lastError && !run ? 'bk-bad' : last || run ? 'bk-ok' : 'bk-warn'}"><span class="bk-strip-text">${lastText}${skipHtml}</span><button class="st-test-btn bk-primary" id="bk-now" onclick="backUpNow(this)"${run ? ' disabled' : ''}>Back up now</button></div>`;
       const sc = s.schedule || {}, ni = s.nightly || {};
       html += `<div class="bk-sub">When</div>`;
       const nextText = ni.paused ? 'paused until you press Resume' : ni.waitingSince ? 'waiting for working agents (up to 30 minutes)' : ni.due ? 'next: in a moment' : ni.nextRun ? `next: ${esc(bkWhen(ni.nextRun))}` : '';
@@ -1513,7 +1534,7 @@
     // Nightly backups: on or off, the time (in the hub's zone), how many to keep. Keeping fewer lets older nightly
     // backups go at the next night, so it asks for the account password again (like the other backup settings).
     function bkScheduleDialog() {
-      const sc = (bkState && bkState.schedule) || {}, tz = bkState && bkState.nightly && bkState.nightly.tz;
+      const sc = (bkState && bkState.schedule) || {}, tz = bkState && bkState.nightly && bkState.nightly.tz, s0 = bkState && bkState.skipRebuildable;
       let mine = ''; try { mine = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
       const o = bkOverlay('bk-sch-overlay', `<div id="bk-sch-body"><h3>Nightly backups</h3>
         <label class="bk-check"><input type="checkbox" id="bk-sch-on"${sc.enabled !== false ? ' checked' : ''}> Make a backup every night</label>
@@ -1521,6 +1542,8 @@
         <label class="bk-label" for="bk-sch-kn">Keep the newest nightly backups</label><input type="number" id="bk-sch-kn" min="1" max="60" step="1" value="${esc(String(sc.keepNightly || 7))}">
         <label class="bk-label" for="bk-sch-kw">And one backup from each of the last … weeks</label><input type="number" id="bk-sch-kw" min="0" max="52" step="1" value="${esc(String(sc.keepWeekly ?? 4))}">
         <p class="bk-p">After each night's backup, older nightly backups are deleted, on this computer and in your backup folders (only the copies My Maestro put there). Backups made with Back up now are never deleted by this. If agents are working at that time, the backup waits up to 30 minutes for them, then goes ahead. A computer that was off or asleep makes the backup when it is next on, the same day.</p>
+        <label class="bk-check"><input type="checkbox" id="bk-skip-rebuild"${s0 !== false ? ' checked' : ''}> Skip rebuildable and scratch folders</label>
+        <p class="bk-p">Leaves out Python environments, installed packages and caches, and folders your agents marked as scratch. The agent that uses them makes them again. Applies to every backup, not only the nightly one. We recommend leaving this on.</p>
         ${bkAccountRow('bk-sch')}
         <div class="bk-msg" id="bk-sch-msg"></div>
         <div class="bk-actions"><button class="st-btn secondary" onclick="dialogRequestClose(this)">Cancel</button><button class="st-btn" id="bk-sch-go">Save</button></div></div>`);
@@ -1534,7 +1557,7 @@
       if (!/^\d{2}:\d{2}$/.test(at)) { msg.textContent = 'Choose a time like 03:30.'; return; }
       go.disabled = true; msg.textContent = 'Saving…';
       try {
-        const r = await bkApi('/api/backups/schedule', { schedule: { enabled: v('bk-sch-on').checked, at, keepNightly: kn, keepWeekly: kw }, password: (v('bk-sch-acct') || {}).value || '', code: (v('bk-sch-code') || {}).value || '' });
+        const r = await bkApi('/api/backups/schedule', { schedule: { enabled: v('bk-sch-on').checked, at, keepNightly: kn, keepWeekly: kw }, skipRebuildable: v('bk-skip-rebuild').checked === true, password: (v('bk-sch-acct') || {}).value || '', code: (v('bk-sch-code') || {}).value || '' });
         const next = r.nightly && r.nightly.nextRun;
         v('bk-sch-body').innerHTML = `<h3>✓ Saved</h3><p class="bk-p">${r.schedule.enabled ? `A backup is made every night at ${esc(bkAt(r.schedule.at, r.nightly && r.nightly.tz))}${next ? `; the next one ${esc(bkWhen(next))}` : ''}.` : 'Nightly backups are off. Backups are made only when you press Back up now.'}</p><div class="bk-actions"><button class="st-btn" onclick="dialogRequestClose(this)">Done</button></div>`;
         loadBackups();
@@ -1829,6 +1852,7 @@
       if (rep.linksDropped && rep.linksDropped.length) notes.push(`${rep.linksDropped.length} link${rep.linksDropped.length === 1 ? '' : 's'} in the backup pointed outside My Maestro and ${rep.linksDropped.length === 1 ? 'is' : 'are'} left out.`);
       if (b.working && b.working.length) notes.push(`When the backup was made, ${b.working.map(esc).join(', ')} ${b.working.length === 1 ? 'was' : 'were'} working: their last steps may be missing.`);
       if (rep.skipped && rep.skipped.length) notes.push(`${rep.skipped.length} file${rep.skipped.length === 1 ? ' was' : 's were'} left out of this backup when it was made (changing, unreadable, or leading outside its folder): ${rep.skipped.slice(0, 3).map(x => esc(x.path)).join(', ')}${rep.skipped.length > 3 ? '…' : ''}.`);
+      if (rep.skippedFolders && rep.skippedFolders.folders > 0) notes.push(esc(bkSkippedRestoreNote(rep.skippedFolders)));
       notes.push('Your current setup is kept, so you can <b>undo this restore for 7 days</b> (anything done after the restore is lost if you undo).');
       const totp = !!(window.hubMe && window.hubMe.user && window.hubMe.user.totpEnabled);
       body.innerHTML = `<h3 class="bk-danger-title">⚠ Replace everything with the backup from ${esc(bkWhen(b.created))}?</h3>
