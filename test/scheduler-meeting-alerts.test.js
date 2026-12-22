@@ -113,6 +113,16 @@ async function withFakeTimers(fn) {
   }
 }
 
+/** The program's own sign-in file inside a (temp) HOME. */
+function setupFileIn(home) {
+  return path.join(home, '.cb-mcp', 'google-workspace-mcp.json');
+}
+
+function writeSetupFile(home) {
+  fs.mkdirSync(path.dirname(setupFileIn(home)), { recursive: true });
+  fs.writeFileSync(setupFileIn(home), '{}');
+}
+
 /** Let microtasks/promises queued by fake timer callbacks settle. */
 async function flushAsync() {
   await new Promise(resolve => setImmediate(resolve));
@@ -275,6 +285,9 @@ test('scheduler: ENOENT on a fetch clears the interval, logs one pause line, sta
   writeExecutable(exe);
   const origPath = process.env.PATH;
   process.env.PATH = `${dir}${path.delimiter}/nonexistent-dir-for-test`;
+  const origHome = process.env.HOME;
+  const tempHome = makeTempDir('mtgalerts-home-');
+  process.env.HOME = tempHome; // the real home is never looked at
 
   await withFakeTimers(async () => {
     // 2. Stub the skill's executeMcpTool: ENOENT while mode is 'enoent' (the bug scenario:
@@ -365,9 +378,12 @@ test('scheduler: ENOENT on a fetch clears the interval, logs one pause line, sta
       assert.strictEqual(state.recheckPending, false);
 
       // 7. No duplicate intervals: a second pause + recheck cycle still leaves exactly one interval.
+      //    The program is installed here, so the pause is 'not-set-up' and the recheck only
+      //    resumes when the setup changed: the sign-in file appears between the pause and the tick.
       const againCalls = await captureLogs(async () => {
         scheduler.pauseMeetingAlerts('test');
         await flushAsync();
+        writeSetupFile(tempHome);
         mock.timers.tick(10 * 60 * 1000);
         await flushAsync();
       });
@@ -390,11 +406,14 @@ test('scheduler: ENOENT on a fetch clears the interval, logs one pause line, sta
       assert.strictEqual(state.paused, false);
     } finally {
       skillManager.executeMcpTool = origExecute;
+      scheduler.stopScheduler();
     }
   });
 
   process.env.PATH = origPath;
+  if (origHome === undefined) delete process.env.HOME; else process.env.HOME = origHome;
   fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(tempHome, { recursive: true, force: true });
 });
 
 test('scheduler: a non-ENOENT calendar error keeps today\'s behaviour (no pause, interval stays)', async () => {
@@ -423,6 +442,318 @@ test('scheduler: a non-ENOENT calendar error keeps today\'s behaviour (no pause,
       process.env.PATH = origPath;
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// ── Stale fetch, not-set-up loop, setup signature ───────────────────────
+
+/**
+ * Run fn(ctx) with fake timers, the calendar program on a private PATH, a temp HOME, and
+ * executeMcpTool replaced by ctx.stub (default: counts calls and throws ctx.error).
+ * Everything is restored in finally.
+ */
+async function withAlertEnv(fn) {
+  const dir = makeTempDir('mtgalerts-env-');
+  const home = makeTempDir('mtgalerts-envhome-');
+  writeExecutable(path.join(dir, GW_COMMAND));
+  const origPath = process.env.PATH;
+  const origHome = process.env.HOME;
+  const origExecute = skillManager.executeMcpTool;
+  process.env.PATH = `${dir}${path.delimiter}/nonexistent-dir-for-test`;
+  process.env.HOME = home;
+  const ctx = { dir, home, fetches: 0, error: null, result: '{"events":[]}', stub: null };
+  skillManager.executeMcpTool = (...args) => {
+    ctx.fetches++;
+    if (ctx.stub) return ctx.stub(...args);
+    if (ctx.error) return Promise.reject(ctx.error);
+    return Promise.resolve(ctx.result);
+  };
+  try {
+    await withFakeTimers(() => fn(ctx));
+  } finally {
+    scheduler.stopScheduler();
+    skillManager.executeMcpTool = origExecute;
+    process.env.PATH = origPath;
+    if (origHome === undefined) delete process.env.HOME; else process.env.HOME = origHome;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+/** A fetch the test settles by hand. */
+function heldFetch(ctx) {
+  const held = {};
+  ctx.stub = () => new Promise((resolve, reject) => { held.resolve = resolve; held.reject = reject; });
+  return held;
+}
+
+function enoentError() {
+  const err = new Error('spawn google-workspace-mcp ENOENT');
+  err.code = 'ENOENT';
+  return err;
+}
+
+test('stale fetch: ENOENT arriving after stopScheduler does not pause or start a timer', async () => {
+  await withAlertEnv(async (ctx) => {
+    const held = heldFetch(ctx);
+    await captureLogs(() => scheduler.startMeetingAlerts());
+    mock.timers.tick(15 * 1000); // the first check starts a fetch that stays open
+    await flushAsync();
+    assert.strictEqual(ctx.fetches, 1);
+
+    scheduler.stopScheduler();
+    const calls = await captureLogs(async () => {
+      held.reject(enoentError());
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(calls.log, 'Meeting alerts paused').length, 0, JSON.stringify(calls.log));
+    const state = scheduler.getMeetingAlertState();
+    assert.strictEqual(state.recheckPending, false);
+    assert.strictEqual(state.paused, false);
+    assert.strictEqual(state.intervalRunning, false);
+  });
+});
+
+test('stale fetch: ENOENT from the old run leaves the new run (stop + start) alone', async () => {
+  await withAlertEnv(async (ctx) => {
+    const held = heldFetch(ctx);
+    await captureLogs(() => scheduler.startMeetingAlerts());
+    mock.timers.tick(15 * 1000);
+    await flushAsync();
+    assert.strictEqual(ctx.fetches, 1);
+
+    scheduler.stopScheduler();
+    await captureLogs(() => scheduler.startMeetingAlerts());
+    const calls = await captureLogs(async () => {
+      held.reject(enoentError());
+      await flushAsync();
+    });
+    assert.deepStrictEqual(calls.log, []);
+    const state = scheduler.getMeetingAlertState();
+    assert.strictEqual(state.intervalRunning, true, 'the new run\'s interval must survive');
+    assert.strictEqual(state.firstCheckPending, true, 'the new run\'s first check must survive');
+    assert.strictEqual(state.paused, false);
+    assert.strictEqual(state.recheckPending, false);
+  });
+});
+
+test('stale fetch: events arriving after stopScheduler raise no alert', async () => {
+  await withAlertEnv(async (ctx) => {
+    const held = heldFetch(ctx);
+    await captureLogs(() => scheduler.startMeetingAlerts());
+    mock.timers.tick(15 * 1000);
+    await flushAsync();
+
+    scheduler.stopScheduler();
+    // A meeting with someone else, starting in 1 minute: without the stop it would alert
+    // (and play a sound, so only the stopped case is run here).
+    const startsAt = new Date(Date.now() + 60 * 1000).toISOString();
+    const events = [{
+      id: 'stale-evt-1',
+      summary: 'Stale meeting',
+      start: { dateTime: startsAt },
+      attendees: [{ self: true, responseStatus: 'accepted' }, { email: 'someone@example.com' }],
+    }];
+    const calls = await captureLogs(async () => {
+      held.resolve(JSON.stringify({ events }));
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(calls.log, '1 minute until').length, 0, JSON.stringify(calls.log));
+    assert.strictEqual(linesContaining(calls.error, 'Alert sound error').length, 0);
+  });
+});
+
+/** Start, let the first check fail with `err` while the program is installed, return the pause lines. */
+async function startAndPauseNotSetUp(ctx, err) {
+  ctx.error = err;
+  await captureLogs(() => scheduler.startMeetingAlerts());
+  const calls = await captureLogs(async () => {
+    mock.timers.tick(15 * 1000);
+    await flushAsync();
+  });
+  assert.strictEqual(linesContaining(calls.log, 'Meeting alerts paused').length, 1, JSON.stringify(calls.log));
+  assert.strictEqual(ctx.fetches, 1);
+  assert.strictEqual(scheduler.getMeetingAlertState().paused, true);
+}
+
+async function assertNoLoop(ctx) {
+  const fetchesBefore = ctx.fetches;
+  for (let i = 0; i < 5; i++) {
+    const calls = await captureLogs(async () => {
+      mock.timers.tick(10 * 60 * 1000);
+      await flushAsync();
+    });
+    assert.deepStrictEqual(calls.log, [], `recheck ${i + 1} must be silent`);
+    assert.deepStrictEqual(calls.error, []);
+    assert.strictEqual(ctx.fetches, fetchesBefore, `recheck ${i + 1} must not fetch`);
+    const state = scheduler.getMeetingAlertState();
+    assert.strictEqual(state.paused, true);
+    assert.strictEqual(state.recheckPending, true);
+    assert.strictEqual(state.intervalRunning, false);
+  }
+}
+
+test('not set up: program installed but "not configured" -> one pause line, then silent rechecks, no fetch', async () => {
+  await withAlertEnv(async (ctx) => {
+    await startAndPauseNotSetUp(ctx, new Error('skill google-workspace not configured'));
+    await assertNoLoop(ctx);
+  });
+});
+
+test('not set up: the sign-in file appearing makes the next recheck resume, and the first check fetches', async () => {
+  await withAlertEnv(async (ctx) => {
+    await startAndPauseNotSetUp(ctx, new Error('skill google-workspace not configured'));
+    ctx.error = null; // set up now: fetches work
+    writeSetupFile(ctx.home);
+    const calls = await captureLogs(async () => {
+      mock.timers.tick(10 * 60 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(calls.log, 'Meeting alerts resumed').length, 1, JSON.stringify(calls.log));
+    const state = scheduler.getMeetingAlertState();
+    assert.strictEqual(state.paused, false);
+    assert.strictEqual(state.intervalRunning, true);
+    assert.strictEqual(state.firstCheckPending, true);
+    const before = ctx.fetches;
+    await captureLogs(async () => {
+      mock.timers.tick(15 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(ctx.fetches, before + 1, 'the first check after the resume must fetch');
+  });
+});
+
+test('not set up: a missing-settings ENOENT with the program installed does not loop either', async () => {
+  await withAlertEnv(async (ctx) => {
+    await startAndPauseNotSetUp(ctx, new Error('ENOENT: no such file or directory, open settings.json'));
+    await assertNoLoop(ctx);
+  });
+});
+
+test('getSkillSetupSignature: tracks setup, stays stable, never carries a token value', async () => {
+  const dir = makeTempDir('mtgalerts-sig-');
+  const home = makeTempDir('mtgalerts-sighome-');
+  writeExecutable(path.join(dir, GW_COMMAND));
+  const origHome = process.env.HOME;
+  process.env.HOME = home;
+  const env = { PATH: dir };
+  const tokensFile = path.join(iso.data, 'skill-tokens.json');
+  try {
+    const sig = () => skillManager.getSkillSetupSignature('google-workspace', env);
+    const first = sig();
+    assert.ok(first.length > 0);
+    assert.strictEqual(sig(), first, 'stable when nothing changes');
+
+    writeSetupFile(home);
+    const afterSetup = sig();
+    assert.notStrictEqual(afterSetup, first, 'changes when the sign-in file appears');
+    assert.strictEqual(sig(), afterSetup);
+
+    assert.strictEqual(skillManager.getSkillSetupSignature('no-such-skill', env), '');
+    assert.strictEqual(skillManager.getSkillSetupSignature('', env), '');
+
+    const secret = 'secret-token-value-for-test-9f3a';
+    skillManager.setToken('google-workspace', secret);
+    const withToken = sig();
+    assert.ok(!withToken.includes(secret), 'the token value must never be in the signature');
+    assert.notStrictEqual(withToken, afterSetup);
+    const stop = Date.now() + 5;
+    while (Date.now() < stop) { /* make sure savedAt moves on */ }
+    skillManager.setToken('google-workspace', secret);
+    const resaved = sig();
+    assert.ok(!resaved.includes(secret));
+    assert.notStrictEqual(resaved, withToken, 'a new savedAt changes the signature');
+  } finally {
+    if (origHome === undefined) delete process.env.HOME; else process.env.HOME = origHome;
+    fs.rmSync(tokensFile, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// ── Sign-in finished while a failing fetch was open ─────────────────────
+
+const NOT_CONFIGURED = 'skill google-workspace not configured';
+
+test('not set up: a sign-in finished while the failing fetch was open still resumes at the next recheck', async () => {
+  await withAlertEnv(async (ctx) => {
+    const held = heldFetch(ctx);
+    await captureLogs(() => scheduler.startMeetingAlerts());
+    mock.timers.tick(15 * 1000); // the first check opens a fetch that stays open
+    await flushAsync();
+    assert.strictEqual(ctx.fetches, 1);
+
+    writeSetupFile(ctx.home); // the owner finishes signing in while the fetch is open
+    const pauseCalls = await captureLogs(async () => {
+      held.reject(new Error(NOT_CONFIGURED));
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(pauseCalls.log, 'Meeting alerts paused').length, 1, JSON.stringify(pauseCalls.log));
+    assert.strictEqual(scheduler.getMeetingAlertState().paused, true);
+
+    ctx.stub = null; // the calendar works now
+    ctx.error = null;
+    const resumeCalls = await captureLogs(async () => {
+      mock.timers.tick(10 * 60 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(resumeCalls.log, 'Meeting alerts resumed').length, 1, JSON.stringify(resumeCalls.log));
+
+    const before = ctx.fetches;
+    await captureLogs(async () => {
+      mock.timers.tick(15 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(ctx.fetches, before + 1, 'the first check after the resume must fetch');
+    const state = scheduler.getMeetingAlertState();
+    assert.strictEqual(state.paused, false, 'a working calendar must not be paused again');
+    assert.strictEqual(state.intervalRunning, true);
+  });
+});
+
+test('not set up: a program that rewrites its sign-in file on every failure gets one verification fetch, never a loop', async () => {
+  await withAlertEnv(async (ctx) => {
+    let writes = 0;
+    ctx.stub = () => {
+      writes++;
+      // The content grows each time, so the file size (part of the signature) always differs.
+      fs.mkdirSync(path.dirname(setupFileIn(ctx.home)), { recursive: true });
+      fs.writeFileSync(setupFileIn(ctx.home), '{' + ' '.repeat(writes) + '}');
+      return Promise.reject(new Error(NOT_CONFIGURED));
+    };
+    await captureLogs(() => scheduler.startMeetingAlerts());
+    const first = await captureLogs(async () => {
+      mock.timers.tick(15 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(first.log, 'Meeting alerts paused').length, 1, JSON.stringify(first.log));
+    assert.strictEqual(ctx.fetches, 1);
+
+    // Recheck: the setup changed during the failed fetch -> resume for one verification fetch.
+    const resume = await captureLogs(async () => {
+      mock.timers.tick(10 * 60 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(resume.log, 'Meeting alerts resumed').length, 1, JSON.stringify(resume.log));
+    const verify = await captureLogs(async () => {
+      mock.timers.tick(15 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(ctx.fetches, 2, 'exactly one verification fetch');
+    assert.strictEqual(linesContaining(verify.log, 'Meeting alerts paused').length, 1, JSON.stringify(verify.log));
+    assert.strictEqual(scheduler.getMeetingAlertState().paused, true);
+
+    await assertNoLoop(ctx);
+    assert.strictEqual(ctx.fetches, 2);
+
+    // A real change (a different length, written by the test) resumes again.
+    fs.writeFileSync(setupFileIn(ctx.home), '{' + ' '.repeat(500) + '}');
+    const again = await captureLogs(async () => {
+      mock.timers.tick(10 * 60 * 1000);
+      await flushAsync();
+    });
+    assert.strictEqual(linesContaining(again.log, 'Meeting alerts resumed').length, 1, JSON.stringify(again.log));
+    assert.strictEqual(scheduler.getMeetingAlertState().paused, false);
   });
 });
 
