@@ -369,6 +369,29 @@ function applyDefaults(app, existingInstall) {
   return existingInstall ? { seeded: false, stateFile: null } : seedNewInstallDefaults(app);
 }
 
+/** The settings object the copy writes to data/settings.json (one write). New install: the copy's own
+ *  lib/selfcheck/new-install.js records selfCheck off, like a real first run; --existing-install records nothing. */
+function copySettings(app, existingInstall) {
+  const settings = { sandboxDefaults: { member: 'off', admin: 'off' }, clientUpdateRestart: 'off' };
+  if (!existingInstall) {
+    // The copy's own seeding module, loaded with the same guard as seedNewInstallDefaults. An older clone without
+    // the file keeps the defaults (no setting, no error); a file that resolves outside the copy is refused.
+    const root = path.resolve(app);
+    const libFile = path.join(root, 'lib', 'selfcheck', 'new-install.js');
+    if (insideOf(path.resolve(libFile), root)) {
+      try {
+        const real = fs.realpathSync(libFile), realRoot = fs.realpathSync(root);
+        if (!(real === realRoot || real.startsWith(realRoot + path.sep))) throw fail(`the copy's lib/selfcheck/new-install.js resolves outside the copy: ${real}`);
+        const { seedNewInstall } = require(real);
+        seedNewInstall({ getSetting: (k) => settings[k], updateSettings: (patch) => Object.assign(settings, patch), log: () => {} });
+      } catch (e) {
+        if (e && e.userFacing) throw e;   // the guard refuses; anything else (older clone) leaves the defaults
+      }
+    }
+  }
+  return settings;
+}
+
 async function start(flags) {
   const limitSec = limitSeconds({ minutes: flags.minutes, seconds: flags.seconds });
   const srcIn = flags.src ? path.resolve(flags.src) : findSrc();
@@ -424,7 +447,7 @@ async function start(flags) {
     // their switch is `enabled` in data/local-models.json (lib/local-models.js), not a settings.json key.
     // A copy has no supervisor, so the Claude client update restart (lib/component-watch.js, exit 75) would leave it
     // down; clientUpdateRestart 'off' only stages the update.
-    fs.writeFileSync(path.join(app, 'data', 'settings.json'), JSON.stringify({ sandboxDefaults: { member: 'off', admin: 'off' }, clientUpdateRestart: 'off' }, null, 2));
+    fs.writeFileSync(path.join(app, 'data', 'settings.json'), JSON.stringify(copySettings(app, existingInstall), null, 2));
     fs.writeFileSync(path.join(app, 'data', 'local-models.json'), JSON.stringify({ enabled: false }, null, 2));
     // The setup code goes in a 0600 file the server reads (lib/welcome.js), never on a command line or in the environment.
     fs.writeFileSync(path.join(app, 'data', 'setup-token'), token + '\n', { mode: 0o600 });
@@ -524,5 +547,5 @@ async function main() {
   }
 }
 
-module.exports = { seedNewInstallDefaults, applyDefaults, USAGE, parseArgs, pickPort, copyFilter, limitSeconds, checkId, rootFor, safeRoot, ensureBase, withPortLock, checkListener, launchArgs, nodeModulesPlan, refuseSrc, checkSrc, liveState, takenPorts, stopCopy, cleanCopy, cleanExpired, readManifest, EXCLUDED_PORTS, BASE, LIVE_INSTALL, LOCK_DIR };
+module.exports = { seedNewInstallDefaults, applyDefaults, copySettings, USAGE, parseArgs, pickPort, copyFilter, limitSeconds, checkId, rootFor, safeRoot, ensureBase, withPortLock, checkListener, launchArgs, nodeModulesPlan, refuseSrc, checkSrc, liveState, takenPorts, stopCopy, cleanCopy, cleanExpired, readManifest, EXCLUDED_PORTS, BASE, LIVE_INSTALL, LOCK_DIR };
 if (require.main === module) main();
