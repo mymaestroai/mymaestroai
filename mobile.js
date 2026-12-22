@@ -13268,6 +13268,25 @@ function voiceSpeedFor(agent) {
 function voiceEndPauseFor(agent) { const v = Number(voiceEffNow(agent).endPause); return VOICE_END_PAUSES.includes(v) ? v : 1200; }
 function voiceTakeDictated(agent) { const d = voiceDictatedFor === agent; voiceDictatedFor = null; return d; }
 function voiceOn() { return !!(voiceStatus && voiceStatus.enabled && voiceStatus.ready); }
+// Voice is on but has never been used: the speech engines are fetched the first time a voice control is pressed. Until then the mic stays shown.
+function voiceUnused() {
+  const st = voiceStatus;
+  return !!(st && st.enabled && st.platformSupported !== false && !st.ready && !st.installing && !st.failed && !st.error && st.wanted === false);
+}
+// A voice control was pressed: GET /api/voice/status?use=1 (any person may) records it and starts the setup; the page then shows the plain
+// "Getting voice ready" state with progress and keeps reading the status until ready. Never throws.
+async function voiceFirstUse() {
+  try {
+    const r = await api('/api/voice/status?use=1');
+    if (r.ok) voiceStatus = (await r.json()) || voiceStatus;
+  } catch { /* offline: the next press tries again */ }
+  const b = $('mic-btn'); if (b) b.hidden = !(voiceOn() || voiceUnused());
+  voiceMicPaint();
+  if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
+  voiceSpeakPaint();
+  paintVoiceSheet();
+  if (!voiceOn() && voiceStatus && voiceStatus.enabled) toast(voiceStatus.installing ? 'Getting voice ready: downloading the speech engines. It takes a few minutes.' : voiceStatus.wanted === false ? 'Voice could not start getting ready. Try again in a moment.' : 'Getting voice ready. It starts now.', 4000);
+}
 // ── The microphone appears only when voice is ready (on and everything downloaded); until then it is hidden, as before ──
 function voiceAgentLabel() { try { return (current && typeof displayName === 'function' && displayName(current)) || 'your agent'; } catch { return 'your agent'; } }
 function voiceAdminLabel() { return (voiceStatus && voiceStatus.adminName) || 'an admin'; }
@@ -13280,7 +13299,7 @@ function voiceReadyTitle(mode) {
 let voiceReadyPollTimer = null;
 function voiceReadyPollSync() {
   const st = voiceStatus;
-  const need = !!(st && st.enabled && st.platformSupported !== false && !st.ready);
+  const need = !!(st && st.enabled && st.platformSupported !== false && !st.ready && st.wanted !== false);   // not before the first use: nothing is being set up
   if (!need) { clearTimeout(voiceReadyPollTimer); voiceReadyPollTimer = null; return; }
   if (voiceReadyPollTimer) return;
   voiceReadyPollTimer = setTimeout(() => { voiceReadyPollTimer = null; if (!document.hidden) voiceStatusRefresh(); else voiceReadyPollSync(); }, 20000);
@@ -13372,7 +13391,7 @@ function voiceHintWatch(on) {
 // The speaker on a reply is shown only when something can speak: the hub voice, or (when the box is ticked) an offline voice on this phone.
 let voiceLocalOk = false, voiceLocalProbed = false;
 function voiceSpeakPaint() {
-  const usable = voiceOn() || (!!voicePrefsNow().deviceVoiceFallback && voiceLocalOk);
+  const usable = voiceOn() || voiceUnused() || (!!voicePrefsNow().deviceVoiceFallback && voiceLocalOk);
   if (document.body) document.body.classList.toggle('no-speak', !usable);
 }
 function voiceLocalProbe() {
@@ -13390,7 +13409,7 @@ async function voiceStatusRefresh() {
     if (r.ok) voiceStatus = (await r.json()) || { enabled: false, ready: false };
   } catch { /* offline: keep what was known */ }
   const b = $('mic-btn');
-  if (b) { b.hidden = !voiceOn(); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
+  if (b) { b.hidden = !(voiceOn() || voiceUnused()); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
   if (!voiceOn() && voiceCall) { toast('Voice was turned off, the call ended'); voiceCallHangUp('voice.off'); }
   voiceMicPaint();
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
@@ -13502,6 +13521,7 @@ async function voiceMicTap() {
   if (voiceRec.state === 'starting' || voiceRec.state === 'sending' || voiceRec.guard.pending || voiceTest.guard.pending) return;
   if (voiceRec.state === 'recording') { voiceMicStop(); return; }
   if (!current) { toast('Pick an agent first'); return; }
+  if (voiceUnused()) { voiceFirstUse(); return; }   // the first press of a voice control: the setup starts (the mic is shown only when ready or never used)
   // hands-free and Tap to talk: a tap starts a call (voiceCallStart reads which; it runs synchronously, for iOS). Tap to talk: a pointer held for VOICE_PRESS_HOLD_MS or
   // more has already been let go, so that call comes up idle (nothing is heard until the next press); a tap starts it and listens.
   const held = voiceMicHeldMs() >= VOICE_PRESS_HOLD_MS;
@@ -13819,6 +13839,7 @@ async function voiceSpeak(markdown, agent, el) {
   if (!sentences.length) { toast('Nothing to read aloud'); return; }
   voiceMarkPlaying(el);
   const fallback = voicePrefsNow().deviceVoiceFallback;
+  if (!voiceOn() && voiceUnused()) { voiceFirstUse(); if (!fallback) { voiceStopPlayback(); return; } }   // Read aloud pressed before voice was ever used: the setup starts
   let rest = sentences;   // what the phone's own voice has to say when the hub voice cannot
   if (voiceOn()) {
     rest = [];
@@ -15197,7 +15218,7 @@ function voiceCallStart() {
   if (typeof plusSheetShow === 'function') plusSheetShow(false);
   const agent = current;
   if (!agent) { toast('Pick an agent first'); return; }
-  if (!voiceOn()) { toast('Voice is not ready on your Maestro yet'); return; }
+  if (!voiceOn()) { if (voiceUnused()) voiceFirstUse(); else toast('Voice is not ready on your Maestro yet'); return; }
   if (voiceRec.state === 'recording' || voiceRec.state === 'starting') voiceMicCancel();   // dictation stops first
   if (voiceTest.handle) voiceTestStop();
   voiceRoomStop();
@@ -16031,7 +16052,8 @@ function paintVoiceSheet() {
       : st.failReason === 'damaged' ? 'a download was damaged.' : "the speech engines didn't install.";
     noteText = `Voice isn't ready: ${why} It tries again by itself.`;
     if (admin) { showBox = true; btnText = 'Retry now'; retryBtn = true; boxText = st.error || ''; }   // the raw error is for admins only, in small text
-  } else if (st.enabled) noteText = `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are to be downloaded.'} It starts by itself.`;
+  } else if (voiceUnused()) noteText = 'Voice gets ready the first time you use it.';
+  else if (st.enabled) noteText = `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are to be downloaded.'} It starts by itself.`;
   else if (admin) { noteText = 'Voice is off.'; showBox = true; boxText = VOICE_ENABLE_TEXT; }
   else noteText = `Voice is off. ${adminWho} can turn it on, from the Voice menu on their phone or in Settings, Voice on the computer.`;
   note.textContent = noteText;
@@ -16058,7 +16080,7 @@ let voiceSheetPollTimer = null, voiceSheetEnableBusy = false, voiceSheetRetry = 
 function voiceSheetPollStop() { clearTimeout(voiceSheetPollTimer); voiceSheetPollTimer = null; }
 function voiceSheetPollSync() {
   const sh = $('voice-sheet'), st = voiceStatus || {};
-  const need = !!sh && sh.classList.contains('open') && !voiceOn() && (!!st.installing || (!!st.enabled && !st.failed));
+  const need = !!sh && sh.classList.contains('open') && !voiceOn() && (!!st.installing || (!!st.enabled && !st.failed && !voiceUnused()));
   if (!need) { voiceSheetPollStop(); return; }
   if (voiceSheetPollTimer) return;
   voiceSheetPollTimer = setTimeout(() => { voiceSheetPollTimer = null; voiceStatusRefresh(); }, 2000);

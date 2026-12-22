@@ -172,7 +172,7 @@ test('6. resumeIfNeeded does nothing on an unsupported platform and while a retr
   // Fails on ebb3500a: both cases called engine.install().
   routes.resetEnsureForTests();
   const installs = [];
-  const mkEng = (platformSupported) => ({ status: () => ({ ready: false, installing: false, error: '', platformSupported }), install: (o) => { installs.push(o); return Promise.resolve(); } });
+  const mkEng = (platformSupported) => ({ status: () => ({ ready: false, installing: false, error: '', platformSupported }), install: (o) => { installs.push(o); return Promise.resolve(); }, hasAnyInstall: () => true /* earlier files on disk: wanted, as before the first-use rule */ });
   const getSetting = () => undefined;   // voice is on by default
   assert.strictEqual(routes.resumeIfNeeded({ getSetting, getVoice: () => ({ engine: mkEng(false) }) }), false);
   assert.strictEqual(installs.length, 0, 'unsupported platform');

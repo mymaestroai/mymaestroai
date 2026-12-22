@@ -6553,7 +6553,7 @@
     "Voice conversations",
     "Enable voice  (note under the title; button 'Enable voice' / Retry)"
    ],
-   "what": "Turns talking and listening on or off for every person on this Maestro. The first time it is on, voices are downloaded to this computer. Free local voices run on this computer and send nothing to the internet.",
+   "what": "Turns talking and listening on or off for every person on this Maestro. Voices are downloaded to this computer the first time someone uses voice (or when it is switched on here). Free local voices run on this computer and send nothing to the internet.",
    "when": "Turn it off if nobody uses voice. Turn it on to talk to your agents.",
    "risk": "The download uses disk space and data. If it fails, use Retry. Cloud voices, if you choose them for an agent, cost money per use.",
    "def": "Default: on. We recommend leaving it on.",
@@ -6584,7 +6584,7 @@
      "label": "Enable voice"
     }
    ],
-   "facts": "Voice is on unless someone turned it off: isVoiceOn lib/voice/manifest.js:159-161; switch through /api/voice/enable and /disable settings.voice.enabled server.js:3120-3121, lib/voice/manifest.js:144-153. Voice parts also install themselves about 20 s after start-up (see OPT-1020) server.js:4188-4192. No restart."
+   "facts": "Voice is on unless someone turned it off: isVoiceOn lib/voice/manifest.js:159-161; switch through /api/voice/enable and /disable settings.voice.enabled server.js:3120-3121, lib/voice/manifest.js:144-153. Voice parts are fetched only once voice has been used, switched on, or installed before (the first press of a voice control starts it; reading the status or loading a page does not); after that they also resume by themselves about 20 s after start-up (see OPT-1020) server.js:4188-4192. No restart."
   },
   {
    "id": "OPT-0228",
@@ -29328,10 +29328,10 @@
    "labels": [
     "MM_VOICE_NO_AUTO_INSTALL"
    ],
-   "what": "Stops your Maestro from fetching its voice parts by itself after it starts. It also stops it from picking up a download that was cut off by a restart.",
+   "what": "Stops your Maestro from fetching its voice parts by itself. It also stops it from picking up a download that was cut off by a restart.",
    "when": "Turn it on only on a computer with no internet or a metered connection, where you want to install voices yourself.",
    "risk": "With it on, voice does not work until the voice parts are installed some other way.",
-   "def": "Default: off, so voice parts install themselves. We recommend leaving it off.",
+   "def": "Default: off, so voice parts install themselves the first time voice is used. We recommend leaving it off.",
    "restart": true,
    "danger": "care",
    "who": "admin",
@@ -29354,7 +29354,7 @@
      "selector": "#st-env-MM_VOICE_NO_AUTO_INSTALL"
     }
    ],
-   "facts": "Env MM_VOICE_NO_AUTO_INSTALL=1 skips both start-up steps, the resume of a cut download (10 s after start) and the first fetch (20 s after start) server.js:4188-4192; also stops installs through the voice routes lib/voice/routes.js:412. Read at start-up, so a restart is needed. No control on the page."
+   "facts": "Env MM_VOICE_NO_AUTO_INSTALL=1 skips both start-up steps, the resume of a cut download (10 s after start) and the fetch (20 s after start; both do nothing on an install that never used voice) server.js:4188-4192; also stops installs through the voice routes lib/voice/routes.js:412. Read at start-up, so a restart is needed. No control on the page."
   },
   {
    "id": "OPT-1021",

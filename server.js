@@ -4884,9 +4884,9 @@ server.listen(PORT, HOST, () => {
   try { require('./lib/settings-journal').reconcile(); } catch (e) { console.error('[settings-journal] pending entries not reconciled:', e.message); }
   // MyMaestroNet (lib/net): does nothing while the network switch is off
   try { require('./lib/net').getNet().start().catch((e) => console.error('[mmnet] not started:', e.message)); } catch (e) { console.error('[mmnet] not started:', e.message); }
-  // A hub restart during the voice download leaves the setting on and nothing installing: pick the install up again.
+  // A hub restart during the voice download leaves the setting on and nothing installing: pick the install up again (only when voice was used or installed before: lib/voice/routes voiceWanted).
   setTimeout(() => { try { if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || process.env.MM_VOICE_NO_AUTO_INSTALL === '1') return; require('./lib/voice/routes').resumeIfNeeded({ getSetting: hubSettings.getSetting, log: (m) => console.log(m) }); } catch (e) { console.error('[voice] resume:', e.message); } }, 10000).unref();
-  // Voice is on by default: about 20 s after the start, fetch the speech engines when they are missing (never under tests; never when voice was turned off).
+  // About 20 s after the start, fetch the speech engines when they are missing, but only for an install that has used voice or has engines on disk (a never-used install fetches nothing; the first press of a voice control does). Never under tests; never when voice was turned off.
   setTimeout(() => {
     try {
       if (process.env.NODE_TEST_CONTEXT || process.env.MM_TEST_NO_REAL_CLAUDE === '1' || process.env.MM_VOICE_NO_AUTO_INSTALL === '1') return;

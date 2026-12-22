@@ -123,7 +123,7 @@ function fakeTimers() {
 }
 function failingEngine() {
   const st = { ready: false, installing: false, error: '', platformSupported: true }; const installs = [];
-  return { installs, st, status: () => ({ ...st }), install: (o) => { installs.push(o); if (st.willFail === false) { st.ready = true; st.error = ''; return Promise.resolve(); } st.error = 'fetch failed'; return Promise.reject(new Error('fetch failed')); } };
+  return { installs, st, hasAnyInstall: () => true /* earlier files on disk: voice counts as wanted, as before the first-use rule */, status: () => ({ ...st }), install: (o) => { installs.push(o); if (st.willFail === false) { st.ready = true; st.error = ''; return Promise.resolve(); } st.error = 'fetch failed'; return Promise.reject(new Error('fetch failed')); } };
 }
 const ctxFor = (eng, ft, stored, clock) => ({ engine: eng, getSetting: () => stored.v, now: () => clock.t, setTimer: ft.setTimer, clearTimer: ft.clearTimer });
 

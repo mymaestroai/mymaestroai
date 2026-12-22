@@ -47,7 +47,7 @@ function page({ me = { user: { id: 'u1' }, isAdmin: true }, simple = false } = {
   vm.createContext(ctx);
   vm.runInContext('var voiceStatus = null, screen = "chat", current = "maestro", voiceCall = null, voiceRec = { state: "idle" }, questionBoxes = new Map(), hubMe = null;', ctx);
   ctx.hubMe = me;
-  vm.runInContext(fnSrc(mob, 'voiceOn') + '\n' + pollAndHint + '\n' + fnSrc(mob, 'voiceStatusRefresh'), ctx);
+  vm.runInContext(fnSrc(mob, 'voiceOn') + '\n' + fnSrc(mob, 'voiceUnused') + '\n' + pollAndHint + '\n' + fnSrc(mob, 'voiceStatusRefresh'), ctx);
   const set = async (st) => { ctx.nextStatus = st; await ctx.voiceStatusRefresh(); };
   return { ctx, mic, call, timers, cleared, store, composer, appended, calls, set, live: (ms) => timers.filter((t) => t.live && (ms === undefined || t.ms === ms)), fire: (t) => { t.live = false; t.fn(); } };
 }
@@ -72,7 +72,7 @@ test('no non-ready looks or taps are left: the mic has no wait/off class, the Vo
   assert.ok(!/voice-wait-look|voice-off-look|voiceMicState|voiceStateTitle/.test(mob), 'mobile.js');
   assert.ok(!/voice-wait-look|voice-off-look|voice-wait-pulse/.test(html), 'mobile.html');
   assert.match(html, /id="mic-btn"[^>]*hidden>/, 'the markup starts hidden');
-  assert.match(mob, /if \(b\) \{ b\.hidden = !voiceOn\(\);/, 'shown only by voiceOn() (enabled and ready)');
+  assert.match(mob, /if \(b\) \{ b\.hidden = !\(voiceOn\(\) \|\| voiceUnused\(\)\);/, 'shown only by voiceOn() (enabled and ready) or while voice was never used (voiceUnused)');
   const tap = fnSrc(mob, 'voiceMicTap');
   assert.ok(!/openVoiceSheet/.test(tap), 'a tap on the mic never opens the sheet');
   const simpleTap = between(mob, 'onComposerTap(cb, () =>', 'sheet.addEventListener');
@@ -110,7 +110,7 @@ test('poll: while voice is on and not ready the status is read every 20 s while 
   await p.set(READY); assert.strictEqual(p.live(20000).length, 0, 'ready: stopped');
   assert.strictEqual(p.mic.hidden, false, 'and the microphone is painted');
   for (const st of [OFF, UNSUPPORTED]) { const q = page(); await q.set(st); assert.strictEqual(q.live().filter((t) => t.ms === 20000).length, 0, 'off or unsupported: no polling'); }
-  assert.match(mob, /need = !!\(st && st\.enabled && st\.platformSupported !== false && !st\.ready\)/);
+  assert.match(mob, /need = !!\(st && st\.enabled && st\.platformSupported !== false && !st\.ready && st\.wanted !== false\)/);   // not before the first use
 });
 
 test('hint: not ready = no hint; ready = the hint 1.5 s later, once, with its key', async () => {
@@ -202,7 +202,7 @@ test('hint (phone): the offer / Undo slot and the Working on bar are inside #com
 });
 
 // ── the Voice sheet tells the truth until ready ──
-const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {');
+const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {') + '\n' + between(mob, 'function voiceUnused() {', '// A voice control was pressed: GET');   // + the never-used test (its wording: voice-first-use)
 function sheet(status, me = { user: { id: 'u' }, isAdmin: true }, apiFn) {
   const el = () => new Proxy({ hidden: false, textContent: '', value: '', checked: false, disabled: false, classList: { toggle() {}, contains: () => true, add() {}, remove() {} } }, { get: (t, k) => (k in t ? t[k] : undefined), set: (t, k, v) => { t[k] = v; return true; } });
   const els = {}; for (const s of ['.vs-note', '.vs-enable', '.vs-enable-text', '.vs-enable-btn', '.vs-progress', '.vs-progress-line']) els[s] = el();

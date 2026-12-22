@@ -58,7 +58,7 @@ function phoneMic(mode, voiceCall, over) {
     voicePressEndedAt: 0, voiceMicHeldMs: () => 0, VOICE_PRESS_HOLD_MS: 400,
     keepKeyboard: null, voiceCall: voiceCall || null, voiceCallHangUp: () => log.push('hangup'),
     voiceRec: { state: 'idle', guard: { pending: false, begin: () => 1, fail() {}, settle: () => true, gen: 1 }, chunks: [], tick: null, t0: 0, handle: null }, voiceTest: { guard: { pending: false }, handle: null }, voiceTestStop() {}, voiceMicStop() {},
-    current: 'bob', toast() {}, voicePrefsNow: () => ({ mode, micLevel: 50 }), voiceCallStart: () => log.push('call'), voiceStopPlayback() {}, voiceUnlockAudio() {}, voiceMicPaint() {},
+    current: 'bob', toast() {}, voiceUnused: () => false, voicePrefsNow: () => ({ mode, micLevel: 50 }), voiceCallStart: () => log.push('call'), voiceStopPlayback() {}, voiceUnlockAudio() {}, voiceMicPaint() {},
     voiceMicOpen: async () => { log.push('openMic'); return { close() {} }; }, voiceBarPaint() {}, voiceMeterPaint: () => 0, voiceErr: () => 'x', setInterval: () => 0, VOICE_MAX_SECONDS: 60, Date,
   };
   Object.assign(env, over || {});
@@ -280,7 +280,7 @@ function phoneStart(mode) {
   const created = [], seen = {};
   const talks = [];
   const env = {
-    voiceCall: null, current: 'bob', toast() {}, voiceOn: () => true, voiceRec: { state: 'idle' }, voiceMicCancel() {}, voiceTest: { handle: null }, voiceTestStop() {}, voiceRoomStop() {}, voiceStopPlayback() {}, voiceUnlockAudio() {},
+    voiceCall: null, current: 'bob', toast() {}, voiceOn: () => true, voiceUnused: () => false, voiceFirstUse() {}, voiceRec: { state: 'idle' }, voiceMicCancel() {}, voiceTest: { handle: null }, voiceTestStop() {}, voiceRoomStop() {}, voiceStopPlayback() {}, voiceUnlockAudio() {},
     voicePrefsNow: () => ({ mode, micLevel: 60, interruptSensitivity: 40 }), voiceEffNow: () => ({ micLevel: 60, interruptSensitivity: 40, endPause: 1200, echoHold: 600 }),
     voiceCreateVad: (o) => { seen.vadOpts = o; return {}; }, voiceMicChoiceId: () => null, voiceIsIOS: () => false, voiceIsAndroidNav: () => false,
     voiceCreateCall: (deps) => { created.push(deps); return { start: async () => true, talk: (on) => { talks.push(on); return on; } }; },
@@ -523,7 +523,7 @@ test('R1.4 phone: a held idle mic starts a Tap to talk call that comes up idle (
   for (const [held, idle] of [[1000, true], [400, true], [399, false], [0, false]]) {
     const src = between(mob, 'async function voiceMicTap()', 'async function voiceMicStop()').replace(/\bvoiceCall\b(?!\w)/g, 'S.voiceCall');
     const S = { voiceCall: null }, log = [];
-    const env = { S, voicePressEndedAt: 0, voiceMicHeldMs: () => held, VOICE_PRESS_HOLD_MS: 400, keepKeyboard: null, voiceCallHangUp() {}, voiceRec: { state: 'idle', guard: { pending: false } }, voiceTest: { guard: { pending: false } }, current: 'bob', toast() {},
+    const env = { S, voicePressEndedAt: 0, voiceMicHeldMs: () => held, VOICE_PRESS_HOLD_MS: 400, keepKeyboard: null, voiceCallHangUp() {}, voiceRec: { state: 'idle', guard: { pending: false } }, voiceTest: { guard: { pending: false } }, current: 'bob', toast() {}, voiceUnused: () => false,
       voicePrefsNow: () => ({ mode: 'press' }), voiceCallStart: () => { log.push('call'); S.voiceCall = { press: true }; }, Date };
     const f = new Function(...Object.keys(env), src + '\nreturn voiceMicTap;')(...Object.values(env));
     await f(); assert.deepStrictEqual(log, ['call']); assert.strictEqual(S.voiceCall.idle === true, idle, 'held ' + held + ' ms'); ptrs.push(S.voiceCall.idle === true);

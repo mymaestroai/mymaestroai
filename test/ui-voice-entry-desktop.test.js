@@ -25,7 +25,7 @@ function src(name) {
 }
 const NAMES = ['voiceMicState', 'voiceKind', 'voiceMbText', 'voicePctText', 'voiceSettingsLine', 'voiceAdminName', 'voiceAgentName', 'voiceOffText', 'voicePollWanted',
   'voiceWaitSchedule', 'voiceSummaryPaint', 'voicePaintSettings', 'voiceRetryNow', 'voicePaint', 'voiceMicIdleTitle', 'voiceHintKey', 'voiceHintSeen', 'voiceHintMark', 'voiceHintTarget', 'voiceHintBlocked',
-  'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintText', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'openVoiceSettings'];
+  'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintText', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'voiceUnused', 'openVoiceSettings'];
 const CONSTS = ['VOICE_HINT_TEXT', 'VOICE_HINT_TEXT_SIMPLE', 'VOICE_HINT_DELAY_MS', 'VOICE_POLL_MS'];
 
 function btn(id) {
@@ -256,17 +256,17 @@ test('mic title when ready names the agent in each mode; an idle ready mic keeps
 test('the Simple call look is not given a non-ready look; mode chip and settings button keep today\'s rule: only when ready', () => {
   assert.ok(!/voiceMicLook/.test(src('simpleCallLook')));
   assert.match(app, /querySelectorAll\('\.input-area \.voice-extra'\)\) b\.style\.display = voiceReady\(\) \? '' : 'none'/);
-  assert.match(app, /querySelectorAll\('\.input-area \.mic-btn'\)\) b\.style\.display = voiceReady\(\) \? '' : 'none'/);
+  assert.match(app, /querySelectorAll\('\.input-area \.mic-btn'\)\) b\.style\.display = voiceReady\(\) \|\| voiceUnused\(\) \? '' : 'none'/);   // ready, or never used (the first press starts the setup)
 });
 
 test('the mic handler never records unless ready, and the tap ends the hint', () => {
   const m = src('voiceMicToggle');
   assert.ok(m.indexOf('voiceHintDismiss();') > 0 && m.indexOf('voiceHintDismiss();') < m.indexOf('voiceCallS.active'), 'the hint is dismissed first');
-  const g = m.indexOf('if (!voiceReady()) { hubToast(voiceOffText()); voiceRefreshStatus(); return; }');
+  const g = m.indexOf('if (!voiceReady()) { voiceNotReadyPress(); return; }');
   assert.ok(g > 0);
   assert.ok(g < m.indexOf('voiceCallStart('), 'no call');
   assert.ok(g < m.indexOf('voiceOpenMic('), 'no recording');
-  assert.match(src('voiceCallStart'), /if \(!voiceReady\(\)\) \{ hubToast\(voiceOffText\(\)\); return; \}/);
+  assert.match(src('voiceCallStart'), /if \(!voiceReady\(\)\) \{ voiceNotReadyPress\(\); return; \}/);
 });
 
 // ── the 20 s status read while getting ready ──

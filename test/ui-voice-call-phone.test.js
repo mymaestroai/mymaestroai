@@ -234,7 +234,7 @@ test('voiceCallStart calls call.start() inside the tap, before anything is await
 test('voiceCallStart does nothing without an agent or while voice is not ready', () => {
   const src = sliceBetween('function voiceCallStart()', 'function voiceCallWire()');
   const toasts = [];
-  const mk = (current, on) => new Function('voiceCall', 'current', 'toast', 'voiceOn', src + '\nreturn voiceCallStart;')(null, current, (t) => toasts.push(t), () => on);
+  const mk = (current, on) => new Function('voiceCall', 'current', 'toast', 'voiceOn', 'voiceUnused', 'voiceFirstUse', src + '\nreturn voiceCallStart;')(null, current, (t) => toasts.push(t), () => on, () => false, () => toasts.push('FIRST USE'));   // not never-used: the first-use press has its own tests
   mk(null, true)(); mk('bob', false)();
   assert.deepStrictEqual(toasts, ['Pick an agent first', 'Voice is not ready on your Maestro yet']);
 });

@@ -16,7 +16,7 @@ test('mic button sits before Send, hidden until the hub says voice is enabled an
   assert.ok(html.indexOf('id="mic-btn"') > html.indexOf('id="msg-input"') && html.indexOf('id="mic-btn"') < html.indexOf('id="send-btn"'), 'right of the box, before Send');
   assert.match(js, /onComposerTap\(\$\('mic-btn'\), voiceMicTap\)/);
   assert.match(js, /api\('\/api\/voice\/status'\)/);
-  assert.match(js, /b\.hidden = !voiceOn\(\)/);
+  assert.match(js, /b\.hidden = !\(voiceOn\(\) \|\| voiceUnused\(\)\)/);   // ready, or never used (the first press starts the setup)
   assert.match(js, /voiceStatus\.enabled && voiceStatus\.ready/);
   assert.match(js, /setInterval\(\(\) => \{ if \(!document\.hidden && current\) voiceStatusRefresh\(\); \}, 60000\)/, 'every 60 s while visible');
   assert.match(js, /localStorage\.setItem\('hub-mobile-last', name\);\n\s*voiceStatusRefresh\(\)/, 'on chat open');
@@ -133,7 +133,7 @@ test('device voice is offline only: the utterance gets a localService voice, no 
 test('the speaker is hidden when neither the hub voice nor an offline device voice can speak (F8) and its room is reserved', () => {
   assert.match(js, /function voiceSpeakPaint\(\)/);
   assert.match(js, /classList\.toggle\('no-speak', !usable\)/);
-  assert.match(js, /const usable = voiceOn\(\) \|\| \(!!voicePrefsNow\(\)\.deviceVoiceFallback && voiceLocalOk\)/);
+  assert.match(js, /const usable = voiceOn\(\) \|\| voiceUnused\(\) \|\| \(!!voicePrefsNow\(\)\.deviceVoiceFallback && voiceLocalOk\)/);
   assert.match(html, /body\.no-speak \.msg \.speak \{ display: none; \}/);
   // the copy button reserves 30px; the speaker sits left of it and the reply keeps 58px free on the right
   assert.match(html, /\.msg \.copy \{ position: absolute; top: 2px; right: 2px; width: 28px;/);

@@ -23854,7 +23854,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The microphone is shown ONLY when voice is ready (everything downloaded and the working check passed): 'ready' or 'hidden'.
     function voiceMicState() { return voiceReady() ? 'ready' : 'hidden'; }
     // What voice is doing, for Settings: 'unsupported', 'off', 'ready', 'installing', 'failed' (an error, tries again by itself),
-    // 'waiting' (on, not ready, nothing running yet: it starts by itself) or '' (the status was never read).
+    // 'unused' (on, never used: the speech engines are fetched the first time a voice control is pressed),
+    // 'waiting' (on, wanted, not ready, nothing running yet: it starts by itself) or '' (the status was never read).
     function voiceKind(st) {
       st = st === undefined ? voiceStatus : st;
       if (!st) return '';
@@ -23863,7 +23864,27 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (st.enabled && st.ready) return 'ready';
       if (st.installing) return 'installing';
       if (st.failed || st.error) return 'failed';
+      if (st.enabled && st.wanted === false) return 'unused';
       return st.enabled ? 'waiting' : '';
+    }
+    // Voice is on but has never been used: the buttons stay visible, and the first press starts the download (voiceUse).
+    const voiceUnused = () => voiceKind(voiceStatus) === 'unused';
+    // A voice control was pressed: tell the hub (GET /api/voice/status?use=1, allowed for every person), which records it and starts the
+    // setup; the page then shows the plain "Getting voice ready" state with its progress and keeps reading the status until ready.
+    async function voiceUse() {
+      try {
+        const r = await fetch('/api/voice/status?use=1', { credentials: 'include' });
+        if (r.ok) voiceStatus = await r.json();
+      } catch {}
+      voicePaint();
+      voiceWakeRecheck();
+      try { const line = voiceSettingsLine(voiceStatus, isHubAdmin()); if (line && !voiceReady()) hubToast(line); } catch {}
+      return voiceStatus;
+    }
+    // A voice control was pressed while voice is not ready: the first use starts the setup, anything else says why voice is not ready.
+    function voiceNotReadyPress() {
+      if (voiceUnused()) { voiceUse(); return; }
+      hubToast(voiceOffText()); voiceRefreshStatus();
     }
     const voiceAdminName = () => (voiceStatus && voiceStatus.adminName) || 'an admin';
     // About N MB still to download (downloadBytes, else bytesTotal); '' when unknown.
@@ -23886,6 +23907,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         if (r === 'damaged') return `Voice isn't ready: a download was damaged.${again}`;
         return `Voice isn't ready: the speech engines didn't install.${again}`;
       }
+      if (k === 'unused') return 'Voice gets ready the first time you use it.';
       if (k === 'waiting') return `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are not downloaded yet.'} It starts by itself.`;
       return '';
     }
@@ -23900,7 +23922,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // appears by itself; it stops when ready or off.
     const VOICE_POLL_MS = 20000;
     let voiceWaitTimer = null;
-    function voicePollWanted() { const st = voiceStatus; return !!(st && st.enabled && st.platformSupported !== false && !st.ready && !document.hidden); }
+    function voicePollWanted() { const st = voiceStatus; return !!(st && st.enabled && st.platformSupported !== false && !st.ready && st.wanted !== false && !document.hidden); }   // not before the first use: nothing is being set up
     function voiceWaitSchedule() {
       if (!voicePollWanted()) { clearTimeout(voiceWaitTimer); voiceWaitTimer = null; return; }
       if (voiceWaitTimer) return;
@@ -23913,6 +23935,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (k === 'unsupported') text = 'Not supported';
       else if (k === 'ready') text = 'On, ready';
       else if (k === 'installing') { const p = voicePctText(st); text = `Getting ready${p === null ? '' : ` ${p}%`}`; }
+      else if (k === 'unused') text = 'Gets ready on first use';
       else if (k === 'waiting') text = 'Getting ready';
       else if (k === 'failed') text = 'Not ready: will retry';
       else if (k === 'off') text = 'Off';
@@ -23921,12 +23944,12 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const voiceDeviceFallback = () => !!(voicePrefsNow().deviceVoiceFallback && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined');
     // Mic buttons show only while the hub voice is on and ready; speaker buttons while a voice is available.
     function voicePaint() {
-      for (const b of document.querySelectorAll('.input-area .mic-btn')) b.style.display = voiceReady() ? '' : 'none';
+      for (const b of document.querySelectorAll('.input-area .mic-btn')) b.style.display = voiceReady() || voiceUnused() ? '' : 'none';   // before the first use the button stays, and its first press starts the setup
       for (const b of document.querySelectorAll('.input-area .voice-extra')) b.style.display = voiceReady() ? '' : 'none';
       if (typeof voiceModeChipPaint === 'function') voiceModeChipPaint();   // a chat bar drawn during a call gets its pill
       if (typeof voiceAgentChipPaint === 'function') voiceAgentChipPaint();   // this agent's voice chip (own voice / same as all)
       try { if (voiceCallS.call && voiceCallS.press && voiceCallS.chatId) voiceCallPaintBtn(voiceCallS.chatId, true); } catch { /* the press button is put on a redrawn mic button */ }
-      document.body.classList.toggle('voice-on', voiceReady() || voiceDeviceFallback());
+      document.body.classList.toggle('voice-on', voiceReady() || voiceUnused() || voiceDeviceFallback());
       try { voiceSummaryPaint(); voiceWaitSchedule(); voiceHintTick(); if (voiceStatus && voiceById('st-voice-status')) voicePaintSettings(voiceStatus); } catch { /* the summary, the poll, the hint and the Settings line are comforts */ }
     }
     // The one-time hint: "New: talk to your agents. Tap the microphone." as a small callout above the microphone (the Simple call button in Simple mode,
@@ -24080,7 +24103,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (voicePressEndedAt && Date.now() - voicePressEndedAt < 1000) return;   // the trailing click of a press that outlived a Tap to talk call
       if (voiceRec.busy || voiceRec.guard.pending) return;   // a second tap while the microphone is still being asked for is ignored
       if (voiceRec.chatId) { await voiceMicStop(true); return; }   // a second tap, or a tap in another chat: end this recording
-      if (!voiceReady()) { hubToast(voiceOffText()); voiceRefreshStatus(); return; }   // the microphone is hidden until voice is ready, so this is a guard; never records
+      if (!voiceReady()) { voiceNotReadyPress(); return; }   // the microphone is hidden unless voice is ready or never used: a guard, never records
       // Tap to talk: a tap starts the call and listens; a pointer held for VOICE_PRESS_HOLD_MS or more starts it idle (the person has already let go: nothing is heard until the next press).
       // (the call object exists at once, before voiceCallStart's first await; its first talk(true) comes after call.start() resolves)
       const held = voiceMicHeldMs() >= VOICE_PRESS_HOLD_MS;
@@ -24313,6 +24336,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const el = b.closest('.message');
       const holder = el.closest('[id^="messages-"]');
       const chat = chats[holder ? holder.id.slice('messages-'.length) : activeChat];
+      if (voiceUnused()) voiceUse();   // pressing Read aloud before voice was ever used starts the setup (the device voice, if allowed, still reads meanwhile)
       voiceSpeakText(chat ? chat.agent : '', rawMessageText.get(el) ?? el.innerText, b);
     });
     // A reply that follows a mic dictation and ends in this browser: read it when the device asked for that.
@@ -24530,6 +24554,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voicePlaySample() {
       const sel = voiceById('st-voice-default');
       const first = Object.values(chats).find(c => c && c.agent);
+      if (voiceUnused()) voiceUse();   // the voice test is a voice control: the first press starts the setup
       voiceSpeakText((chats[activeChat] && chats[activeChat].agent) || (first && first.agent) || '', VOICE_SAMPLE_TEXT, voiceById('st-voice-sample'),
         { sentences: [VOICE_SAMPLE_TEXT], voice: sel ? sel.value : '' });
     }
@@ -25709,7 +25734,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const S = voiceCallS, chat = chats[chatId];
       if (S.call) return;
       if (!chat || chat.isGroup || chat.isWorker || !chat.agent) { hubToast('A call works in a chat with one agent.'); return; }
-      if (!voiceReady()) { hubToast(voiceOffText()); return; }
+      if (!voiceReady()) { voiceNotReadyPress(); return; }
       if (voiceTest.mic || voiceTest.guard.pending || voiceRoom.active) { hubToast('The microphone is in use in Settings.'); return; }
       voiceRec.guard.cancel(); if (voiceRec.chatId) voiceMicStop(false);   // dictation ends, nothing uploaded
       voiceStopPlayback();
