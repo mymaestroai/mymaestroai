@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Local models no longer stop with an error near the end of a long task.** When a model on your own computer ran out of room to answer, your Maestro's last try failed with "reasoning effort conflicts with enable thinking". That try now works. Your Maestro also makes room earlier in long tasks: it clears the model's working memory to a short summary before too little is left for a proper answer. The work stays on the same local model.
 - **The self-check is now your choice on new installs.** The self-check, which has your agents do a short real test after each start and every night, uses a little of your plan, so a new Maestro starts with it off. Turn it on in Settings, under Upkeep, if you want an early warning when something breaks. A Maestro that was set up earlier keeps it as it was.
 - **Voice downloads only when you first use it.** Your Maestro no longer downloads its speech engines on a computer where nobody uses voice. The first time you press the microphone, a call or Read aloud, it gets voice ready by itself and shows the progress. If voice is already installed, nothing changes.
 - **The voice button shows how far the download is.** While voice gets ready for the first time, the microphone or call button stays in place, dimmed, with the percentage on it, on the computer, the phone and in Simple mode. It turns back to normal by itself when voice is ready.

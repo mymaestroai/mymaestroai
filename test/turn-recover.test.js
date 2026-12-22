@@ -342,6 +342,7 @@ swap('function harness(model, respond, agentName = \'coord\') {', 'function harn
 swap('window: 160000, source', 'window: cfg.window || 160000, source');
 swap('buildAllTools: async () => ({ openaiTools: [], handlers: new Map() })', 'buildAllTools: async () => ({ openaiTools: cfg.tool ? [{ type: \'function\', function: { name: \'big\', description: \'x\', parameters: { type: \'object\', properties: {} } } }] : [], handlers: new Map(cfg.tool ? [[\'big\', cfg.tool]] : []) })');
 swap('optsSeen.push({ model: opts.model,', 'optsSeen.push({ maxTokens: opts.max_tokens, model: opts.model,');
+swap("'Test prompt'", "cfg.prompt || 'Test prompt'");
 swap('const run = () =>', 'ctx.raceStop = p => p;\n  const run = () =>');
 const makeHarness = new Function('require', 'source', 'vm', 'lengthStop', 'describeLengthStop', 'fs', 'path', hsrc + '\nreturn harness;')(
   p => require(p.startsWith('.') ? path.join(__dirname, p) : p), fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8'), require('node:vm'), lengthStop, lengthStop.describeLengthStop, fs, path);
@@ -536,4 +537,145 @@ test('12. a Tiger Team recovery call that stopped throws, as the old error path 
   const src = fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8');
   const i = src.indexOf('recoveryStopped = true;');
   assert.ok(/terminalError = stopErr/.test(src.slice(i, i + 900)), 'the stop sets terminalError, which the recoveryCall rethrow and the failed booking read');
+});
+
+// ── canRecover, cut, and the early digest when a local model's reply room runs low ──
+test('canRecover agrees with the next onFailure over a run that reaches both caps, and changes nothing', () => {
+  for (const [maxInRow, maxTotal, progress] of [[3, 6, false], [3, 6, true], [2, 4, true]]) {
+    const r = tr.createRecovery({ maxInRow, maxTotal });
+    for (let i = 0; i < 10; i++) {
+      r.noteStep({ toolCalls: [{ name: 'big', args: progress ? { n: i } : { n: 0 } }] });
+      const before = JSON.stringify(r.summary());
+      const can = [r.canRecover(), r.canRecover(), r.canRecover()];
+      for (let k = 0; k < 50; k++) r.canRecover();
+      assert.equal(JSON.stringify(r.summary()), before, 'no state change');
+      assert.deepEqual(can, [can[0], can[0], can[0]]);
+      assert.equal(r.onFailure('room').action === 'recover', can[0], `step ${i} (${maxInRow}/${maxTotal}, progress ${progress})`);
+    }
+  }
+  const r = tr.createRecovery({ maxInRow: 1, maxTotal: 6 });
+  assert.equal(r.canRecover(), true); r.onFailure('room');
+  assert.equal(r.canRecover(), false, 'one in a row, no progress since');
+});
+
+test('buildDigest: cut is false normally and true when the request itself was cut', () => {
+  const msgs = [{ role: 'user', content: 'u'.repeat(20000) }, { role: 'assistant', content: null, tool_calls: [call('a', 'big', { x: 1 })] }, { role: 'tool', tool_call_id: 'a', content: 'ok' }];
+  const whole = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 1e6 });
+  assert.equal(whole.cut, false);
+  const small = tr.buildDigest({ messages: [{ role: 'user', content: 'hi' }, ...msgs.slice(1)], turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 400 });
+  assert.equal(small.cut, false);
+  const cut = tr.buildDigest({ messages: msgs, turnStart: 0, visibleText: '', charsPerToken: 4, budgetTokens: 3000 });
+  assert.ok(cut.messages, 'a cut digest fits');
+  assert.equal(cut.cut, true);
+  assert.match(cut.messages[0].content, /was cut to make room/);
+});
+
+const bigCall = (n) => toolCall({ n, q: `${n}-`.repeat(1) + 'x'.repeat(8000) });
+const roomNotice = h => h.events.some(e => e.gateway && e.gateway.type === 'notice' && /was running out of room/.test(e.gateway.message));
+const progressSeen = h => h.requests.some(r => JSON.stringify(r).includes('Progress so far in this reply'));
+
+test('13. a local model\'s reply room falls low: it clears to a digest early and every call keeps a usable allowance', async () => {
+  const h = makeHarness(MODEL, n => (n <= 12 ? bigCall(n) : said('DONE')), 'coord', { window: 16000, tool: async () => 'ok' });
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.ok(!out.includes('ERR:'), out);
+  assert.ok(h.optsSeen.length >= 13);
+  for (const o of h.optsSeen) assert.ok(o.maxTokens >= 1600, 'allowance ' + o.maxTokens);
+  assert.ok(progressSeen(h), 'a digest was built');
+  assert.ok(roomNotice(h), 'the room notice was sent');
+  assertPairsWhole(h.requests[h.requests.length - 1]);
+  sameModel(h);
+  assert.equal(turnErrors(h).length, 0);
+});
+
+test('14. a hosted model is never changed: no digest, no room notice', async () => {
+  const HOSTED = 'openai/gpt-x';
+  const h = makeHarness(HOSTED, n => (n <= 12 ? bigCall(n) : said('DONE')), 'coord', { window: 16000, tool: async () => 'ok' });
+  setup(h);
+  const out = await h.run();
+  assert.ok(!progressSeen(h), 'no digest');
+  assert.ok(!roomNotice(h));
+  assert.ok(!out.includes('Progress so far'), out);
+  sameModel(h, HOSTED);
+});
+
+test('15. autoRecover off: no early digest', async () => {
+  const h = makeHarness(MODEL, n => (n <= 12 ? bigCall(n) : said('DONE')), 'coord', { window: 16000, tool: async () => 'ok' });
+  setup(h);
+  h.ctx.autoRecoverSetting = false;
+  await h.run();
+  assert.ok(!progressSeen(h), 'no digest');
+  assert.ok(!roomNotice(h));
+});
+
+test('16. a digest that would have to cut the request is not taken: the call is sent as it is', async () => {
+  // the person's own request takes most of the 16K window; a digest could only fit by cutting it
+  const h = makeHarness(MODEL, n => (n <= 2 ? toolCall({ n }) : said('DONE')), 'coord', { window: 16000, tool: async () => 'ok', prompt: 'w'.repeat(52000) });
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.ok(h.optsSeen.length === 3 && h.optsSeen.every(o => o.maxTokens < 1600), 'the room was low, so the soft try was made and declined');
+  assert.ok(h.requests.every(r => r[0].content.length === 52000), 'the request is sent whole every time');
+  assert.ok(!progressSeen(h), 'no digest');
+  assert.ok(!roomNotice(h));
+  assert.ok(!h.requests.some(r => JSON.stringify(r).includes('was cut to make room')), 'the request is whole');
+});
+
+test('17. no more recoveries allowed: the soft path declines, and the source sends the call instead of stopping', () => {
+  const r = tr.createRecovery({ maxInRow: 3, maxTotal: 1 });
+  r.onFailure('room');
+  assert.equal(r.canRecover(), false);
+  const src = fs.readFileSync(path.join(__dirname, '../lib/sdk-chat.js'), 'utf8');
+  assert.match(src, /if \(soft\) \{\s*if \(!recovery\.canRecover\(\)\) return null;/, 'a soft try that cannot recover returns before onFailure');
+  assert.match(src, /if \(d\.messages && !d\.cut\) \{ softDigest = d; break; \}/);
+  assert.match(src, /if \(!softDigest\) return null;/);
+  assert.ok(src.indexOf('if (!recovery.canRecover()) return null;') < src.indexOf('const r = recovery.onFailure(kind);'), 'nothing is recorded before the checks');
+  assert.ok(src.indexOf('if (!softDigest) return null;') < src.indexOf('const r = recovery.onFailure(kind);'), 'a declined soft try returns before anything is recorded');
+});
+
+test('18. one huge tool result is cut to leave the reply its floor, not cleared to a digest', async () => {
+  const h = makeHarness(MODEL, n => (n === 1 ? toolCall({ n }) : said('DONE')), 'coord', { window: 16000, tool: async () => 'y'.repeat(120000) });
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  const tool = h.requests[1].find(m => m.role === 'tool');
+  assert.ok(tool, 'the second request carries the tool result');
+  assert.match(tool.content, /result trimmed to fit the model's memory: 120000 chars/);
+  assert.ok(tool.content.length > 20000, 'result length ' + tool.content.length);
+  assert.ok(h.optsSeen[1].maxTokens >= 1600, 'allowance ' + h.optsSeen[1].maxTokens);
+  console.log('# test 18: allowances', JSON.stringify(h.optsSeen.map(o => o.maxTokens)), 'result chars', tool.content.length);
+  assert.ok(!progressSeen(h), 'no digest');
+  assert.ok(!roomNotice(h), 'no room notice');
+});
+
+test('19. after an early digest the newest result is still whole and the reply has its full room', async () => {
+  let k = 0; const results = [];
+  const h = makeHarness(MODEL, n => (n <= 12 ? bigCall(n) : said('DONE')), 'coord', { window: 16000, tool: async () => { k++; const r = `result ${k}: ` + String(k).repeat(3000 - 12); results.push(r); return r; } });
+  setup(h);
+  const out = await h.run();
+  assert.ok(out.includes('DONE'), out);
+  assert.ok(!out.includes('ERR:'), out);
+  const i = h.requests.findIndex(r => JSON.stringify(r).includes('Progress so far in this reply'));
+  assert.ok(i > 0, 'a digest was built');
+  const lastTool = [...h.requests[i]].reverse().find(m => m.role === 'tool');
+  assert.ok(lastTool, 'the request has a tool message');
+  assert.equal(lastTool.content, results[i - 1], 'the newest result is whole');
+  console.log('# test 19: allowances', JSON.stringify(h.optsSeen.map(o => o.maxTokens)), 'digest at request', i);
+  assert.ok(h.optsSeen[i].maxTokens >= 3000, 'allowance at the digest ' + h.optsSeen[i].maxTokens);
+  for (const o of h.optsSeen) assert.ok(o.maxTokens >= 1600, 'allowance ' + o.maxTokens);
+});
+
+test('20. more fills than the recovery cap: the early digest never ends the turn by itself', async () => {
+  const h = makeHarness(MODEL, n => (n <= 60 ? bigCall(n) : said('DONE')), 'coord', { window: 16000, tool: async () => 'ok' });
+  setup(h);
+  const out = await h.run();
+  const rooms = h.events.filter(e => e.gateway && e.gateway.type === 'notice' && /was running out of room/.test(e.gateway.message)).length;
+  assert.ok(rooms >= 1, 'the early digest was used at first');
+  assert.ok(h.requests.length > 12, 'the turn went on past the first fills: ' + h.requests.length);
+  // Once the recoveries are used the soft try is declined and the call is sent; the turn ends only when a real failure (the request no longer fits) is recorded.
+  if ((out.match(STOP_RE) || []).length) {
+    assert.match(out, /I stopped after \d+ automatic recoveries \([^)]*the request no longer fit the model's memory/, 'the stop names a real failure, not only the room');
+    assert.equal(turnErrors(h).length, 1);
+  }
 });
