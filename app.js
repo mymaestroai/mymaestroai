@@ -20399,6 +20399,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         },
       };
     }
+
+    // The one "Getting voice ready" sentence of the first press (desktop, phone and Simple mode): the size in words when it is
+    // known (bytesTotal, else downloadBytes; a value that rounds to 1000 MB reads 1.0 GB), no percentage. st may be null.
+    function voiceGettingReadyText(st) {
+      const bytes = Number(st && (st.bytesTotal || st.downloadBytes)) || 0;
+      const mb = bytes >= 1e6 ? Math.round(bytes / 1e6) : null;   // a value that rounds to 1000 MB reads 1.0 GB
+      const size = mb !== null && mb >= 1000 ? ` (about ${(mb / 1000).toFixed(1)} GB)` : mb !== null ? ` (about ${mb} MB)` : '';
+      return `Getting voice ready: downloading the speech engines${size}. It takes a few minutes.`;
+    }
     // ── voice helpers (end) ──
 
     // Hands-free call controller: shared with lib/ui-voice-call.js, kept in step by test/ui-voice-call.test.js.
@@ -23905,7 +23914,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (!sent) { try { hubToast('Voice could not start getting ready. Try again in a moment.'); } catch {} return voiceStatus; }   // the previous status stays
       voicePaint();
       voiceWakeRecheck();
-      try { const line = voiceSettingsLine(voiceStatus, isHubAdmin()); if (line && !voiceReady()) hubToast(line); } catch {}
+      try { const line = voiceKind(voiceStatus) === 'installing' ? voiceGettingReadyText(voiceStatus) : voiceSettingsLine(voiceStatus, isHubAdmin()); if (line && !voiceReady()) hubToast(line); } catch {}
       return voiceStatus;
     }
     // A voice control was pressed while voice is not ready: the first use starts the setup, anything else says why voice is not ready.

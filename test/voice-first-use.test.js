@@ -10,6 +10,7 @@ const path = require('path');
 const vm = require('vm');
 const { Readable, Writable } = require('node:stream');
 const routes = require('../lib/voice/routes');
+const { voiceGettingReadyText } = require('../lib/ui-voice');   // the real shared helper, for the page stand-ins
 
 // ── server side ──
 function fakeRes() {
@@ -296,6 +297,13 @@ test('MM_VOICE_NO_AUTO_INSTALL / the test variables: the real engine is never us
 // ── the pages ──
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const app = read('app.js'), mob = read('mobile.js');
+const APP_BEGIN = '// ── voice helpers (begin) ──', APP_END = '// ── voice helpers (end) ──';
+// app.js / mobile.js with the shared voice helpers block cut out (the words must live only there, nothing else may hold them).
+const outsideBlock = (src, end) => {
+  const a = src.indexOf(APP_BEGIN), b = src.indexOf(APP_END);
+  assert.ok(a > 0 && b > a, 'helper markers present');
+  return src.slice(0, a) + src.slice(b + APP_END.length);
+};
 const fnSrc = (src, name) => {
   const i = src.search(new RegExp(`(?:async )?function ${name}\\(`));
   assert.ok(i >= 0, name);
@@ -316,6 +324,7 @@ function desktop(status) {
     + '\nreturn { voiceKind, voiceUnused, voiceUse, voiceNotReadyPress, voiceRefreshStatus, voiceSettingsLine, voiceReady, voicePollWanted, setStatus: (s) => { voiceStatus = s; }, getStatus: () => voiceStatus };';
   const answers = [], posts = [], failNext = { v: false };
   const stubs = {
+    voiceGettingReadyText,   // the real shared helper (lib/ui-voice.js), the stand-in carries no copy
     fetch: async (url, opts) => { fetches.push(opts && opts.method ? `${opts.method} ${url}` : url); posts.push({ url, opts }); if (failNext.v) return { ok: false, status: 500, json: async () => ({}) }; const a = answers.shift() || status; return { ok: true, json: async () => a }; },
     voicePaint: () => { mic.style.display = (voiceReadyNow() || (api.voiceUnused())) ? '' : 'none'; }, voiceWakeRecheck() {}, hubToast: (t) => toasts.push(t), isHubAdmin: () => true, voiceAdminName: () => 'an admin',
     document: { hidden: false },
@@ -352,7 +361,7 @@ test('desktop: loading the page reads the plain status only; pressing a voice co
   assert.deepStrictEqual(d.fetches, ['/api/voice/status', 'POST /api/voice/first-use']);
   const post = d.posts[1].opts; assert.strictEqual(post.credentials, 'include'); assert.strictEqual(post.body, '{}'); assert.strictEqual(post.headers['Content-Type'], 'application/json');
   assert.strictEqual(d.api.voiceKind(d.api.getStatus()), 'installing');
-  assert.ok(d.toasts.some((t) => /^Getting voice ready: downloading the speech engines/.test(t)), 'the person sees the plain state with its size and progress');
+  assert.strictEqual(d.toasts[d.toasts.length - 1], voiceGettingReadyText(INSTALLING), 'the first-press words are the shared helper\'s, on every screen');
   assert.strictEqual(d.api.voicePollWanted(), true, 'polling goes on until ready');
 });
 
@@ -399,6 +408,7 @@ function phone(status, over = {}) {
     api: async (url, opts) => { fetches.push(opts && opts.method ? `${opts.method} ${url}` : url); posts.push({ url, opts }); if (failNext.v) return { ok: false, status: 500, json: async () => ({}) }; const a = answers.shift() || status; return { ok: true, json: async () => a }; },
     $: (id) => (id === 'mic-btn' ? mic : null), toast: (t) => toasts.push(t), voiceMicPaint() { painted.push('mic'); }, voiceReadyPollSync() { painted.push('poll'); }, voiceSpeakPaint() {}, paintVoiceSheet() {},
     voiceLocalProbe() {}, voiceCallHangUp() {}, voiceMicCancel() {}, voiceCall: null, voiceRec: { state: 'idle' },
+    voiceGettingReadyText,   // the real shared helper (lib/ui-voice.js), the stand-in carries no copy
   };
   vm.createContext(ctx);
   vm.runInContext(`var voiceStatus = ${JSON.stringify(status)};`, ctx);
@@ -421,7 +431,7 @@ test('phone: the mic stays shown before the first use; loading reads the plain s
   assert.strictEqual(p.ctx.voiceUnused(), false);
   assert.strictEqual(p.mic.hidden, true, 'as today while it installs: the mic is back when ready');
   assert.ok(p.painted.includes('poll'), 'the 20 s read goes on until ready');
-  assert.ok(p.toasts.some((t) => /^Getting voice ready/.test(t)));
+  assert.strictEqual(p.toasts[p.toasts.length - 1], voiceGettingReadyText(INSTALLING), 'the first-press words are the shared helper\'s, on every screen');
 });
 
 test('phone: a failed POST keeps the previous status and shows the plain message', async () => {
@@ -485,4 +495,15 @@ test('phone source: the mic tap, the call start and Read aloud start the setup o
   assert.match(mob, /if \(typeof voiceUnlockAudio === 'function'\) \{ try \{ voiceUnlockAudio\(\); \} catch \{[^}]*\} \}[^\n]*\n {2}if \(voicePressFirstUse\(\)\) return;\n {2}const r = holder\.rsn/);
   assert.match(fnSrc(mob, 'paintVoiceSheet'), /else if \(voiceUnused\(\)\) noteText = 'Voice gets ready the first time you use it\.';/);
   assert.match(mob, /b\.hidden = !\(voiceOn\(\) \|\| voiceUnused\(\)\)/);
+});
+
+test('source: the first-press words live only in the shared helper; both pages call it, no page holds the sentence outside the block', () => {
+  for (const [name, src] of [['app.js', app], ['mobile.js', mob]]) {
+    const outside = outsideBlock(src);
+    // the Voice sheet's Enable-voice box text (a different sentence that happens to end in the same words) is left as it is
+    assert.ok(!/It takes a few minutes/.test(outside.replace(/VOICE_ENABLE_TEXT = '[^']*';/, '')), `${name}: the sentence lives only in the shared block`);
+    assert.match(src, /voiceGettingReadyText\(/, `${name} calls the shared helper`);
+  }
+  assert.match(fnSrc(app, 'voiceUse'), /voiceKind\(voiceStatus\) === 'installing' \? voiceGettingReadyText\(voiceStatus\)/, 'the desktop first-press toast, while installing, shows the shared words');
+  assert.match(fnSrc(mob, 'voiceFirstUse'), /voiceStatus\.installing \? voiceGettingReadyText\(voiceStatus\)/, 'the phone first-press toast, while installing, shows the shared words');
 });

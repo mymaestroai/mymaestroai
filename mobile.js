@@ -5977,6 +5977,15 @@ function voicePressButton(el, getCall, opts) {
     },
   };
 }
+
+// The one "Getting voice ready" sentence of the first press (desktop, phone and Simple mode): the size in words when it is
+// known (bytesTotal, else downloadBytes; a value that rounds to 1000 MB reads 1.0 GB), no percentage. st may be null.
+function voiceGettingReadyText(st) {
+  const bytes = Number(st && (st.bytesTotal || st.downloadBytes)) || 0;
+  const mb = bytes >= 1e6 ? Math.round(bytes / 1e6) : null;   // a value that rounds to 1000 MB reads 1.0 GB
+  const size = mb !== null && mb >= 1000 ? ` (about ${(mb / 1000).toFixed(1)} GB)` : mb !== null ? ` (about ${mb} MB)` : '';
+  return `Getting voice ready: downloading the speech engines${size}. It takes a few minutes.`;
+}
 // ── voice helpers (end) ──
 
 // Hands-free call controller: shared with lib/ui-voice-call.js, kept in step by test/ui-voice-call.test.js.
@@ -13287,7 +13296,7 @@ async function voiceFirstUse() {
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
   voiceSpeakPaint();
   paintVoiceSheet();
-  if (!voiceOn() && voiceStatus && voiceStatus.enabled) toast(voiceStatus.installing ? 'Getting voice ready: downloading the speech engines. It takes a few minutes.' : voiceStatus.wanted === false ? 'Voice could not start getting ready. Try again in a moment.' : 'Getting voice ready. It starts now.', 4000);
+  if (!voiceOn() && voiceStatus && voiceStatus.enabled) toast(voiceStatus.installing ? voiceGettingReadyText(voiceStatus) : voiceStatus.wanted === false ? 'Voice could not start getting ready. Try again in a moment.' : 'Getting voice ready. It starts now.', 4000);
 }
 // ── The microphone appears only when voice is ready (on and everything downloaded); until then it is hidden, as before ──
 function voiceAgentLabel() { try { return (current && typeof displayName === 'function' && displayName(current)) || 'your agent'; } catch { return 'your agent'; } }

@@ -24,6 +24,16 @@ const memStore = (init) => {
 };
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
+test('voiceGettingReadyText: the one first-press sentence, the size in words (GB one decimal, MB rounded, 1000 MB reads 1.0 GB), no percentage', () => {
+  const { voiceGettingReadyText } = V;
+  assert.strictEqual(voiceGettingReadyText({ bytesTotal: 1157628004 }), 'Getting voice ready: downloading the speech engines (about 1.2 GB). It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({ downloadBytes: 640006006 }), 'Getting voice ready: downloading the speech engines (about 640 MB). It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({ bytesTotal: 999700000 }), 'Getting voice ready: downloading the speech engines (about 1.0 GB). It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({ downloadBytes: 1157628004 }), 'Getting voice ready: downloading the speech engines (about 1.2 GB). It takes a few minutes.', 'downloadBytes when bytesTotal is missing');
+  assert.strictEqual(voiceGettingReadyText(null), 'Getting voice ready: downloading the speech engines. It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({}), 'Getting voice ready: downloading the speech engines. It takes a few minutes.');
+});
+
 test('the pages carry the helpers byte for byte', () => {
   const lib = helperBlock(read('lib/ui-voice.js'), '');
   assert.ok(lib.includes('function voiceSpeechText'), 'block has content');
