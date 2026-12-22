@@ -472,6 +472,39 @@ async function wake(agent, meta, message = '[Hand-off finished] "Quarterly repor
 const runner = X.getHandOffRunner();
 runner.items.set('ho-00001111', { id: 'ho-00001111', caller: 'zz_lead', target: 'zz_worker', topic: 'Quarterly report', state: 'done', turns: 1, notes: [], report: { kind: 'finished', state: 'delivering' } });
 
+for (const [state, reportKind, words] of [
+  ['done', 'finished', 'Task finished'],
+  ['failed', 'failed', 'Task failed'],
+  ['failed', 'ended', 'Task failed'],
+  ['interrupted', 'interrupted', 'Task was interrupted'],
+  ['cancelled', 'finished', 'Task stopped'],
+  ['someday', 'finished', 'Task ended'],
+]) {
+  test(`the person's notice names how the hand-off really ended: ${state} (${reportKind})`, async () => {
+    flag = true;
+    const id = 'ho-0000e0d5';
+    const put = (topic) => runner.items.set(id, { id, caller: 'zz_lead', target: 'zz_worker', topic, state, turns: 1, notes: [], report: { kind: reportKind, state: 'delivering' } });
+    const meta = { kind: 'hand_off_report', from: 'zz_worker', handOffReport: id, label: `Hand-off ${reportKind}: Monthly figures`, reportToOwner: true, ownerPersonKey: 'u-admin' };
+    const rec = recordForOwnerEvents();
+    try {
+      put('Monthly figures');
+      const seen = await wake('zz_lead', meta);
+      assert.equal(seen.mark.reason, `${words}: Monthly figures`);
+      assert.equal(rec.events.find((e) => e.turnId === seen.turnId).reason, `${words}: Monthly figures`, 'the phone notice says the same');
+      put('x'.repeat(400));
+      const long = await wake('zz_lead', meta);
+      assert.equal(long.mark.reason.length, 200, 'cut at 200 characters');
+      assert.ok(long.mark.reason.startsWith(`${words}: x`));
+    } finally { rec.stop(); runner.items.delete(id); }
+  });
+}
+
+test('the person\'s notice for a report whose record is gone does not claim it finished', async () => {
+  flag = true;
+  const seen = await wake('zz_lead', { kind: 'hand_off_report', from: 'zz_worker', handOffReport: 'ho-0000e0d6', label: 'Hand-off failed: Monthly figures', reportToOwner: true, ownerPersonKey: 'u-admin' });
+  assert.equal(seen.mark.reason, 'Task ended');
+});
+
 test('a report the person asked for: origin.forOwner is "requested", the turn is marked as for_owner with requested: true would (marks, transcript row, hub event)', async () => {
   flag = true;
   const rec = recordForOwnerEvents();
