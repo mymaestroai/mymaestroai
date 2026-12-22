@@ -1210,3 +1210,12 @@ test('call recordings block a rename and a delete only when a real session folde
   const del = await a.ag.deleteAgent('stray2');
   assert.strictEqual(del.success, true, JSON.stringify(del));
 });
+
+test('the Files folder section tells an agent about .nobackup only when its folder is inside the shared files folder', () => {
+  const a = load({ agents: [{ name: 'zed', model: 'm1' }] });
+  const share = path.join(a.root, 'share');
+  const tip = a.ag.nobackupHint(path.join(share, 'zed'));
+  assert.match(tip, /^ Working folders you could make again \(environments, simulation runs, downloads\) don't belong in backups: put an empty file named \.nobackup in each one, never in a folder that holds work you couldn't make again\.$/);
+  for (const outside of [path.join(a.root, 'medical'), path.join(a.root, 'legal'), path.join(a.root, 'users', '7', 'files'), share, path.join(a.root, 'share-other', 'zed'), '', null]) assert.strictEqual(a.ag.nobackupHint(outside), '', String(outside));
+  assert.match(fs.readFileSync(path.join(REAL_LIB, 'agents.js'), 'utf8'), /Keep deliverables for the owner here\.\$\{nobackupHint\(filesRoot\)\}\$\{hint\}/);
+});
