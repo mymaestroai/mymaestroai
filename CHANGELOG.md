@@ -6,6 +6,13 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.13.1] - 2026-12-22
+
+A small fix release: your Maestro no longer fills its log with calendar errors or starts background programs it doesn't need.
+
+- **Meeting alerts only work when a calendar is set up.** Without one, your Maestro no longer tries to reach the calendar every minute or fills its log with errors; it says once at start that meeting alerts are off.
+- **Plan usage is only read when you're signed in to Claude.** Without a Claude sign-in, your Maestro no longer starts a Claude program every few minutes to read plan usage; it starts reading as soon as you sign in.
+
 ## [5.13.0] - 2026-12-17
 
 Your Maestro now keeps your agents safer from tricks hidden in outside text, has a simpler agent menu and an easier way to change who reports to whom, checks commands more smartly, offers deep research, and sets itself up more smoothly the first time.
@@ -1708,7 +1715,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.0...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.1...dev
+[5.13.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.1
 [5.13.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.0
 [5.12.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.1
 [5.12.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.0
