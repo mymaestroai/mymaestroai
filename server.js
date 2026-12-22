@@ -2309,7 +2309,7 @@ async function handleHttpRequest(req, res) {
 
     // ── Trading wallet (owner controls; agents only ever get the wallet_* tools) ──────────
     if (pathname.startsWith('/api/wallet/')) {
-      outflowWatch.ensure();   // a keystore that appeared another way (a restore) still gets its timer
+      outflowWatch.ensure();   // backstop: a keystore that appeared another way still gets its timer (the folder watch and retry normally catch it first)
       const svc = require('./lib/wallet/service').getWalletService();
       const ks = svc.keystore;
       try {
@@ -4836,7 +4836,9 @@ async function handleHttpRequest(req, res) {
 
 
 // Leaked-key detector: if ETH leaves a trading wallet and the hub sent nothing, say so loudly.
-// The minute timer starts only once the install has a wallet (lib/wallet/outflow-watch); a wallet added later starts it.
+// The minute timer starts only once the install has a wallet (lib/wallet/outflow-watch); a wallet added later starts it,
+// a keystore file put in place while running is noticed by a folder watch, and a service that cannot be reached yet is retried.
+// This runs after applyAtBoot() (top of this file) has put a restored keystore back.
 const outflowWatch = require('./lib/wallet/outflow-watch').createOutflowWatch({ service: () => require('./lib/wallet/service').getWalletService() });
 outflowWatch.ensure();
 
