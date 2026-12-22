@@ -620,8 +620,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
     if ((tool === 'type' || tool === 'key') && !batch && !win.sawOk(out)) {
       const why = win.typeStopped(out);
-      if (why === win.TYPE_DESKTOP || why === win.TYPE_PASSWORD) throw new ToolError(`Nothing was ${tool === 'key' ? 'pressed' : 'typed'} on ${pc.name}: ${why}.${why === win.TYPE_DESKTOP ? ' Click the window you want first.' : ''}`);
-      if (why === win.TYPE_NOANSWER || why === win.TYPE_NOTAKEN) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. The text may already be in the field; read the field first and do not type it again until you know what is there.`);
+      if (why === win.TYPE_DESKTOP || why === win.TYPE_PASSWORD || why === win.TYPE_NOTREADY) throw new ToolError(`Nothing was ${tool === 'key' ? 'pressed' : 'typed'} on ${pc.name}: ${why}.${why === win.TYPE_DESKTOP ? ' Click the window you want first.' : ''}`);
+      if (why === win.TYPE_NOANSWER || why === win.TYPE_NOTAKEN || why === win.TYPE_UNCHECKED) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. The text may already be in the field; read the field first and do not type it again until you know what is there.`);
       if (why && tool === 'type') throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
     }
     if (!win.sawOk(out)) {
@@ -1027,6 +1027,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   // What a failing step may say to the agent: only these words (the computer's own error text is never passed on).
   const STEP_WHY = [[win.SCREEN_CHANGED, win.SCREEN_CHANGED], ['outside the screen', 'That place is outside the screen.'], ['did not accept the input', 'The computer did not accept the input (is a secure screen showing?).'],
     [win.TYPE_DESKTOP, 'The desktop is in front, not a program window. Click the window you want first.'], [win.TYPE_PASSWORD, 'That is a password field, so the text was not typed.'],
+    [win.TYPE_NOTREADY, 'The program is not answering, so nothing was typed.'],
+    [win.TYPE_UNCHECKED, 'The text was sent but could not be checked. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
     [win.TYPE_NOANSWER, 'The program did not answer. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
     [win.TYPE_NOTAKEN, 'The program did not take the text as written. The text may be in the field in part; read the field first and do not type it again until you know what is there.']];
   const stepWhy = (m) => { const hit = STEP_WHY.find(([part]) => String(m).includes(part)); return hit ? hit[1] : 'The computer reported an error for it.'; };
