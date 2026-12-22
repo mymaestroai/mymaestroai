@@ -688,7 +688,8 @@ test('windows: TypeText inserts into RichEditD2DPT by message, never keys after 
   assert.ok(ins.indexOf('Guard(fg, hkl, false)') < ins.indexOf('0x00C2u'), 'Guard right before the send');
   assert.ok(ins.includes('"the program did not answer; read the field before typing again"') && ins.includes('"the program did not take the text as written; read the field before typing again"'));
   assert.ok(ins.includes('String.Equals(Norm(after), expected, StringComparison.Ordinal)'), 'exact comparison');
-  assert.ok(ins.includes('string expected = nb.Substring(0, a) + Norm(n) + nb.Substring(b);'));
+  assert.ok(ins.includes('string requested = Norm(s); string n = requested.Replace((char)10, (char)13);'), 'every line break of the request is kept, a lone CR too');
+  assert.ok(ins.includes('string expected = nb.Substring(0, a) + requested + nb.Substring(b);'), 'the expectation comes from the request, not from what was sent');
   assert.doesNotMatch(ins, /IndexOf|Contains\(|Flat\(/, 'no contains-style success check');
   assert.ok(!cs.includes('Flat('), 'Flat is gone');
   assert.doesNotMatch(ins, /\bKey\(|\bUni\(|\bReal\(|SendInput/, 'no key call in Insert');
