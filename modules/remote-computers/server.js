@@ -1221,7 +1221,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
 
   const READ_BACK = 'Read the field back with hands_elements first.';
   const UNRESOLVED = 'The last typed value is wrong and must be fixed first: select the field\'s text with hands_key ctrl+a and type again, then read it back with hands_elements. Or finish with hands_done stuck.';
-  const BATCH_ONE_TYPE = 'In hands_batch, a type step is the only step but for waits and a ctrl+a before it, and only one field. Read it back with hands_elements, then press Tab, Enter or click the next field.';
+  const BATCH_ONE_TYPE = 'In hands_batch, a type step is the only step but for waits and a ctrl+a before it, and only one field. Send the type step alone, read the field with hands_elements, then press Enter with hands_key.';
   const ONE_FIELD = 'Type one field at a time; press Tab or Enter with hands_key after reading the field back.';
   const CLICK_READ = 'Click the field, read it with hands_elements, then type.';
   const NO_FIELD = 'That is not the field that needs fixing. Select its text with hands_key ctrl+a, read it with hands_elements, then type, or finish with hands_done stuck.';

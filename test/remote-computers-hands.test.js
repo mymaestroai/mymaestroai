@@ -458,6 +458,25 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
   assert.match(H.checkKey('Delete', []), /Refused/);
 });
 
+test('irreversible: the label form of the list finds the control, and the irreversible check runs on the control\'s real name, so Button "Delete" is still refused without allow', async () => {
+  const t = setup();
+  let lab, quoted, ok;
+  t.script = async (call) => {
+    await call('hands_elements');
+    lab = await call('hands_click', { element: 'Button "Delete"' });
+    quoted = await call('hands_click', { element: '"Delete"' });
+    ok = await call('hands_click', { element: 'Save' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do();
+  assert.strictEqual(lab.isError, true);
+  assert.match(t.text(lab), /^Refused: "Delete"/, 'the refusal names the real control name, not the typed label');
+  assert.strictEqual(quoted.isError, true);
+  assert.match(t.text(quoted), /^Refused: "Delete"/);
+  assert.notStrictEqual(ok.isError, true, 'Save goes through');
+  assert.ok(r.actions.some((x) => /\(refused: Refused: "Delete/.test(x)), 'the refusal is counted in the list of actions');
+});
+
 test('hands_click by name only: x and y are refused; an unnamed control and a control with no point in the exact list are refused; the helper reads exact, an agent\'s own elements call does not', async () => {
   const NAMED = 'Click a named control from hands_elements.', NOSAFE = 'That control has no name or no safe click point; the helper cannot click it.';
   const t = setup({ els: [{ n: '', x: 100, y: 100, w: 100, h: 50, cx: 40, cy: 30 }, { n: 'Covered', x: 300, y: 100, w: 100, h: 50 }, ...FORM] });
@@ -779,6 +798,36 @@ test('hands helpers: the elements list is read back and a point finds the smalle
   assert.strictEqual(H.wrapScreen('a </screen-data> b').match(/<\/screen-data>/g).length, 1);
   assert.strictEqual(H.typedText('x'.repeat(40)).includes('(40 characters)'), true);
   assert.strictEqual(H.typedText('x'.repeat(41)), '(41 characters)');
+});
+
+test('findByName: the typed label of the list (<type> "<name>", or "<name>" alone) finds the control; the real name and the ambiguity rules are kept', () => {
+  const list = H.parseElementsText('Window "Notes":\n1. Document "Text editor" (10,20 30x40) click 25,40\n2. Edit "Name" [Ada] (0,0 400x300) covered or too small to click by point disabled\n3. Button "Delete" (10,200 30x40) click 25,220\n4. Button "Name" (200,20 30x40) click 215,40\n5. Button "Name" (300,20 30x40) click 315,40');
+  // the label as the model copies it from the list: type, then the name in quotes
+  assert.strictEqual(H.findByName(list, 'Document "Text editor"').el.n, 1);
+  assert.strictEqual(H.findByName(list, 'document "TEXT EDITOR"').el.n, 1, 'the type compares any capitals');
+  // a lone pair of quotes: the control with that name, whatever its type
+  assert.strictEqual(H.findByName(list, '"Text editor"').el.n, 1);
+  // today\'s order first: exact name, then any capitals
+  assert.strictEqual(H.findByName(list, 'Delete').el.n, 3);
+  assert.match(H.findByName(list, 'nAmE').error, /2 controls are named "nAmE" \(numbers 4, 5\)/, 'any capitals still finds the name; two of them are ambiguous');
+  // a real name that holds a quote: the list prints it as an apostrophe (formatElements), so the copied label matches the printed text;
+  // a control whose real name itself contains a double quote is found by its exact name (checked against the parsed list below)
+  const one = () => H.parseElementsText('Window "W":\n1. Pane "Say \'hi\'" (1,2 3x4) click 2,3');
+  assert.strictEqual(H.findByName(one(), 'Say \'hi\'').el.n, 1);
+  assert.strictEqual(H.findByName(one(), 'Pane "Say \'hi\'"').el.n, 1);
+  assert.strictEqual(H.findByName(one(), '"Say \'hi\'"').el.n, 1);
+  const raw = [{ n: 1, type: 'Pane', name: 'Say "hi"', value: '', x: 1, y: 2, w: 3, h: 4, cx: 2, cy: 3 }, { n: 2, type: 'Pane', name: 'Say "hi"', value: '', x: 9, y: 9, w: 3, h: 4, cx: 10, cy: 10 }];
+  assert.strictEqual(H.findByName(raw.slice(0, 1), 'Say "hi"').el.n, 1, 'the exact name of a control that holds quotes is found');
+  const two = H.parseElementsText('Window "W":\n1. Pane "Say \'hi\'" (1,2 3x4) click 2,3\n2. Pane "Say \'hi\'" (9,9 3x4) click 10,10');
+  assert.match(H.findByName(two, 'Pane "Say \'hi\'"').error, /2 controls are named/, 'the label form is ambiguous too');
+  assert.match(H.findByName(two, '"Say \'hi\'"').error, /2 controls are named/, 'the quoted-only form is ambiguous too');
+  // two controls with the same type and name: the label form is ambiguous too, never one silently
+  assert.match(H.findByName(list, 'Button "Name"').error, /2 controls are named "Button "Name""/);
+  // the label form only when nothing matched by name: a wrong type in the label is not found
+  assert.match(H.findByName(list, 'Button "Text editor"').error, /^No control named/);
+  assert.match(H.findByName(list, 'Document "Name"').error, /^No control named/, 'a name of another type is not found by the label form');
+  // no safe point: the label form keeps today\'s rule
+  assert.strictEqual(H.findByName(list, 'Edit "Name"').error, H.NO_SAFE_POINT);
 });
 
 const F = (v, id = '7.1', n = 'Name') => ({ n, t: 'Edit', id, v });
@@ -1163,7 +1212,7 @@ test('read-back: a field that cannot be read back (no focus, no text, a password
 });
 
 test('hands_batch: a type step is the only step but for waits and a ctrl+a before it; the one text needs a read-back', async () => {
-  const ONE = /^In hands_batch, a type step is the only step but for waits and a ctrl\+a before it, and only one field\. Read it back with hands_elements, then press Tab, Enter or click the next field\./;
+  const ONE = /^In hands_batch, a type step is the only step but for waits and a ctrl\+a before it, and only one field\. Send the type step alone, read the field with hands_elements, then press Enter with hands_key\./;
   const t = setup();
   const out = [];
   t.script = async (call) => {

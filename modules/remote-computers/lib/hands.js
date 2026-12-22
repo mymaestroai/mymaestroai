@@ -60,13 +60,37 @@ function parseElementsText(text) {
   }
   return out;
 }
-// The control with this name: exact first, then any capitals. -> { el } or { error }.
+// The typed label of a line the list prints (`n. Type "Name"`): `Button "Delete"` -> type "Button", name "Delete"; a lone pair of quotes (`"Delete"`) -> type null.
+// The name is everything between the first quote and the LAST quote, the type is the text before the first quote as the list prints it. -> { type, name } or null.
+function parseLabel(text) {
+  const s = String(text == null ? '' : text).trim();
+  const first = s.indexOf('"'), last = s.lastIndexOf('"');
+  if (first < 0 || last <= first) return null;
+  const type = s.slice(0, first).trim();
+  if (/\s/.test(type)) return null;   // a type is one word as the list prints it ("Text editor" as a label is not one)
+  return { type: type || null, name: s.slice(first + 1, last) };
+}
+// The control with this name: exact first, then any capitals; then, only when nothing matched, the label form of the list (`<type> "<name>"`, or `"<name>"`):
+// the controls with that type (the type as the list prints it, any capitals) and that exact name. -> { el } or { error }.
 function findByName(list, name) {
   const want = String(name == null ? '' : name).trim();
   if (!want) return { error: 'Give the name of a control from the last hands_elements list.' };
   let hits = list.filter((e) => e.name === want);
   if (!hits.length) hits = list.filter((e) => e.name.toLowerCase() === want.toLowerCase());
-  if (!hits.length) return { error: `No control named "${want.slice(0, 60)}" in the last hands_elements list. Read the list again (hands_elements).` };
+  if (!hits.length) {
+    const lab = parseLabel(want);
+    if (lab) {
+      const lower = (t) => String(t == null ? '' : t).toLowerCase();
+      hits = list.filter((e) => lower(e.name) === lower(lab.name) && (lab.type === null || lower(e.type) === lower(lab.type)));
+      if (hits.length) {
+        const usable = hits.filter((e) => e.cx !== undefined);
+        if (usable.length > 1) return { error: `${usable.length} controls are named "${want.slice(0, 60)}" (numbers ${usable.slice(0, 6).map((e) => e.n).join(', ')}). Give the number as index.` };
+        if (!usable.length) return { error: NO_SAFE_POINT };
+        return { el: usable[0] };
+      }
+    }
+    return { error: `No control named "${want.slice(0, 60)}" in the last hands_elements list. Read the list again (hands_elements).` };
+  }
   const usable = hits.filter((e) => e.cx !== undefined);
   if (usable.length > 1) return { error: `${usable.length} controls are named "${want.slice(0, 60)}" (numbers ${usable.slice(0, 6).map((e) => e.n).join(', ')}). Give the number as index.` };
   if (!usable.length) return { error: NO_SAFE_POINT };
