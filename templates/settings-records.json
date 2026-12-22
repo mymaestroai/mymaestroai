@@ -7955,7 +7955,7 @@
    "what": "Shows the last self-check. A hidden test agent of each kind tries to read, write, edit, search and run a command, and one thing it must never do is checked to be refused. There is one row for each kind of agent, with its earlier checks.",
    "when": "Look at it if you got a notice that something failed. A row marked problem means that kind of agent could not do its job, or could do something it should not.",
    "risk": "None. Checks use a little of your plan or money each time they run.",
-   "def": "Default: on, after every start and each night at 03:45. We recommend leaving it on.",
+   "def": "Default: off on new installs; installs set up earlier keep it on. When it is on, it runs after every start and each night at 03:45. We recommend turning it on if you want an early warning when something breaks.",
    "restart": false,
    "danger": "everyday",
    "who": "admin",
@@ -7989,9 +7989,9 @@
     "Run checks"
    ],
    "what": "Turns the self-check on or off. The self-check runs a short real test with each kind of agent and tells you if something fails.",
-   "when": "Leave it on. Turn it off if you do not want any test runs.",
+   "when": "Turn it on if you want an early warning when something breaks. Leave it off if you want no use of your plan while you are away.",
    "risk": "Each run uses a little plan or money. Off means problems may go unnoticed, and pressing Run now says it is turned off.",
-   "def": "Default: on. We recommend leaving it on.",
+   "def": "Default: off on new installs; installs set up earlier keep it on. We recommend turning it on if you want an early warning when something breaks, and leaving it off if you want no use of your plan while you are away.",
    "restart": false,
    "danger": "care",
    "who": "admin",
@@ -8015,7 +8015,7 @@
      "label": "Run checks"
     }
    ],
-   "facts": "settings.selfCheck.enabled default true: lib/selfcheck/index.js:15, 32; off blocks a manual run with 'The self-check is turned off.' lib/selfcheck/index.js:335-337 (an automatic run returns nothing); read on each run, no restart."
+   "facts": "settings.selfCheck.enabled default true when nothing is stored (an install from before): lib/selfcheck/index.js:15, 32; a new install is seeded with enabled false at its first run: lib/selfcheck/new-install.js, lib/agents.js first-run seeding; off blocks a manual run with 'The self-check is turned off.' lib/selfcheck/index.js:335-337 (an automatic run returns nothing); read on each run, no restart."
   },
   {
    "id": "OPT-0271",
@@ -28417,7 +28417,7 @@
    "what": "Set to off to stop your Maestro checking itself, both a minute after it starts and each night.",
    "when": "",
    "risk": "",
-   "def": "Default: not set, so the self-check runs.",
+   "def": "Default: not set, so the self-check follows its switch in Settings (off on new installs, on for installs set up earlier).",
    "restart": true,
    "danger": "care",
    "who": "admin",

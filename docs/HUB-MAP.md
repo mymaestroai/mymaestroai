@@ -446,6 +446,7 @@ The hub stores every time in UTC; an agent reads them in the local time of the p
 ### 7.7 Self-check (`lib/selfcheck/`)
 
 Real turns on the real model clients, so a change in a client (as on Nov 10, when the Claude client refused writes outside its working folder) is caught within a minute.
+- **On or off:** a new install is seeded with `selfCheck.enabled` false (`lib/selfcheck/new-install.js`, called from the first-run seeding in `lib/agents.js`); nothing stored means an install from before, which stays on.
 - **When:** 60 s after start (skipped if the last run started under 30 minutes ago; `HUB_SELFCHECK=off` turns start and nightly runs off), nightly at `selfCheck.nightlyAt` in the hub's zone (once per local date, up to 3 hours late; any run over 26 hours old catches up), and Run now. One run at a time; skipped while the hub is halted.
 - **Check agents:** one per class in `selfCheck.classes`:
   - `lead` (lead record, client tools);

@@ -5736,7 +5736,7 @@
       const stuckBad = Object.values(v.stuck || {}).some(x => x && x.count >= 3);
       const problem = st.includes('fail') || stuckBad || Object.keys(since).length > 0;
       const worked = st.includes('pass') || st.includes('fail');
-      stSum('status', 'selfcheck', !run && !problem ? 'Self-check: not checked yet' : problem ? 'Self-check: problem found' : !worked ? "Self-check: couldn't run" : 'Self-check: all fine', problem);
+      stSum('status', 'selfcheck', !run && !problem && v.settings && v.settings.enabled === false ? 'Self-check: off' : !run && !problem ? 'Self-check: not checked yet' : problem ? 'Self-check: problem found' : !worked ? "Self-check: couldn't run" : 'Self-check: all fine', problem);
     }
     function scMsg(text, bad = true) {
       const m = document.getElementById('st-sc-msg'); if (!m) return;
