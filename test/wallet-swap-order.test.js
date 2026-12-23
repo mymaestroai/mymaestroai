@@ -33,9 +33,10 @@ function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success', onPr
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wso-'));
   const ks = new Keystore({ file: path.join(dir, 'ks.json'), kdf: { N: 1024, r: 8, p: 1 }, backupDir: path.join(dir, 'bk') }); ks.init(PASS); const w = ks.createWallet('bot');
   const sent = []; const statuses = new Map();
+  let allow = allowance;   // the fake chain's allowance: a sent, successful approve(spender, amount) sets it; a revoke sets 0; a reverted, pending or thrown send changes nothing
   const pub = {
     getBalance: async () => 10n ** 18n, getGasPrice: async () => 6_000_000n, estimateGas: async () => 150_000n, call: async () => ({ data: '0x' }),
-    readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? allowance : 5_000_000n,
+    readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? allow : 5_000_000n,
     waitForTransactionReceipt: async ({ hash }) => ({ status: statuses.get(hash) || 'success', gasUsed: 120_000n, transactionHash: hash }),
   };
   // `sent` holds the request of every transaction that reached sendRawTransaction (the broadcast); prepare/sign calls are counted separately.
@@ -46,7 +47,9 @@ function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success', onPr
     signTransaction: async p => { signed.push(p); await onSign(p, signed.length); const s = ser(++signN); bySer.set(s, bySer.get(p)); return s; },
     sendRawTransaction: async ({ serializedTransaction: s }) => {
       const req = bySer.get(s); sent.push(req); const hash = viem.keccak256(s);
-      const st = await onSend(req, sent.length); if (st) statuses.set(hash, st); return hash; } }) });
+      const st = await onSend(req, sent.length); if (st) statuses.set(hash, st);
+      if ((st || 'success') === 'success' && String(req.data).startsWith('0x095ea7b3')) allow = viem.decodeFunctionData({ abi: viem.erc20Abi, data: req.data }).args[1];
+      return hash; } }) });
   const fetchImpl = async (url, init) => {
     let body;
     if (url.includes('/route/build')) {
@@ -58,7 +61,7 @@ function rig({ allowance = 0n, dstToken = NATIVE, onSend = () => 'success', onPr
     }
     return { ok: true, json: async () => body };
   };
-  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => 1_700_000_000_000 });
+  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => 1_700_000_000_000, sleep: async () => {} });
   const decode = tx => viem.decodeFunctionData({ abi: viem.erc20Abi, data: tx.data });
   return { svc, sent, decode, ks, prepared, signed };
 }

@@ -53,7 +53,7 @@ function rig({ balance = 10n ** 18n, codeAt = {}, usdcOf = {}, quoteFails = fals
     const sp = new URL(url).searchParams;
     return { ok: true, json: async () => ({ code: 0, data: { routerAddress: ROUTER, routeSummary: { tokenIn: sp.get('tokenIn'), amountIn: sp.get('amountIn'), amountOut: '2760000', amountInUsd: 2.76, amountOutUsd: 2.75, gasUsd: '0.01' } } }) };
   };
-  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => state.now });
+  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => state.now, sleep: async () => {} });
   const audit = () => fs.readFileSync(svc.auditFile, 'utf8').trim().split('\n').map(JSON.parse);
   const send = (o) => svc.sendTransaction({ agent: 'trader', wallet: 'meme', dryRun: true, ...o });
   const refused = async (o, re) => { await assert.rejects(send(o), e => { assert.ok(e instanceof FirewallError, 'FirewallError: ' + e.message); assert.ok(e.firewall); assert.match(e.message, /^REFUSED \(firewall\): /); assert.match(e.message, re); return true; }); };

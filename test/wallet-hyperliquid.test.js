@@ -1,5 +1,7 @@
 'use strict';
 
+process.env.HUB_WALLET_OWNER = '0x' + '44'.repeat(20);   // a made-up owner address, set before the wallet service loads: without it the firewall reads data/settings.json
+
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
 const S = require('../lib/wallet/hyperliquid-signing');
@@ -61,6 +63,7 @@ describe('hyperliquid signing: byte-exact against the official SDK vectors', () 
 // ── service layer with a fake keystore, fake wallet service and fake HTTP ──
 const fs = require('fs'), os = require('os'), path = require('path');
 const { HyperliquidService, HlError, RELAY } = require('../lib/wallet/hyperliquid');
+const { WalletService } = require('../lib/wallet/service');
 const { privateKeyToAccount, generatePrivateKey } = require('viem/accounts');
 
 function rig({ env = 'testnet', unlocked = true, paused = false, mids = { ETH: '2747.55', BTC: '86161.5', HYPE: '95.274', '@107': '95.2' }, withdrawable = '100', positions = [], spotUniverse } = {}) {
@@ -68,6 +71,7 @@ function rig({ env = 'testnet', unlocked = true, paused = false, mids = { ETH: '
   const keys = { bot: generatePrivateKey() }; const addr = n => privateKeyToAccount(keys[n]).address;
   const state = { posted: [], sent: [], audit: [], now: 1_700_000_000_000, quoteTo: RELAY.baseDepository, depository: RELAY.baseDepository, vaultName: 'Hyperliquidity Provider (HLP)', orderStatus: { resting: { oid: 77 } },
     sleeps: [], fail: {}, vaultEquities: [{ vaultAddress: '0xDFc24b077bc1425AD1DEA75bCB6f8158E10Df303', equity: '5.01', lockedUntilTimestamp: 1_700_000_000_000 + 4 * 86400e3 }] };
+  Object.assign(state, { svcSleeps: [], reads: 0, allow: 0n, lag: 0 });   // the fake chain's allowance (below)
   const keystore = {
     exists: () => true, isUnlocked: () => unlocked, verify: p => p === 'pass pass pass 1',
     list: () => Object.keys(keys).map(n => ({ name: n, address: addr(n) })),
@@ -78,11 +82,18 @@ function rig({ env = 'testnet', unlocked = true, paused = false, mids = { ETH: '
     keystore, isPaused: () => paused, walletAddress: n => { if (!keys[n]) throw new Error(`No wallet named "${n}".`); return addr(n); },
     audit: (agent, action, params, result) => state.audit.push({ agent, action, params, result }),
     net: () => ({ tokens: { USDC: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913' } }),
+    // The real allowance wait, retry and text, run against a fake chain: a successful approve sets the allowance the fake returns (a revoke sets 0);
+    // `state.lag` = how many reads after an approval still answer with the old value (Infinity: never).
+    now: () => state.now, sleep: async (ms) => { state.svcSleeps.push(ms); },
+    clients: () => ({ public: { readContract: async () => { state.reads++; if (state.lag > 0 && state.seenOld !== undefined) { state.lag--; return state.seenOld; } return state.allow; } } }),
+    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate,
     sendTransaction: async (tx) => {
       state.sent.push(tx); const step = tx._meta && tx._meta.step; const f = state.fail[step];
+      const applyApprove = () => { if (tx.functionName === 'approve' && !tx.dryRun) { state.seenOld = state.allow; state.allow = tx.args[1]; } };
       if (f === 'revert') return { ok: false, status: 'reverted', txHash: '0x' + String(state.sent.length).padStart(64, 'd') };
       if (typeof f === 'number' && f > 0) { state.fail[step] = f - 1; throw new Error('Simulation failed, so nothing was sent: Execution reverted for an unknown reason.'); }
       if (f === 'throw') throw new Error('RPC unreachable');
+      applyApprove();
       return { ok: true, status: 'success', txHash: '0x' + String(state.sent.length).padStart(64, 'b') };
     },
   };
