@@ -588,3 +588,35 @@ test('uia script: the focused control is read once, its full text is printed as 
   assert.strictEqual(uia.parseUia('MMUIAFOCUS {not json\r\nMMUIAOK\r\n').focus, null);
   assert.strictEqual(uia.parseUia('MMUIAOK\r\n').focus, null);
 });
+
+test('uia format: quotes in names and window titles are written backslash + quote, in values as they are; the list holds the real names, and only controls with a click point in the text have cx, cy', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 3840, screenHeight: 2160 };
+  const ok = pcPick({ x: 100, y: 100, w: 100, h: 40 }, shot);
+  const base = { value: '', enabled: true, focused: false, type: 'Button' };
+  const parsed = { windows: [{ title: 'A "big" one', front: true, elements: [
+    { ...base, name: 'say "hi"', value: 'he said "yes"', x: 100, y: 100, w: 100, h: 40, cx: ok.cx, cy: ok.cy, hx: ok.hx, hy: ok.hy },
+    { ...base, name: 'back\\slash', x: 100, y: 100, w: 100, h: 40 },
+    { ...base, name: 'x" (1,2 3x4) click 5,6', x: 100, y: 100, w: 100, h: 40 },
+  ] }], more: false };
+  const r = uia.formatElements(parsed, shot, (s) => String(s));
+  const lines = r.text.split('\n');
+  assert.strictEqual(lines[0], 'Window "A \\"big\\" one":');
+  assert.match(lines[1], /^1\. Button "say \\"hi\\"" \[he said "yes"\] \(/);
+  assert.match(lines[2], /^2\. Button "back\\slash" \(/);
+  assert.match(lines[3], /^3\. Button "x\\" \(1,2 3x4\) click 5,6" \(\d+,\d+ \d+x\d+\) covered or too small to click by point$/);
+  assert.strictEqual(r.list.length, 3);
+  assert.deepStrictEqual([r.list[0].name, r.list[0].value, r.list[0].type, r.list[0].n], ['say "hi"', 'he said "yes"', 'Button', 1]);
+  assert.deepStrictEqual([r.list[0].cx, r.list[0].cy], [ok.cx, ok.cy]);
+  assert.strictEqual(r.list[1].name, 'back\\slash');
+  assert.strictEqual(r.list[2].name, 'x" (1,2 3x4) click 5,6');
+  assert.ok(!('cx' in r.list[2]) && !('cy' in r.list[2]), 'a name that says click 5,6 gives no point');
+  assert.ok(['x', 'y', 'w', 'h'].every((k) => Number.isInteger(r.list[0][k])));
+  // the list is only what the text shows: controls cut at 24 KB are not in it
+  const many = { windows: [{ title: 'W', front: true, elements: Array.from({ length: 400 }, (_, i) => ({ ...base, name: `n${i}${'z'.repeat(110)}`, x: 100, y: 100, w: 100, h: 40, cx: ok.cx, cy: ok.cy, hx: ok.hx, hy: ok.hy })) }], more: false };
+  const m = uia.formatElements(many, shot, (s) => String(s));
+  const shown = m.text.split('\n').filter((l) => /^\d+\. /.test(l)).length;
+  assert.ok(shown > 0 && shown < 400, `cut: ${shown}`);
+  assert.match(m.text, /\[Cut at 24 KB/);
+  assert.strictEqual(m.list.length, shown);
+  assert.strictEqual(m.list[shown - 1].n, shown);
+});

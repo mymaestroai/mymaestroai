@@ -201,38 +201,43 @@ function hitMatches(e, shot) {
 }
 
 // The text for the agent. `clean` is the server's text cleaner (control characters out, secrets hidden, cut). Cut at MAX_BYTES with a note.
+// A double quote in a name or a window title is written as backslash + double quote; in a value (inside [ ]) it is written as it is; backslashes stay as they are.
+// Also returns `list`: the controls really shown in the text (not the ones cut off), each { n, type, name, value, x, y, w, h, cx?, cy? } with the real name and value;
+// cx, cy only when the text gives a click point. The helper uses the list instead of reading the text back.
 function formatElements(parsed, shot, clean) {
-  const q = (s) => clean(s, MAX_TEXT).replace(/"/g, "'");
-  const lines = [];
-  if (parsed.fg === 'zorder') lines.push(ZORDER_NOTE);
+  const q = (s) => clean(s, MAX_TEXT).replace(/"/g, '\\"');
+  const lines = [], owner = [];   // owner[i]: the control of line i (or null)
+  const add = (l, el) => { lines.push(l); owner.push(el || null); };
+  if (parsed.fg === 'zorder') add(ZORDER_NOTE);
   let n = 0, dropped = 0;
   for (const w of parsed.windows) {
-    lines.push(`Window "${q(w.title)}":`);
+    add(`Window "${q(w.title)}":`);
     const guessed = parsed.fg === 'zorder';   // Windows did not name the window in front: the window read is a guess, so no click points for any window (the note above says so)
     const behind = w.front === false || guessed;   // another window covers it: a click point might hit the window on top, so none is given
     for (const e of w.elements) {
       const b = toShot(e, shot);
       if (!b) { dropped++; continue; }
       n++;
-      const value = e.value ? ` [${q(e.value)}]` : '';
-      const point = behind ? '' : hitMatches(e, shot) && pointInside(e, shot, e.cx, e.cy) ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
-      lines.push(`${n}. ${clean(e.type, 40) || 'Unknown'} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`);
+      const value = e.value ? ` [${clean(e.value, MAX_TEXT)}]` : '';
+      const hasPoint = !behind && hitMatches(e, shot) && pointInside(e, shot, e.cx, e.cy);
+      const point = behind ? '' : hasPoint ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
+      const type = clean(e.type, 40) || 'Unknown';
+      const el = { n, type, name: clean(e.name, MAX_TEXT), value: e.value ? clean(e.value, MAX_TEXT) : '', x: b.x, y: b.y, w: b.w, h: b.h, ...(hasPoint ? { cx: e.cx, cy: e.cy } : {}) };
+      add(`${n}. ${type} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`, el);
     }
-    if (behind && !guessed) lines.push(BEHIND);
+    if (behind && !guessed) add(BEHIND);
   }
-  if (!n) lines.push('No controls found in that window on this screenshot\'s screen.');
-  const tail = [];
-  if (parsed.more) tail.push('The list stops here: there are more controls. Use a larger limit or depth, or the window filter.');
-  if (dropped) tail.push(`${dropped} control${dropped === 1 ? ' is' : 's are'} not shown: outside this screenshot's screen.`);
-  let text = '', cut = 0;
-  const all = [...lines, ...tail];
-  for (let i = 0; i < all.length; i++) {
-    const next = (text ? text + '\n' : '') + all[i];
-    if (Buffer.byteLength(next) > MAX_BYTES - 200) { cut = all.length - i; break; }
+  if (!n) add('No controls found in that window on this screenshot\'s screen.');
+  if (parsed.more) add('The list stops here: there are more controls. Use a larger limit or depth, or the window filter.');
+  if (dropped) add(`${dropped} control${dropped === 1 ? ' is' : 's are'} not shown: outside this screenshot's screen.`);
+  let text = '', cut = 0, shown = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    const next = (text ? text + '\n' : '') + lines[i];
+    if (Buffer.byteLength(next) > MAX_BYTES - 200) { cut = lines.length - i; shown = i; break; }
     text = next;
   }
   if (cut) text += `\n[Cut at 24 KB: ${cut} more line${cut === 1 ? '' : 's'} not shown. Use a smaller depth or limit, or the window filter.]`;
-  return { text, count: n };
+  return { text, count: n, list: owner.slice(0, shown).filter(Boolean) };
 }
 
 module.exports = { ZORDER_NOTE, uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
