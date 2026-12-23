@@ -6,7 +6,8 @@
 // variable. It is never put into the script as text, so quotes, $(...), backticks, semicolons and line breaks in it cannot become code. (Base64 would do
 // the same, but windows.js keeps FromBase64String out of every line because Microsoft Defender's AMSI blocks that pattern.)
 // What it prints, one line each: MMUIAS <w> <h> (the main screen's size, physical pixels), MMUIAW <json> (a window), MMUIA <json> (an element:
-// t type, n name, v value, e enabled, f focused, x y w h in screen pixels), MMUIAFG fg|zorder|none (how the window in front was found), MMUIAMORE (the walk stopped before the end), MMUIAOK (the last line).
+// t type, n name, v value, e enabled, f focused, x y w h in screen pixels; in the exact variant also rid, the runtime id, and wh, the top-level window),
+// MMUIAFOCUS <json> (the control with the keyboard focus, with its id and wh), MMUIAFG fg|zorder|none (how the window in front was found), MMUIAMORE (the walk stopped before the end), MMUIAOK (the last line).
 // Rectangles are screen pixels of the per-monitor DPI aware process (windows.js AWARE), the pixels SetCursorPos uses and the main screen's top left is 0,0;
 // toShot() turns them into the pixels of a screenshot of the main screen, the inverse of the click mapping (server.js toScreen).
 const win = require('./windows');
@@ -68,10 +69,11 @@ const BODY = [
   '$mmsb = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds',
   "Write-Output ('MMUIAS ' + $mmsb.Width + ' ' + $mmsb.Height)",
   '$mmroots = New-Object System.Collections.ArrayList',
-  // The control with the keyboard focus, read ONCE here: its name, type and full text (ValuePattern, else TextPattern), up to MAX_FOCUS characters. A password field is never read (v null, p true).
+  // The control with the keyboard focus, read ONCE here: its name, type, runtime id, top-level window and full text (ValuePattern, else TextPattern), up to MAX_FOCUS characters. A password field is never read (v null, p true).
+  win.ROOT_OF,
   '$mmfoe = $null; try { $mmfoe = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { $mmfoe = $null }',
   `if ($mmfoe -ne $null) { try { $mmfoc = $mmfoe.Current; $mmfov = $null; $mmfow = [bool]$mmfoc.IsPassword; if (-not $mmfow) { $mmfop = $null; if ($mmfoe.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmfop)) { $mmfov = [string]$mmfop.Current.Value } else { $mmfot = $null; if ($mmfoe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmfot)) { $mmfov = [string]$mmfot.DocumentRange.GetText(${MAX_FOCUS}) } }; if ($mmfov -ne $null -and $mmfov.Length -gt ${MAX_FOCUS}) { $mmfov = $mmfov.Substring(0, ${MAX_FOCUS}) } }; `
-    + "$mmfoi = $null; try { $mmfoi = (($mmfoe.GetRuntimeId()) -join '.') } catch { $mmfoi = $null }; $mmfoo = [ordered]@{ n = (& $mmcut ($mmfoc.Name)); t = ($mmfoc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); id = $mmfoi; v = $mmfov }; if ($mmfow) { $mmfoo['p'] = $true }; Write-Output ('MMUIAFOCUS ' + ($mmfoo | ConvertTo-Json -Compress)) } catch { } }",
+    + "$mmfoi = $null; try { $mmfoi = (($mmfoe.GetRuntimeId()) -join '.') } catch { $mmfoi = $null }; $mmfoo = [ordered]@{ n = (& $mmcut ($mmfoc.Name)); t = ($mmfoc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); id = $mmfoi; v = $mmfov; wh = (& $mmrootof $mmfoe) }; if ($mmfow) { $mmfoo['p'] = $true }; Write-Output ('MMUIAFOCUS ' + ($mmfoo | ConvertTo-Json -Compress)) } catch { } }",
   // The window in front, asked ONCE: GetForegroundWindow gives zero during an activation change (or for a process that is not on the input desktop), so it is asked up to 5 times, 60 ms apart.
   "$mmfgh = [IntPtr]::Zero; $mmhow = 'none'; for ($mmtry = 0; $mmtry -lt 5; $mmtry++) { $mmfgh = [MMUia]::GetForegroundWindow(); if ($mmfgh -ne [IntPtr]::Zero) { $mmhow = 'fg'; break }; Start-Sleep -Milliseconds 60 }",
   // Still zero: the top window in z-order that is visible, not minimised, not a tool window, has no owner and touches the main screen. Only the window to read; clicks still need the PC-side hit test.
@@ -85,14 +87,16 @@ const BODY = [
   '$mmmore = $false',
   "if ($mmhow -eq 'zorder') { $mmfg = 0 } else { $mmfg = $mmfgh.ToInt64() }",
   PICK,
-  "foreach ($mmroot in $mmroots) { $mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmq.Enqueue(@($mmroot, 0)); $mmn = 0; "
-    + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; '
+  "foreach ($mmroot in $mmroots) { $mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); $mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = 0; "
+    + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; $mmh = $mmi[2]; '
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; if (-not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
     + "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } }; "
     + "$mmo = [ordered]@{ t = ($mmc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
     + "if ($mmfront -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
+    // Exact only: the runtime id and the top-level window of the element (from the nearest window handle carried down the queue). A failure leaves them out, never the element.
+    + "if ($mmids) { try { $mmri = (($mme.GetRuntimeId()) -join '.'); if ($mmri) { $mmo['rid'] = $mmri } } catch { }; if ($mmh -ne 0) { try { $mmrw = ([MMIn]::GetAncestor([IntPtr]$mmh, 2)).ToInt64(); if ($mmrw -ne 0) { $mmo['wh'] = [string]$mmrw } } catch { } } }; "
     + "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); $mmn++ } } catch { }; "
-    + 'if ($mmd -lt $mmdepth) { try { $mmk = $mmwalker.GetFirstChild($mme); while ($mmk -ne $null) { $mmq.Enqueue(@($mmk, ($mmd + 1))); $mmk = $mmwalker.GetNextSibling($mmk) } } catch { } } }; '
+    + 'if ($mmd -lt $mmdepth) { try { $mmk = $mmwalker.GetFirstChild($mme); while ($mmk -ne $null) { $mmkh = $mmh; if ($mmids) { try { $mmkn = $mmk.Current.NativeWindowHandle; if ($mmkn -ne 0) { $mmkh = $mmkn } } catch { } }; $mmq.Enqueue(@($mmk, ($mmd + 1), $mmkh)); $mmk = $mmwalker.GetNextSibling($mmk) } } catch { } } }; '
     + "if ($mmq.Count -gt 0) { $mmmore = $true } }",
   "if ($mmmore) { Write-Output 'MMUIAMORE' }",
   `Write-Output '${OK}'`,
@@ -120,7 +124,7 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
     ...win.head, "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
     win.here(win.INPUT_CS), win.here(UIA_CS), win.AWARE, win.LOAD_FORMS, ...(pcheck ? [pcheck] : []),
     'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
-    `$mmdepth = ${depth}`, `$mmlimit = ${limit}`, `$mmtray = ${taskbar ? '$true' : '$false'}`, `$mmfilter = ${data === "''" ? "''" : `(${data})`}`, ...mapping,
+    `$mmdepth = ${depth}`, `$mmlimit = ${limit}`, `$mmtray = ${taskbar ? '$true' : '$false'}`, `$mmfilter = ${data === "''" ? "''" : `(${data})`}`, ...mapping, `$mmids = ${exact ? '$true' : '$false'}`,
     ...(exact ? BODY.map((l) => (l === PICK ? PICK_EXACT : l)) : BODY),
   ].join('; '));
 }
@@ -132,6 +136,7 @@ function parseUia(stdout, shot) {
   const s = String(stdout == null ? '' : stdout).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
   const out = { screen: null, windows: [], more: false, ok: false, fg: null, focus: null };
   const str = (v) => (typeof v === 'string' ? v : '');
+  const windowId = (v) => (typeof v === 'string' && win.FOCUS_WH.test(v) && v !== '0' ? v : null);
   for (const raw of s.split(/\r?\n/)) {
     const l = raw.replace(/^PS [^>]*> ?/, '');
     if (l === OK) { out.ok = true; continue; }
@@ -140,7 +145,7 @@ function parseUia(stdout, shot) {
     if (l.startsWith('MMUIAFOCUS ')) {   // the control with the keyboard focus: its full text (v) is what the hands helper checks typed text against
       try {
         const j = JSON.parse(l.slice(11));
-        if (j && typeof j === 'object' && out.focus === null) out.focus = { n: str(j.n), t: str(j.t), id: typeof j.id === 'string' && j.id.length > 0 && j.id.length <= 200 ? j.id : null, v: j.p !== true && typeof j.v === 'string' ? j.v.slice(0, MAX_FOCUS) : null, p: j.p === true };
+        if (j && typeof j === 'object' && out.focus === null) out.focus = { n: str(j.n), t: str(j.t), id: typeof j.id === 'string' && j.id.length > 0 && j.id.length <= 200 ? j.id : null, v: j.p !== true && typeof j.v === 'string' ? j.v.slice(0, MAX_FOCUS) : null, p: j.p === true, wh: windowId(j.wh) };
       } catch { /* not one of ours */ }
       continue;
     }
@@ -158,6 +163,9 @@ function parseUia(stdout, shot) {
       if (okc(j.cx, shot && shot.width) && okc(j.cy, shot && shot.height)) { el.cx = j.cx; el.cy = j.cy; }
       // hx, hy: the screen pixel the PC hit-tested for that point; formatElements compares it with the click mapping
       if (okc(j.hx, shot && shot.screenWidth) && okc(j.hy, shot && shot.screenHeight)) { el.hx = j.hx; el.hy = j.hy; }
+      // rid, wh (exact variant): which control and which top-level window, for the hands helper's focus check
+      if (typeof j.rid === 'string' && j.rid.length <= 200 && win.FOCUS_ID.test(j.rid)) el.rid = j.rid;
+      if (windowId(j.wh)) el.wh = j.wh;
       out.windows[out.windows.length - 1].elements.push(el);
     }
   }
@@ -203,7 +211,8 @@ function hitMatches(e, shot) {
 // The text for the agent. `clean` is the server's text cleaner (control characters out, secrets hidden, cut). Cut at MAX_BYTES with a note.
 // A double quote in a name or a window title is written as backslash + double quote; in a value (inside [ ]) it is written as it is; backslashes stay as they are.
 // Also returns `list`: the controls really shown in the text (not the ones cut off), each { n, type, name, value, x, y, w, h, cx?, cy? } with the real name and value;
-// cx, cy only when the text gives a click point. The helper uses the list instead of reading the text back.
+// cx, cy only when the text gives a click point. The helper uses the list instead of reading the text back. rid and wh, when known, are on the list only,
+// never in the text.
 function formatElements(parsed, shot, clean) {
   const q = (s) => clean(s, MAX_TEXT).replace(/"/g, '\\"');
   const lines = [], owner = [];   // owner[i]: the control of line i (or null)
@@ -222,7 +231,7 @@ function formatElements(parsed, shot, clean) {
       const hasPoint = !behind && hitMatches(e, shot) && pointInside(e, shot, e.cx, e.cy);
       const point = behind ? '' : hasPoint ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
       const type = clean(e.type, 40) || 'Unknown';
-      const el = { n, type, name: clean(e.name, MAX_TEXT), value: e.value ? clean(e.value, MAX_TEXT) : '', x: b.x, y: b.y, w: b.w, h: b.h, ...(hasPoint ? { cx: e.cx, cy: e.cy } : {}) };
+      const el = { n, type, name: clean(e.name, MAX_TEXT), value: e.value ? clean(e.value, MAX_TEXT) : '', x: b.x, y: b.y, w: b.w, h: b.h, ...(hasPoint ? { cx: e.cx, cy: e.cy } : {}), ...(e.rid ? { rid: e.rid } : {}), ...(e.wh ? { wh: e.wh } : {}) };
       add(`${n}. ${type} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`, el);
     }
     if (behind && !guessed) add(BEHIND);

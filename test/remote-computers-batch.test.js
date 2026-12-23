@@ -754,5 +754,17 @@ test('tools: the new type / key errors reach the agent as plain errors, never as
     const t = setup(); t.handlers.runcommands = async () => ({ result: `STEP 2 FAILED: ${w}\r\nMMOK\r\n` });
     const r = await t.call('batch', { ...AGENT, computer: 'demo-pc', screenshot: false, steps: [{ do: 'key', keys: 'a' }, { do: 'type', text: 'x' }] });
     assert.strictEqual(r.ok, false); assert.match(r.error, re); assert.doesNotMatch(r.message, /are done/);
+    assert.ok(!('nothingTyped' in r), String(w));
   }
+});
+
+test('batch script: with focus every key and type step checks it inside its own guarded block, before the input; other steps do not', () => {
+  const steps = [{ do: 'key', keys: 'ctrl+a' }, { do: 'type', text: 'ab' }, { do: 'wait', ms: 5 }];
+  const blocks = blocksOf(plain(win.batchScript({ steps, ...S, focus: { id: '7.1', wh: '1001' } })));
+  const guard = `if (-not $mmfk) { throw ('${win.TYPE_FOCUS.slice(0, 20)}' + '${win.TYPE_FOCUS.slice(20)}') }; `;
+  assert.ok(blocks[0].includes(`${guard}[MMIn]::Key(17, 0)`), 'before ctrl+a');
+  assert.ok(blocks[1].includes(`${guard}[MMIn]::TypeText($mmt)`), 'right before the typing');
+  for (const b of blocks.slice(0, 2)) assert.ok(b.includes("$mmfi -cne '7.1'") && b.includes("-cne '1001'"));
+  assert.doesNotMatch(blocks[2], /mmfk|FocusedElement/);
+  assert.doesNotMatch(win.batchScript({ steps, ...S }), /mmfk|FocusedElement|mmrootof/);
 });

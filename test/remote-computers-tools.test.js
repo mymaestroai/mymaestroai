@@ -2613,3 +2613,20 @@ test('windows: TypeText stops when a modifier is held or the window / layout in 
   const b = win.batchScript({ steps: [{ do: 'type', text: 'ab' }] });
   assert.match(b, /catch \{ \$mmfail = 1; Write-Output \('STEP ' \+ \$mmfail \+ ' FAILED: ' \+ \(\$_\.Exception\.Message/, 'a stopped typing step is reported as that step failing, with the exception message');
 });
+
+test('windows: the focus guard of typeScript is the last thing before the typing, fails closed, takes only plain numbers and is absent without focus', () => {
+  const plain = win.typeScript({ text: 'ab' });
+  assert.doesNotMatch(plain, /FocusedElement|mmrootof/);
+  assert.strictEqual(win.typeScript({ text: 'ab', focus: null }), plain);
+  const s = win.plainLine(win.typeScript({ text: 'ab', focus: { id: '42.-7.1', wh: '65552' } }));
+  assert.ok(s.includes(`$mmt = 'ab'; Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; ${win.ROOT_OF}; $mmfk = $false; try {`));
+  assert.ok(s.includes("$mmfi -cne '42.-7.1'") && s.includes("([string](& $mmrootof $mmfe)) -cne '65552'"));
+  assert.ok(s.includes(`} catch { $mmfk = $false }; if (-not $mmfk) { throw ('${win.TYPE_FOCUS.slice(0, 20)}' + '${win.TYPE_FOCUS.slice(20)}') }; [MMIn]::TypeText($mmt); `), 'the guard is right before the typing');
+  for (const wh of [undefined, null]) assert.doesNotMatch(win.typeScript({ text: 'ab', focus: { id: '1', wh } }), /& \$mmrootof/);
+  for (const id of ['', "1'; calc; '", '$(calc)', '1 2', '1.', 'a', 5, null, undefined, '1\n', '1.'.repeat(100) + '1']) assert.throws(() => win.typeScript({ text: 'ab', focus: { id } }), win.WindowsError, String(id));
+  for (const wh of ['', "1'", '$(x)', '1 2', '1.2', 5, '1'.repeat(21)]) assert.throws(() => win.typeScript({ text: 'ab', focus: { id: '1', wh } }), win.WindowsError, String(wh));
+  assert.throws(() => win.batchScript({ steps: [{ do: 'type', text: 'ab' }], focus: { id: 'x' } }), win.WindowsError);
+  assert.strictEqual(win.typeStopped(`${win.TYPE_FOCUS}\r\nAt line:1`), win.TYPE_FOCUS);
+  assert.ok(!s.includes(win.TYPE_FOCUS), 'the script never holds the whole sentence: an error of the typing that quotes the line is not read as nothing typed');
+  assert.strictEqual(win.typeStopped(`The computer did not accept the input.\r\nAt line:1\r\n${s.slice(-400)}`), null);
+});

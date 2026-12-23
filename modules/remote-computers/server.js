@@ -620,6 +620,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
     if ((tool === 'type' || tool === 'key') && !batch && !win.sawOk(out)) {
       const why = win.typeStopped(out);
+      if (why === win.TYPE_FOCUS && tool === 'type') throw Object.assign(new ToolError(`Nothing was typed on ${pc.name}: ${why}. Click the field, read it with hands_elements, then type.`), { nothingTyped: true });
       if (why === win.TYPE_DESKTOP || why === win.TYPE_PASSWORD || why === win.TYPE_NOTREADY) throw new ToolError(`Nothing was ${tool === 'key' ? 'pressed' : 'typed'} on ${pc.name}: ${why}.${why === win.TYPE_DESKTOP ? ' Click the window you want first.' : ''}`);
       if (why === win.TYPE_NOANSWER || why === win.TYPE_NOTAKEN || why === win.TYPE_UNCHECKED) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. The text may already be in the field; read the field first and do not type it again until you know what is there.`);
       if (why && tool === 'type') throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
@@ -981,13 +982,14 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     log(`click on ${pc.name} for ${who}`);
     return drive(pc, script, who, deadline, 'click', 'click');
   }
-  async function toolType(a, who, call, deadline) {
+  // `focus` ({ id, wh }) is an argument only the hands helper's own code passes (the agent dispatch passes four): the PC types only while that field has the focus.
+  async function toolType(a, who, call, deadline, focus) {
     const pc = await resolve(a.computer);
     desktopRefuse(pc);
     windowsOnly(pc);
     mustBeOnline(pc);
     needSignedIn(pc);
-    const script = scriptOrError(() => win.typeScript({ text: a.text }));
+    const script = scriptOrError(() => win.typeScript({ text: a.text, focus }));
     await authorize(who, 'drive', pc, call, deadline, 'type', INPUT_TIMEOUT_MS);
     log(`type on ${pc.name} for ${who} (${a.text.length} characters)`);
     return drive(pc, script, who, deadline, 'type', 'typing');
@@ -1031,11 +1033,13 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     [win.TYPE_NOTREADY, 'The program is not answering, so nothing was typed.'],
     [win.TYPE_UNCHECKED, 'The text was sent but could not be checked. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
     [win.TYPE_NOANSWER, 'The program did not answer. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
-    [win.TYPE_NOTAKEN, 'The program did not take the text as written. The text may be in the field in part; read the field first and do not type it again until you know what is there.']];
+    [win.TYPE_NOTAKEN, 'The program did not take the text as written. The text may be in the field in part; read the field first and do not type it again until you know what is there.'],
+    [win.TYPE_FOCUS, 'The keyboard focus is no longer in the field that was checked, so nothing was typed. Click the field, read it with hands_elements, then type.']];
   const stepWhy = (m) => { const hit = STEP_WHY.find(([part]) => String(m).includes(part)); return hit ? hit[1] : 'The computer reported an error for it.'; };
   const stepRange = (from, to) => (from > to ? '' : from === to ? `Step ${from}` : `Steps ${from} to ${to}`);
-  const toolBatch = (a, who, call, deadline) => timed('batch', (T, track) => batchRun(a, who, call, deadline, T, track));
-  async function batchRun(a, who, call, deadline, T, track) {
+  // `focus`: as for toolType, only the hands helper's own code passes it.
+  const toolBatch = (a, who, call, deadline, focus) => timed('batch', (T, track) => batchRun(a, who, call, deadline, T, track, focus));
+  async function batchRun(a, who, call, deadline, T, track, focus) {
     const wantShot = a.screenshot === undefined ? true : a.screenshot;
     if (typeof wantShot !== 'boolean') throw new ToolError('screenshot must be true or false.');
     if (a.maxWidth !== undefined && (!Number.isInteger(a.maxWidth) || a.maxWidth < 320 || a.maxWidth > 1920)) throw new ToolError('maxWidth must be a whole number from 320 to 1920.');
@@ -1062,7 +1066,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       });
     }
     let script;
-    try { script = win.plainLine(win.batchScript({ steps: mapped, ...screen, jitter: clickJitter() })); } catch (e) {
+    try { script = win.plainLine(win.batchScript({ steps: mapped, ...screen, jitter: clickJitter(), focus })); } catch (e) {
       if (e instanceof win.WindowsError) throw new ToolError(e.code === 'ETOOLONG' ? 'That batch is too long to send in one go (typed text outside plain English is long on the wire). Split it into two batches.' : e.message);
       throw e;
     }
@@ -1094,7 +1098,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       log(`batch on ${pc.name} for ${who} stopped at step ${f} of ${n}`);
       const before = f === 1 ? 'No step ran before it.' : `${stepRange(1, f - 1)} ran.`;
       const after = f === n ? '' : ` ${stepRange(f + 1, n)} did not run.`;
-      result = { ok: false, stepsDone: f - 1, failedStep: f, error: why, message: `Step ${f} failed and the batch stopped there: ${why} It may have run in part. ${before}${after}` };
+      const held = String(said.message).includes(win.TYPE_FOCUS);   // the focus guard stopped the step before its input
+      result = { ok: false, stepsDone: f - 1, failedStep: f, error: why, message: `Step ${f} failed and the batch stopped there: ${why}${held ? '' : ' It may have run in part.'} ${before}${after}`, ...(held ? { nothingTyped: true } : {}) };
     }
     if (!wantShot) return result;
     let pic;
@@ -1169,7 +1174,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const secs = Math.min(timeoutSec, Math.floor((deadline - now() - HANDS_FINAL_SHOT_MS) / 1000));
     if (secs < 10) throw new ToolError('Approved. Call do again to run it now.');
     const turn = crypto.randomBytes(16).toString('hex');
-    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, elArgs: null, typed: [], pending: null, unresolved: false, verified: [], fixUsed: false, refused: 0, clicked: null, endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
+    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, seenAt: -1, elArgs: null, typed: [], pending: null, unresolved: false, verified: [], fixUsed: false, refused: 0, clicked: null, endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
     handsRuns.set(turn, run);
     let reply = null, failure = null;
     log(`do on ${pc.name} for ${who} (${goal.length} characters, at most ${maxSteps} steps, ${secs} s)`);
@@ -1234,17 +1239,18 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   const ONE_FIELD = 'Type one field at a time; press Tab or Enter with hands_key after reading the field back.';
   const CLICK_READ = 'Click the field, read it with hands_elements, then type.';
   const NO_FIELD = 'That is not the field that needs fixing. Select its text with hands_key ctrl+a, read it with hands_elements, then type, or finish with hands_done stuck.';
-  const EL_TEXT = 120;   // the cut of a name in the elements list (uia MAX_TEXT)
   const normNl = (s) => String(s).replace(/\r\n?/g, '\n');
   // Before typing: the last hands_elements read is fresh (after the last action) and its focus entry is a readable field with an id. -> the record of the typing, or a refusal.
   function typeTarget(run, text, fail) {
     if (typeof text === 'string' && /[\t\n\r]/.test(text)) throw fail(ONE_FIELD, ' (refused)');
     const f = run.focus;
     if (!run.elShot || run.elAt !== run.acts || !f || typeof f !== 'object' || f.p === true || typeof f.v !== 'string' || typeof f.id !== 'string' || !f.id) throw fail(CLICK_READ, ' (refused)');
-    if (run.unresolved && run.pending && f.id !== run.pending.id) throw fail(NO_FIELD, ' (refused)');
+    if (run.unresolved && run.pending && !sameField(f, run.pending)) throw fail(NO_FIELD, ' (refused)');
     if (run.unresolved && run.pending && normNl(text) !== run.pending.typed) throw fail('Retype the original field text or finish unverified.', ' (refused)');
-    return { id: f.id, before: run.unresolved ? null : normNl(f.v), typed: normNl(text), awaiting: true };
+    return { id: f.id, wh: f.wh || null, before: run.unresolved ? null : normNl(f.v), typed: normNl(text), awaiting: true };
   }
+  // The same field as the typing's record: the same id and, when its window was known, the same top-level window.
+  const sameField = (f, tg) => f.id === tg.id && (!tg.wh || f.wh === tg.wh);
   // The typing happened: the record waits for the read-back, and an older verified record of that field is no longer true.
   function typedInto(run, target) {
     run.verified = run.verified.filter((v) => v.id !== target.id);
@@ -1255,7 +1261,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const f = run.focus;
     const readable = !!f && typeof f === 'object' && f.p !== true && typeof f.v === 'string';
     const value = readable ? normNl(f.v) : null;
-    const ok = readable && typeof f.id === 'string' && !!f.id && f.id === tg.id && (value === tg.typed || (tg.before !== null && value === tg.before + tg.typed));
+    const ok = readable && typeof f.id === 'string' && !!f.id && sameField(f, tg) && (value === tg.typed || (tg.before !== null && value === tg.before + tg.typed));
     return { f, readable, value, ok };
   }
   // The typing is confirmed: a verified record of the field, nothing waiting, no mismatch open.
@@ -1280,7 +1286,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (run.fixUsed) throw Object.assign(new ToolError(`Stopped: after one fix the field still shows ${seen === null ? 'nothing readable' : `"${seen}"`} instead of "${want}". The helper is stuck at step ${run.steps}.`), { handsStuck: true });
     run.fixUsed = true;
     run.unresolved = true;
-    if (readable && f.id !== tg.id) return `The keyboard focus is in another field, which shows "${seen}", not the field you typed "${want}" into. This must be fixed: if you cannot get back to that field with hands_key, finish with hands_done stuck.`;
+    if (readable && !sameField(f, tg)) return `The keyboard focus is in another field, which shows "${seen}", not the field you typed "${want}" into. This must be fixed: if you cannot get back to that field with hands_key, finish with hands_done stuck.`;
     if (!readable) return `The field you typed "${want}" into could not be read back (${!f || typeof f !== 'object' ? 'no control has the keyboard focus' : f.p === true ? 'a password field is never read' : 'the control gave no text'}). This must be fixed: select the field's text with hands_key ctrl+a and type again, then read it back, or finish with hands_done stuck.`;
     return `The field shows "${seen}" instead of "${want}". This must be fixed: select the field's text with hands_key ctrl+a and type again, then read it back.`;
   }
@@ -1293,19 +1299,37 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (!tg || !tg.awaiting) return TYPED_READ;
     if (!(await freshElements(run))) return TYPED_READ;
     const m = typedMatches(run, tg);
-    return m.ok ? confirmTyped(run, tg, m.value) : TYPED_READ;
+    if (!m.ok) return TYPED_READ;
+    run.seenAt = run.acts;   // the focus was checked to be the same field, so the helper may go on typing there
+    return confirmTyped(run, tg, m.value);
   }
   // Before typing: after a click (or while a mismatch is open) the controls are read inside this step, so the helper needs no separate read. After a click the
-  // focus must be in the control that was clicked; in any other case the helper has not seen where the focus went and the refusal stays.
+  // focus must be in the control that was clicked (same runtime id, same top-level window). A read made inside a step never counts as the helper having seen
+  // the focus (run.seenAt), so a refusal stands until a new click or a hands_elements call.
   async function readBeforeTyping(run, text, fail) {
-    if (typeof text === 'string' && /[\t\n\r]/.test(text)) return;
-    if (run.elShot && run.elAt === run.acts) return;
+    if (typeof text === 'string' && /[\t\n\r]/.test(text)) return;   // typeTarget refuses it
+    if (run.seenAt === run.acts && run.elAt === run.acts) return;
     const clicked = run.clicked && run.clicked.at === run.acts ? run.clicked : null;
-    if (!clicked && !run.unresolved) return;
+    if (!clicked && !run.unresolved) throw fail(CLICK_READ, ' (refused)');
+    if (clicked && (!clicked.id || !clicked.wh)) throw fail(CLICK_READ, ' (refused)');
     if (!(await freshElements(run))) throw fail(CLICK_READ, ' (refused)');
     if (clicked) {
       const f = run.focus;
-      if (!f || typeof f !== 'object' || clean(f.n, EL_TEXT) !== clicked.name || (clean(f.t, 40) || 'Unknown') !== clicked.type) throw fail(CLICK_READ, ' (refused)');
+      if (!f || typeof f !== 'object' || f.id !== clicked.id || f.wh !== clicked.wh) {
+        run.clicked = null;
+        throw fail(CLICK_READ, ' (refused)');
+      }
+    }
+  }
+  // The typing and its record. When the computer says nothing was typed (the focus had moved), the record is put back as it was and the click no longer counts.
+  async function sendTyping(run, text, target, send) {
+    const before = { typed: run.typed.length, pending: run.pending, verified: run.verified };
+    run.typed.push({ text: String(text), at: run.acts });
+    typedInto(run, target);   // recorded before sending: a send that fails half-way still needs a read-back
+    const undo = () => { run.typed.length = before.typed; run.pending = before.pending; run.verified = before.verified; run.clicked = null; };
+    try { return await send({ id: target.id, wh: target.wh }, undo); } catch (e) {
+      if (e && e.nothingTyped) undo();
+      throw e;
     }
   }
 
@@ -1420,6 +1444,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     }
     if (name === 'hands_elements') {
       const text = await readElements(run, a);
+      run.seenAt = run.acts;   // the helper asked for this list itself, so it has seen where the focus is
       entry.text = a.window ? `elements (window "${clean(a.window, 40)}")` : 'elements';
       const back = readBack(run);
       const stuck = observe(run, sha(text), entry);
@@ -1457,7 +1482,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       run.acts += 1;
       await toolClick({ ...ref, shot: shot.id, x, y, ...(a.button !== undefined ? { button: a.button } : {}), ...(a.double !== undefined ? { double: a.double } : {}) }, who, call, deadline);
       run.sinceObs += 1;
-      run.clicked = { name: el.name, type: el.type, at: run.acts };
+      run.clicked = { id: el.rid || null, wh: el.wh || null, at: run.acts };
       return { out: new Rich([{ type: 'text', text: `Clicked:\n${H.wrapScreen(label)}` }]) };
     }
     if (name === 'hands_type') {
@@ -1465,9 +1490,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       await readBeforeTyping(run, a.text, fail);
       const target = typeTarget(run, a.text, fail);
       run.acts += 1;
-      run.typed.push({ text: String(a.text), at: run.acts });
-      typedInto(run, target);   // recorded before sending: a send that fails half-way still needs a read-back
-      await toolType({ ...ref, text: a.text }, who, call, deadline);
+      await sendTyping(run, a.text, target, (focus) => toolType({ ...ref, text: a.text }, who, call, deadline, focus));
       run.sinceObs += 1;
       const sure = await autoConfirm(run);
       return { out: new Rich([{ type: 'text', text: `Typed ${a.text.length} characters. ${sure}` }]) };
@@ -1515,8 +1538,14 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       const placed = steps.some((s) => s && s.do === 'scroll' && s.x !== undefined);
       if (placed && !run.shot) throw new ToolError('Take a picture first with hands_look; x and y are pixels in it.');
       run.acts += 1;
-      if (target) { run.typed.push({ text: String(steps[typeAt[0]].text), at: run.acts }); typedInto(run, target); }
-      const r = await toolBatch({ ...ref, steps, screenshot: true, maxWidth: H.SHOT_WIDTH, ...(placed ? { shot: run.shot.id } : {}) }, who, call, deadline);
+      const send = (focus) => toolBatch({ ...ref, steps, screenshot: true, maxWidth: H.SHOT_WIDTH, ...(placed ? { shot: run.shot.id } : {}) }, who, call, deadline, focus);
+      const sent = async (focus, undo) => {   // a batch answers a stopped step instead of throwing
+        const out = await send(focus);
+        const got = out instanceof Rich ? JSON.parse(out.content[0].text) : out;
+        if (got.nothingTyped) undo();
+        return out;
+      };
+      const r = target ? await sendTyping(run, steps[typeAt[0]].text, target, sent) : await send();
       run.sinceObs += 1;
       let res, img = null;
       if (r instanceof Rich) { res = JSON.parse(r.content[0].text); img = r.content[1]; } else res = r;

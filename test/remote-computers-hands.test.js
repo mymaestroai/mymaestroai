@@ -30,7 +30,7 @@ const answer = (els, title = 'Notes', focus) => ['MMUIAS 1920 1080', ...(focus ?
   ...els.map((e) => `MMUIA ${JSON.stringify({ e: true, f: false, v: '', t: 'Button', ...e, hx: Math.round(e.cx * SX), hy: Math.round(e.cy * SY) })}`), 'MMUIAOK', ''].join('\r\n');
 const FORM = [
   { n: 'Save', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235 },
-  { n: 'Name', t: 'Edit', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 },
+  { n: 'Name', t: 'Edit', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112, rid: '7.1', wh: '1001' },
   { n: 'Cycle Start', x: 1200, y: 100, w: 240, h: 60, cx: 550, cy: 50 },
   { n: 'Delete', x: 1200, y: 300, w: 240, h: 60, cx: 550, cy: 135 },
   { n: 'Restart later', x: 1200, y: 500, w: 240, h: 60, cx: 550, cy: 220 },
@@ -145,13 +145,13 @@ test('do: a run that finishes returns the status, the summary, a numbered list o
     const el = await call('hands_elements');
     seen = t.text(el);
     await call('hands_click', { element: 'Name' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: '' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: '' };
     await call('hands_elements');
     await call('hands_type', { text: 'Ada Lovelace' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: 'Ada Lovelace' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: 'Ada Lovelace' };
     await call('hands_elements');
     await call('hands_type', { text: 'x'.repeat(55) });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: `Ada Lovelace${'x'.repeat(55)}` };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: `Ada Lovelace${'x'.repeat(55)}` };
     await call('hands_elements');
     await call('hands_key', { keys: 'ctrl+s' });
     await call('hands_click', { element: 'save' });   // any capitals
@@ -222,10 +222,10 @@ test('levels: a look caller and an act caller are refused before anything reache
   t.script = async (call) => {
     await call('hands_elements');
     await call('hands_click', { element: 'Name' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: '' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: '' };
     await call('hands_elements');
     await call('hands_type', { text: 'hi' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: 'hi' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: 'hi' };
     await call('hands_elements');
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
@@ -542,11 +542,11 @@ test('hands_click: a list that is older than the last action is read again; a co
   const t = setup();
   let reads = 0, a1, a2, a3;
   t.script = async (call) => {
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: '' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: '' };
     await call('hands_elements');
     reads = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
     await call('hands_type', { text: 'x' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: 'x' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: 'x' };
     await call('hands_elements');
     a1 = await call('hands_click', { element: 'Delete' });       // stale list: read again, Delete still refused
     const n1 = t.calls.filter((c) => c.action === 'runcommands' && String(c.fields.cmds).includes('MMUIAS')).length;
@@ -596,7 +596,7 @@ test('hands_batch: no click steps; a positioned scroll needs an identified contr
   let c1, s1, s2, s3;
   t.script = async (call) => {
     await call('hands_look');
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: '' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: '' };
     await call('hands_elements');
     c1 = await call('hands_batch', { steps: [{ do: 'click', x: 150, y: 112 }] });
     s1 = await call('hands_batch', { steps: [{ do: 'scroll', amount: 2, x: 550, y: 135 }] });   // over Delete
@@ -699,17 +699,17 @@ test('log lines of the helper\'s actions end with (hands helper); the caller\'s 
   t.script = async (call) => {
     await call('hands_elements');
     await call('hands_click', { element: 'Save' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: '' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: '' };
     await call('hands_elements');
     await call('hands_type', { text: 'abc' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: 'abc' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: 'abc' };
     await call('hands_elements');
     await call('hands_key', { keys: 'tab' });
     await call('hands_scroll', { amount: -2 });
     await call('hands_look');
     await call('hands_elements');
     await call('hands_batch', { steps: [{ do: 'wait', ms: 10 }, { do: 'type', text: 'zz' }] });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: 'abczz' };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: 'abczz' };
     await call('hands_elements');
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
@@ -831,7 +831,7 @@ test('findByName: the typed label of the list (<type> "<name>", or "<name>" alon
   assert.strictEqual(H.findByName(list, 'Edit "Name"').error, H.NO_SAFE_POINT);
 });
 
-const F = (v, id = '7.1', n = 'Name') => ({ n, t: 'Edit', id, v });
+const F = (v, id = '7.1', n = 'Name') => ({ n, t: 'Edit', id, wh: '1001', v });
 
 test('do: a done needs every quoted text the helper typed to be read back from its field, whole', async () => {
   const goal = 'Type "Timing eeeeeeeee" into the name field.';
@@ -1097,14 +1097,14 @@ test('read-back: two fields, each verified, make a done for a goal that quotes b
   const goal = 'Set City to "Paris" and Country to "France".';
   const t = setup();
   t.script = async (call) => {
-    t.screen.focus = F('', 'c1', 'City');
+    t.screen.focus = F('', '7.11', 'City');
     await call('hands_elements'); await call('hands_type', { text: 'Paris' });
-    t.screen.focus = F('Paris', 'c1', 'City');
+    t.screen.focus = F('Paris', '7.11', 'City');
     assert.match(t.text(await call('hands_elements')), /Typed text confirmed\./);
     await call('hands_key', { keys: 'tab' });
-    t.screen.focus = F('', 'c2', 'Country');
+    t.screen.focus = F('', '7.12', 'Country');
     await call('hands_elements'); await call('hands_type', { text: 'France' });
-    t.screen.focus = F('France', 'c2', 'Country');
+    t.screen.focus = F('France', '7.12', 'Country');
     assert.match(t.text(await call('hands_elements')), /Typed text confirmed\./);
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
@@ -1113,19 +1113,19 @@ test('read-back: two fields, each verified, make a done for a goal that quotes b
   let k = 0;
   const read = (call) => { u.screen.title = `Window ${k++}`; return call('hands_elements'); };
   u.script = async (call) => {
-    u.screen.focus = F('', 'c1', 'City');
+    u.screen.focus = F('', '7.11', 'City');
     await read(call); await call('hands_type', { text: 'Paris' });
-    u.screen.focus = F('Paris', 'c1', 'City');
+    u.screen.focus = F('Paris', '7.11', 'City');
     await read(call);
     await call('hands_key', { keys: 'tab' });
-    u.screen.focus = F('', 'c2', 'Country');
+    u.screen.focus = F('', '7.12', 'Country');
     await read(call); await call('hands_type', { text: 'France' });
-    u.screen.focus = F('France', 'c2', 'Country');
+    u.screen.focus = F('France', '7.12', 'Country');
     await read(call);
     await call('hands_key', { keys: 'shift+tab' });
-    u.screen.focus = F('Paris', 'c1', 'City');
+    u.screen.focus = F('Paris', '7.11', 'City');
     await read(call); await call('hands_type', { text: 'Lyon' });
-    u.screen.focus = F('Lyon', 'c1', 'City');
+    u.screen.focus = F('Lyon', '7.11', 'City');
     await read(call);
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
@@ -1135,9 +1135,9 @@ test('read-back: two fields, each verified, make a done for a goal that quotes b
   // only one of the two typed: the other is not typed by the helper, so only the typed one is checked
   const w = setup();
   w.script = async (call) => {
-    w.screen.focus = F('', 'c1', 'City');
+    w.screen.focus = F('', '7.11', 'City');
     await call('hands_elements'); await call('hands_type', { text: 'Paris' });
-    w.screen.focus = F('Paris', 'c1', 'City');
+    w.screen.focus = F('Paris', '7.11', 'City');
     await call('hands_elements');
     await call('hands_done', { status: 'done', summary: 'ok' });
   };
@@ -1168,7 +1168,7 @@ test('typing: refused without a fresh read of a readable field with an id, and r
     t.screen.focus = { n: 'Name', t: 'Edit', v: '' };
     await read(call);
     out.noId = await call('hands_type', { text: 'x' });
-    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', v: null };
+    t.screen.focus = { n: 'Name', t: 'Edit', id: '7.1', wh: '1001', v: null };
     await read(call);
     out.noValue = await call('hands_type', { text: 'x' });
     t.screen.focus = null;
@@ -1346,7 +1346,7 @@ test('typing: after a click the controls are read inside the typing step when th
   u.script = async (call) => {
     await call('hands_elements');
     await call('hands_click', { element: 'Name' });
-    u.screen.focus = { n: 'City', t: 'Edit', id: '9.9', v: '' };
+    u.screen.focus = { n: 'City', t: 'Edit', id: '9.9', wh: '1001', v: '' };
     other = await call('hands_type', { text: 'Ada' });
     await call('hands_done', { status: 'failed', summary: 'no' });
   };
@@ -1360,7 +1360,7 @@ test('typing: after a click the controls are read inside the typing step when th
   v.script = async (call) => {
     await call('hands_elements');
     await call('hands_click', { element: 'Name' });
-    v.screen.focus = { n: 'Name', t: 'ComboBox', id: '9.9', v: '' };
+    v.screen.focus = { n: 'Name', t: 'ComboBox', id: '9.9', wh: '1001', v: '' };
     ty = await call('hands_type', { text: 'Ada' });
     await call('hands_done', { status: 'failed', summary: 'no' });
   };
@@ -1499,26 +1499,26 @@ test('elements: a double quote in a name or a window title is written as backsla
 
 test('do: scripted end to end - open Notepad with win+r, type a line, save it under a name, read, done', async () => {
   const t = setup({ els: [{ n: 'Open', t: 'Edit', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112 }, { n: 'OK', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235 }] });
-  const ed = (n, tp, id, v) => { t.screen.focus = { n, t: tp, id, v }; };
+  const ed = (n, tp, id, v) => { t.screen.focus = { n, t: tp, id, wh: '1001', v }; };
   t.script = async (call) => {
     const ok = (x) => assert.notStrictEqual(x.isError, true, x.isError && t.text(x));
-    t.screen.title = 'Desktop'; ed('Desktop', 'Pane', 'd0', null);
-    t.screen.onSend = () => { t.screen.title = 'Run'; ed('Open', 'Edit', 'r1', ''); t.screen.onSend = null; };
+    t.screen.title = 'Desktop'; ed('Desktop', 'Pane', '7.20', null);
+    t.screen.onSend = () => { t.screen.title = 'Run'; ed('Open', 'Edit', '7.21', ''); t.screen.onSend = null; };
     ok(await call('hands_key', { keys: 'win+r' }));
     ok(await call('hands_elements'));
-    t.screen.onSend = () => { ed('Open', 'Edit', 'r1', 'notepad'); t.screen.onSend = null; };
+    t.screen.onSend = () => { ed('Open', 'Edit', '7.21', 'notepad'); t.screen.onSend = null; };
     assert.match(t.text(await call('hands_type', { text: 'notepad' })), /Typed text confirmed\./);
-    t.screen.onSend = () => { t.screen.title = 'Untitled - Notepad'; t.screen.els = [{ n: 'Text editor', t: 'Document', x: 100, y: 100, w: 900, h: 600, cx: 300, cy: 200 }]; ed('Text editor', 'Document', 'n1', ''); t.screen.onSend = null; };
+    t.screen.onSend = () => { t.screen.title = 'Untitled - Notepad'; t.screen.els = [{ n: 'Text editor', t: 'Document', x: 100, y: 100, w: 900, h: 600, cx: 300, cy: 200 }]; ed('Text editor', 'Document', '7.22', ''); t.screen.onSend = null; };
     ok(await call('hands_key', { keys: 'enter' }));
     ok(await call('hands_elements'));
-    t.screen.onSend = () => { ed('Text editor', 'Document', 'n1', 'First line'); t.screen.onSend = null; };
+    t.screen.onSend = () => { ed('Text editor', 'Document', '7.22', 'First line'); t.screen.onSend = null; };
     assert.match(t.text(await call('hands_type', { text: 'First line' })), /Typed text confirmed\./);
-    t.screen.onSend = () => { t.screen.title = 'Save As'; t.screen.els = [{ n: 'File name', t: 'Edit', x: 100, y: 100, w: 600, h: 40, cx: 300, cy: 100 }]; ed('File name', 'Edit', 'f1', ''); t.screen.onSend = null; };
+    t.screen.onSend = () => { t.screen.title = 'Save As'; t.screen.els = [{ n: 'File name', t: 'Edit', x: 100, y: 100, w: 600, h: 40, cx: 300, cy: 100 }]; ed('File name', 'Edit', '7.23', ''); t.screen.onSend = null; };
     ok(await call('hands_key', { keys: 'ctrl+s' }));
     ok(await call('hands_elements'));
-    t.screen.onSend = () => { ed('File name', 'Edit', 'f1', 'note.txt'); t.screen.onSend = null; };
+    t.screen.onSend = () => { ed('File name', 'Edit', '7.23', 'note.txt'); t.screen.onSend = null; };
     assert.match(t.text(await call('hands_type', { text: 'note.txt' })), /Typed text confirmed\./);
-    t.screen.onSend = () => { t.screen.title = 'note.txt - Notepad'; t.screen.els = [{ n: 'Text editor', t: 'Document', x: 100, y: 100, w: 900, h: 600, cx: 300, cy: 200 }]; ed('Text editor', 'Document', 'n1', 'First line'); t.screen.onSend = null; };
+    t.screen.onSend = () => { t.screen.title = 'note.txt - Notepad'; t.screen.els = [{ n: 'Text editor', t: 'Document', x: 100, y: 100, w: 900, h: 600, cx: 300, cy: 200 }]; ed('Text editor', 'Document', '7.22', 'First line'); t.screen.onSend = null; };
     ok(await call('hands_key', { keys: 'enter' }));
     ok(await call('hands_elements'));
     await call('hands_done', { status: 'done', summary: 'Saved note.txt.' });
@@ -1527,4 +1527,180 @@ test('do: scripted end to end - open Notepad with win+r, type a line, save it un
   console.log(`end-to-end run: steps used ${r.steps.used}`);
   assert.strictEqual(r.status, 'done');
   assert.ok(r.steps.used <= 13, `used ${r.steps.used}`);
+});
+
+// ── identity of the focused field: runtime id and top-level window ──
+const REFUSED_TYPE = 'Click the field, read it with hands_elements, then type.';
+const HELD = 'the keyboard focus is no longer in the field that was checked';
+const refusedAll = (t, list) => { for (const x of list) { assert.strictEqual(x.isError, true, t.text(x)); assert.strictEqual(t.text(x), REFUSED_TYPE); } };
+
+test('typing: a refusal after a click stands: the retry and a batch are refused and send nothing, until hands_elements is called', async () => {
+  const t = setup();
+  const out = [];
+  let sentBefore, after;
+  t.script = async (call) => {
+    await call('hands_elements');
+    await call('hands_click', { element: 'Name' });
+    t.screen.focus = F('', '9.9', 'City');
+    out.push(await call('hands_type', { text: 'Ada' }));
+    out.push(await call('hands_type', { text: 'Ada' }));
+    out.push(await call('hands_batch', { steps: [{ do: 'type', text: 'Ada' }] }));
+    sentBefore = t.runs().length;
+    await call('hands_elements');
+    after = await call('hands_type', { text: 'Ada' });
+    await call('hands_done', { status: 'failed', summary: 'no' });
+  };
+  await t.do();
+  refusedAll(t, out);
+  assert.strictEqual(sentBefore, 1, 'only the click');
+  assert.notStrictEqual(after.isError, true, t.text(after));
+  assert.strictEqual(t.runs().length, 2);
+});
+
+test('typing: a field with the same name and type but another id or window is not the clicked one', async () => {
+  for (const focus of [{ n: 'Name', t: 'Edit', id: '8.4', wh: '2002', v: '' }, { n: 'Name', t: 'Edit', id: '7.1', wh: '2002', v: '' }]) {
+    const t = setup();
+    const out = [];
+    t.script = async (call) => {
+      await call('hands_elements');
+      await call('hands_click', { element: 'Name' });
+      t.screen.focus = focus;
+      out.push(await call('hands_type', { text: 'Ada' }));
+      out.push(await call('hands_type', { text: 'Ada' }));
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await t.do();
+    refusedAll(t, out);
+    assert.strictEqual(t.runs().length, 1, JSON.stringify(focus));
+  }
+});
+
+test('typing: a clicked control or a focus without id or window is refused after a click; an explicit hands_elements then allows a focus with an id', async () => {
+  const noRid = FORM.map((e) => (e.n === 'Name' ? { ...e, rid: undefined } : e));
+  const noWh = FORM.map((e) => (e.n === 'Name' ? { ...e, wh: undefined } : e));
+  const cases = [
+    [noRid, F(''), true],
+    [noWh, F(''), true],
+    [FORM, { n: 'Name', t: 'Edit', wh: '1001', v: '' }, false],
+    [FORM, { n: 'Name', t: 'Edit', id: '7.1', v: '' }, true],
+  ];
+  for (const [els, focus, allowed] of cases) {
+    const t = setup({ els });
+    let first, again;
+    t.script = async (call) => {
+      await call('hands_elements');
+      await call('hands_click', { element: 'Name' });
+      t.screen.focus = focus;
+      first = await call('hands_type', { text: 'Ada' });
+      assert.strictEqual(t.runs().length, 1, 'zero input after the click');
+      await call('hands_elements');
+      again = await call('hands_type', { text: 'Ada' });
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await t.do();
+    refusedAll(t, [first]);
+    assert.strictEqual(again.isError !== true, allowed, `${JSON.stringify(focus)} ${t.text(again)}`);
+    assert.strictEqual(t.runs().length, allowed ? 2 : 1);
+  }
+});
+
+test('typing: the read made inside a refused click or a refused positioned scroll does not permit typing', async () => {
+  const refusals = [(call) => call('hands_click', { element: 'Delete' }), (call) => call('hands_batch', { steps: [{ do: 'scroll', amount: 1, x: 550, y: 135 }] })];
+  for (const refuse of refusals) {
+    const t = setup();
+    let no, typed, reads;
+    t.script = async (call) => {
+      t.screen.focus = F('');
+      await call('hands_elements');
+      await call('hands_key', { keys: 'tab' });
+      reads = readsOf(t);
+      no = await refuse(call);
+      assert.strictEqual(readsOf(t), reads + 1, 'the refusal read the controls');
+      typed = await call('hands_type', { text: 'Ada' });
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await t.do();
+    assert.match(t.text(no), /Refused: "Delete"/);
+    refusedAll(t, [typed]);
+    assert.strictEqual(t.runs().length, 1, 'only the key');
+  }
+});
+
+test('typing: the sent line carries the focus guard of the checked field; an agent\'s own type and batch never do', async () => {
+  for (const [name, args] of [['hands_type', { text: 'Ada' }], ['hands_batch', { steps: [{ do: 'key', keys: 'ctrl+a' }, { do: 'type', text: 'Ada' }] }]]) {
+    const t = setup();
+    t.script = async (call) => {
+      t.screen.focus = F('');
+      await call('hands_elements');
+      await call(name, args);
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await t.do();
+    const line = String(t.runs()[0].fields.cmds);
+    assert.strictEqual(line.split("$mmfi -cne '7.1'").length - 1, name === 'hands_type' ? 1 : 2, name);
+    assert.ok(line.includes("-cne '1001'"), name);
+  }
+  const u = setup();
+  const focus = { id: '7.1', wh: '1001' };
+  const a = await u.raw('type', { __agent: 'sam', __call: 'c1', computer: 'demo-pc', text: 'Ada', focus });
+  const b = await u.raw('batch', { __agent: 'sam', __call: 'c2', computer: 'demo-pc', steps: [{ do: 'type', text: 'Ada' }], screenshot: false, focus });
+  assert.ok(!a.isError && !b.isError, u.text(a) + u.text(b));
+  assert.strictEqual(u.runs().length, 2);
+  for (const c of u.runs()) assert.doesNotMatch(String(c.fields.cmds), /FocusedElement|mmfk|mmrootof/);
+  assert.ok(!u.text(b).includes('nothingTyped'));
+});
+
+test('typing: when the computer says the focus moved, nothing is recorded as typed and typing needs a click or a read again', async () => {
+  for (const name of ['hands_type', 'hands_batch']) {
+    const t = setup();
+    let held = false, bad, again, back, done, k = 0;
+    t.handlers.runcommands = async (fields) => {
+      const cmds = String(fields.cmds);
+      if (cmds.includes('MMUIAS')) return { result: answer(t.screen.els, `W${k++}`, t.screen.focus) };
+      t.frame.n++;
+      if (!held) return { result: /'STEPS DONE ' \+/.test(cmds) ? 'STEPS DONE 1\r\nMMOK\r\n' : 'MMOK\r\n' };
+      return { result: /'STEPS DONE ' \+/.test(cmds) ? `STEP 1 FAILED: ${HELD}\r\nMMOK\r\n` : `${HELD}\r\nAt line:1 char:1\r\n` };
+    };
+    const type = (call, text) => call(name, name === 'hands_type' ? { text } : { steps: [{ do: 'type', text }] });
+    t.script = async (call) => {
+      t.screen.focus = F('Paris');
+      await call('hands_elements');
+      await type(call, 'Paris');                 // confirmed: the field holds "Paris"
+      await call('hands_click', { element: 'Name' });
+      held = true;
+      bad = await type(call, 'Lyon');
+      held = false;
+      again = await type(call, 'Lyon');
+      back = await call('hands_elements');
+      done = await call('hands_done', { status: 'done', summary: 'ok' });
+    };
+    const r = await t.do({ goal: 'Set the name to "Paris", not Lyon.' });
+    assert.strictEqual(bad.isError, true, name);
+    assert.match(t.text(bad), name === 'hands_type' ? /^Nothing was typed on demo-pc: the keyboard focus is no longer in the field that was checked\. Click the field, read it with hands_elements, then type\.$/ : /so nothing was typed\. Click the field, read it with hands_elements, then type\./);
+    assert.doesNotMatch(t.text(bad), /may have run/);
+    refusedAll(t, [again]);
+    assert.doesNotMatch(t.text(back), /confirmed|must be fixed|another field/);
+    assert.notStrictEqual(done.isError, true);
+    assert.strictEqual(r.status, 'done', `${name}: the earlier verified record is back and "Lyon" is not counted as typed: ${r.summary}`);
+  }
+});
+
+test('read-back: a popup after the typing with the same id in another window is not confirmed and is not typed into', async () => {
+  const t = setup();
+  let typed, back, fix;
+  t.script = async (call) => {
+    t.screen.focus = F('');
+    await call('hands_elements');
+    t.screen.onSend = () => { t.screen.focus = { ...F('Paris'), wh: '2002' }; t.screen.onSend = null; };
+    typed = await call('hands_type', { text: 'Paris' });
+    back = await call('hands_elements');
+    fix = await call('hands_type', { text: 'Paris' });
+    await call('hands_done', { status: 'unverified', summary: 'no' });
+  };
+  await t.do({ goal: 'Type "Paris".' });
+  assert.strictEqual(t.text(typed), 'Typed 5 characters. Read the field back with hands_elements.');
+  assert.match(t.text(back), /keyboard focus is in another field/);
+  assert.strictEqual(fix.isError, true);
+  assert.match(t.text(fix), /^That is not the field that needs fixing/);
+  assert.strictEqual(t.runs().length, 1);
 });

@@ -117,6 +117,7 @@ public class MMIn {
   public static void Key(ushort vk, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.dwFlags = flags; Send(i); }
   public static void Uni(ushort ch, bool up) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = ch; i.u.ki.dwFlags = 4u | (up ? 2u : 0u); Send(i); }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint tid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "VkKeyScanExW")] public static extern short VkKeyScanEx(char ch, IntPtr hkl);
@@ -263,8 +264,30 @@ function clickBody({ x, y, screenWidth, screenHeight, button = 'left', double = 
   return parts;
 }
 
-function typeScript({ text } = {}) {
-  return script(here(INPUT_CS), ...typeBody(text));
+// The top-level window of a UI Automation element: climb to the first element with a window handle, then its root window (GA_ROOT). $null when unknown.
+const ROOT_OF = '$mmrootof = { param($e) try { $mmrw = [System.Windows.Automation.TreeWalker]::RawViewWalker; for ($mmri = 0; $mmri -le 60 -and $e -ne $null; $mmri++) { $mmrh = $e.Current.NativeWindowHandle; if ($mmrh -ne 0) { $mmrr = ([MMIn]::GetAncestor([IntPtr]$mmrh, 2)).ToInt64(); if ($mmrr -eq 0) { return $null }; return [string]$mmrr }; $e = $mmrw.GetParent($e) }; return $null } catch { return $null } }';
+
+// The focus guard of the hands helper: `focus` = { id, wh } is the field it checked (the UI Automation runtime id and, when known, the top-level window).
+// The statements go right before the input; they throw TYPE_FOCUS unless the keyboard focus is still that field. Any failure to tell counts as moved.
+const FOCUS_ID = /^-?\d+(?:\.-?\d+)*$/, FOCUS_WH = /^-?\d{1,20}$/;
+const TYPE_FOCUS = 'the keyboard focus is no longer in the field that was checked';
+function focusGuard(focus) {
+  if (focus === undefined || focus === null) return [];
+  const { id, wh } = focus;
+  if (typeof id !== 'string' || id.length > 200 || !FOCUS_ID.test(id)) throw new WindowsError('The field to type into is not one that can be checked.');
+  if (wh !== undefined && wh !== null && (typeof wh !== 'string' || !FOCUS_WH.test(wh))) throw new WindowsError('The window to type into is not one that can be checked.');
+  const window = wh ? `; if ($mmfk -and ([string](& $mmrootof $mmfe)) -cne '${wh}') { $mmfk = $false }` : '';
+  return [
+    'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
+    ROOT_OF,
+    `$mmfk = $false; try { $mmfe = [System.Windows.Automation.AutomationElement]::FocusedElement; $mmfi = (($mmfe.GetRuntimeId()) -join '.'); if (-not ($mmfi -cne '${id}')) { $mmfk = $true }${window} } catch { $mmfk = $false }`,
+    `if (-not $mmfk) { throw ('${TYPE_FOCUS.slice(0, 20)}' + '${TYPE_FOCUS.slice(20)}') }`,   // in two parts: an error of the typing itself may quote this line, and must not read as this refusal
+  ];
+}
+
+function typeScript({ text, focus } = {}) {
+  const [set, send] = typeBody(text);
+  return script(here(INPUT_CS), set, ...focusGuard(focus), send);
 }
 // What TypeText throws when it stops (the script then ends without MMOK, the error text is in the output). The single type tool names the reason; the batch
 // reports it as the step's failure message.
@@ -278,7 +301,7 @@ function typeStopped(output) {
   const s = String(output == null ? '' : output);
   if (s.includes(TYPE_HELD)) return TYPE_HELD;
   if (s.includes(TYPE_MOVED)) return TYPE_MOVED;
-  for (const w of [TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOTREADY, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED]) if (s.includes(w)) return w;
+  for (const w of [TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOTREADY, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_FOCUS]) if (s.includes(w)) return w;
   return null;
 }
 function typeBody(text) {
@@ -408,8 +431,10 @@ const MMT_READY = "Write-Output ('MMT ready ' + $mmsw.ElapsedMilliseconds)";
 const MMT_DONE = "Write-Output ('MMT done ' + $mmsw.ElapsedMilliseconds)";
 // steps: as checkBatch, with every x and y already in SCREEN pixels of a screen of screenWidth x screenHeight (needed when a click or a positioned scroll is there).
 // expectedPrimary: Windows' name of the main screen when the picture was confirmed through the monitor list (checked before the first move and again as the first statement of every click and positioned scroll, since waits can run long).
-function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary } = {}) {
+// focus (the hands helper only): the focus guard runs inside every key and type step, right before its input.
+function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary, focus } = {}) {
   checkBatch(steps);
+  const guard = focusGuard(focus);
   const j = jitterRadius(radius);
   const placed = steps.some((s) => s.do === 'click' || (s.do === 'scroll' && s.x !== undefined));
   if (placed) { int(screenWidth, 'screenWidth', 1, 32767); int(screenHeight, 'screenHeight', 1, 32767); }
@@ -419,8 +444,8 @@ function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_
     let body;
     try {
       if (s.do === 'click') body = [...(pcheck ? [pcheck] : []), ...clickBody({ x: s.x, y: s.y, screenWidth, screenHeight, button: s.button === undefined ? 'left' : s.button, double: s.double === undefined ? false : s.double, jitter: j, rnd })];   // the main screen is checked again inside the step: waits before it may have let the owner swap it
-      else if (s.do === 'type') body = typeBody(s.text);
-      else if (s.do === 'key') body = keyBody(s.keys);
+      else if (s.do === 'type') { const [set, send] = typeBody(s.text); body = [set, ...guard, send]; }
+      else if (s.do === 'key') body = [...guard, ...keyBody(s.keys)];
       else if (s.do === 'scroll') body = [...(pcheck && s.x !== undefined ? [pcheck] : []), ...scrollBody({ x: s.x, y: s.y, screenWidth, screenHeight, amount: s.amount, jitter: s.x === undefined ? 0 : j, rnd })];
       else body = [`[MMIn]::Pause(${s.ms})`];
     } catch (e) {
@@ -487,5 +512,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_NOTREADY, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_NOTREADY, TYPE_FOCUS, ROOT_OF, FOCUS_ID, FOCUS_WH, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
 Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)

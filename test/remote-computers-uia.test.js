@@ -508,7 +508,7 @@ test('uia script: exact only switches constant text (the actionable-types check)
   assert.ok(base.includes(uia.PICK) && /while \(\$a -ne \$null -and \$steps -lt 30\)/.test(base), 'the old script keeps its walk up');
   assert.ok(exact.includes(uia.PICK_EXACT) && !exact.includes(uia.PICK));
   // the only difference is the constant text of the pick block: the same numbers, filter data and everything else
-  assert.strictEqual(exact.split(uia.PICK_EXACT).join(uia.PICK), base, 'the pick block is the only difference from the default script');
+  assert.strictEqual(exact.split(uia.PICK_EXACT).join(uia.PICK).replace('$mmids = $true', '$mmids = $false'), base, 'the pick block and the ids flag are the only differences from the default script');
   assert.ok(!uia.PICK_EXACT.includes(' while ') && !/\bwhile\b/.test(uia.PICK_EXACT) && !uia.PICK_EXACT.includes('$steps'), 'the exact block has no walk up');
   assert.ok(!uia.PICK_EXACT.includes('$a ') && !uia.PICK_EXACT.includes('$mmact'), 'no blacklist either');
   // the whitelist: the hit is the control, or a Text/Image whose DIRECT parent is the control; anything else, or any failure, rejects the pixel
@@ -576,14 +576,14 @@ test('uia script: the focused control is read once, its full text is printed as 
   }
   const long = 'x'.repeat(300);
   const p = uia.parseUia(`MMUIAS 1 1\r\nMMUIAFOCUS ${JSON.stringify({ n: 'Name', t: 'Edit', v: long })}\r\nMMUIAOK\r\n`);
-  assert.deepStrictEqual(p.focus, { n: 'Name', t: 'Edit', id: null, v: long, p: false });
+  assert.deepStrictEqual(p.focus, { n: 'Name', t: 'Edit', id: null, v: long, p: false, wh: null });
   const pid = uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Name', t: 'Edit', id: '42.7.1', v: 'a' })}\r\n`);
-  assert.deepStrictEqual(pid.focus, { n: 'Name', t: 'Edit', id: '42.7.1', v: 'a', p: false });
+  assert.deepStrictEqual(pid.focus, { n: 'Name', t: 'Edit', id: '42.7.1', v: 'a', p: false, wh: null });
   assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'N', t: 'Edit', id: '', v: 'a' })}\r\n`).focus.id, null);
   assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'N', t: 'Edit', id: 5, v: 'a' })}\r\n`).focus.id, null);
   assert.match(uia.uiaScript({}), /\$mmfoi = \$null; try \{ \$mmfoi = \(\(\$mmfoe\.GetRuntimeId\(\)\) -join '\.'\) \} catch \{ \$mmfoi = \$null \}; .*id = \$mmfoi; v = \$mmfov/, 'the focused control runtime id is in the line');
   assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'x', t: 'Edit', v: 'y'.repeat(5000) })}\r\n`).focus.v.length, 4000);
-  assert.deepStrictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Pw', t: 'Edit', v: 'secret', p: true })}\r\n`).focus, { n: 'Pw', t: 'Edit', id: null, v: null, p: true });
+  assert.deepStrictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'Pw', t: 'Edit', v: 'secret', p: true })}\r\n`).focus, { n: 'Pw', t: 'Edit', id: null, v: null, p: true, wh: null });
   assert.strictEqual(uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'a', t: 'Edit', v: null })}\r\n`).focus.v, null);
   assert.strictEqual(uia.parseUia('MMUIAFOCUS {not json\r\nMMUIAOK\r\n').focus, null);
   assert.strictEqual(uia.parseUia('MMUIAOK\r\n').focus, null);
@@ -619,4 +619,37 @@ test('uia format: quotes in names and window titles are written backslash + quot
   assert.match(m.text, /\[Cut at 24 KB/);
   assert.strictEqual(m.list.length, shown);
   assert.strictEqual(m.list[shown - 1].n, shown);
+});
+
+test('uia script: ids and top-level windows: ROOT_OF, the focus wh, rid and wh only in the exact variant, the window handle carried down the queue', () => {
+  const base = uia.uiaScript({}), exact = uia.uiaScript({ exact: true });
+  for (const s of [base, exact]) {
+    assert.ok(s.includes(win.ROOT_OF) && s.indexOf(win.ROOT_OF) < s.indexOf('MMUIAFOCUS'), 'defined before the focus line');
+    assert.match(s, /v = \$mmfov; wh = \(& \$mmrootof \$mmfoe\) \}/);
+    assert.match(s, /\$mmq\.Enqueue\(@\(\$mmroot, 0, \$mmh\)\)/);
+    assert.match(s, /\$mmd = \$mmi\[1\]; \$mmh = \$mmi\[2\]; try \{ \$mmc = \$mme\.Current/, 'the handle is taken outside the element\'s own try');
+    assert.match(s, /\$mmkh = \$mmh; if \(\$mmids\) \{ try \{ \$mmkn = \$mmk\.Current\.NativeWindowHandle; if \(\$mmkn -ne 0\) \{ \$mmkh = \$mmkn \} \} catch \{ \} \}; \$mmq\.Enqueue\(@\(\$mmk, \(\$mmd \+ 1\), \$mmkh\)\)/);
+    assert.match(s, /if \(\$mmids\) \{ try \{ \$mmri = .*\$mmo\['rid'\] = \$mmri.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmh, 2\).*\$mmo\['wh'\] = \[string\]\$mmrw/);
+    assert.doesNotMatch(s, /[\r\n]/);
+    for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
+  }
+  assert.ok(base.includes('$mmids = $false') && !base.includes('$mmids = $true'));
+  assert.ok(exact.includes('$mmids = $true') && !exact.includes('$mmids = $false'));
+  assert.match(win.ROOT_OF, /^\$mmrootof = \{ param\(\$e\) try \{ .*RawViewWalker.*-le 60.*NativeWindowHandle.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmrh, 2\)\)\.ToInt64\(\).*return \[string\]\$mmrr.*catch \{ return \$null \} \}$/);
+  assert.doesNotMatch(win.ROOT_OF, /[\r\n]/);
+});
+
+test('uia parse and format: rid and wh are kept only when valid, are on the list only, and never in the text', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 1600, screenHeight: 900 };
+  const el = (extra) => uia.parseUia(`MMUIAW {"t":"A"}\r\nMMUIA ${JSON.stringify({ t: 'Edit', n: 'b', x: 1, y: 2, w: 30, h: 40, ...extra })}\r\n`, shot).windows[0].elements[0];
+  assert.deepStrictEqual([el({ rid: '42.-7.1', wh: '65552' }).rid, el({ rid: '42.-7.1', wh: '65552' }).wh], ['42.-7.1', '65552']);
+  for (const rid of ['', 'a.1', '1..2', '1 2', "1'", '$(x)', 5, '1.'.repeat(101)]) assert.ok(!('rid' in el({ rid })), String(rid));
+  for (const wh of ['', '0', '1.2', 'x', ' 1', 65552, '1'.repeat(21)]) assert.ok(!('wh' in el({ wh })), String(wh));
+  const focus = (wh) => uia.parseUia(`MMUIAFOCUS ${JSON.stringify({ n: 'N', t: 'Edit', id: '1.2', v: '', wh })}\r\n`).focus.wh;
+  assert.strictEqual(focus('65552'), '65552');
+  for (const wh of ['0', '', 'x', 5, null, undefined]) assert.strictEqual(focus(wh), null, String(wh));
+  const parsed = uia.parseUia(`MMUIAS 1600 900\r\nMMUIAW {"t":"A","a":true}\r\nMMUIA ${JSON.stringify({ t: 'Edit', n: 'b', x: 1, y: 2, w: 30, h: 40, rid: '987654.321', wh: '777333' })}\r\nMMUIAOK\r\n`, shot);
+  const r = uia.formatElements(parsed, shot, (s) => String(s));
+  assert.doesNotMatch(r.text, /987654|777333|rid|wh/);
+  assert.deepStrictEqual([r.list[0].rid, r.list[0].wh], ['987654.321', '777333']);
 });

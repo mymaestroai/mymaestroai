@@ -6,7 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
-- **The fast helper on remote computers finishes ordinary jobs in fewer steps.** Typing now checks itself, a clicked field can be typed into at once, and an action that is refused before anything reaches the computer no longer uses up a step (up to 10 per job). Lists of a window's buttons and fields also show double quotes as they really are.
+- **The fast helper on remote computers finishes ordinary jobs in fewer steps.** Typing now checks itself, a clicked field can be typed into at once (only while that same field in that same window has the keyboard focus), and an action that is refused before anything reaches the computer no longer uses up a step (up to 10 per job). Lists of a window's buttons and fields also show double quotes as they really are.
 
 - **Local models no longer stop with an error near the end of a long task.** When a model on your own computer ran out of room to answer, your Maestro's last try failed with "reasoning effort conflicts with enable thinking". That try now works. Your Maestro also makes room earlier in long tasks: it clears the model's working memory to a short summary before too little is left for a proper answer. The work stays on the same local model.
 - **The self-check is now your choice on new installs.** The self-check, which has your agents do a short real test after each start and every night, uses a little of your plan, so a new Maestro starts with it off. Turn it on in Settings, under Upkeep, if you want an early warning when something breaks. A Maestro that was set up earlier keeps it as it was.
