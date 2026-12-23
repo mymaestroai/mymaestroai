@@ -671,3 +671,88 @@ test('batch tool: a person with the desktop open refuses it like the other input
   assert.match(r.error, /A person is using this computer's desktop/);
   assert.strictEqual(t.runs().length, 0);
 });
+
+// ── Notepad insert by message, the desktop guard ─────────────────────────────────────────────────
+test('windows: TypeText inserts into RichEditD2DPT by message, never keys after the send; other classes keep the key path', () => {
+  const cs = win.INPUT_CS;
+  const tt = /public static void TypeText\(string s\) \{([\s\S]*?)\}\s*public static void Pause/.exec(cs)[1];
+  assert.match(tt, /^ IntPtr fg = GetForegroundWindow\(\); NotDesktop\(fg\);/);
+  assert.strictEqual(tt.split('GetForegroundWindow(').length - 1, 1, 'one foreground read in TypeText');
+  assert.ok(tt.indexOf('Guard(fg, hkl, false);') < tt.indexOf('RichEditD2DPT'));
+  assert.ok(tt.includes('StartsWith("RichEditD2DPT", StringComparison.OrdinalIgnoreCase)'));
+  assert.ok(tt.indexOf('RichEditD2DPT') < tt.indexOf('Key(13, 0)') && tt.indexOf('RichEditD2DPT') < tt.indexOf('Uni(c, false)'), 'before any key');
+  assert.ok(tt.includes('for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); }'), 'the key path is the old text');
+  const ins = /static void Insert\([^)]*\) \{(.*)\}\s*public static void TypeText/.exec(cs.replace(/\n/g, ' '))[1];
+  assert.ok(ins.includes('0x00C2u, new IntPtr(1), p, 0x22u, 5000u'), 'EM_REPLACESEL, wParam 1 (undoable), SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT');
+  assert.ok(ins.includes('GetWindowLong(h, -16) & 0x20') && ins.includes('throw new Exception("this is a password field")'));
+  assert.ok(ins.indexOf('Guard(fg, hkl, false)') < ins.indexOf('0x00C2u'), 'Guard right before the send');
+  assert.ok(ins.includes('"the program did not answer; read the field before typing again"') && ins.includes('"the program did not take the text as written; read the field before typing again"'));
+  assert.ok(ins.includes('String.Equals(Norm(after), expected, StringComparison.Ordinal)'), 'exact comparison');
+  assert.ok(ins.includes('string requested = Norm(s); string n = requested.Replace((char)10, (char)13);'), 'every line break of the request is kept, a lone CR too');
+  assert.ok(ins.includes('string expected = nb.Substring(0, a) + requested + nb.Substring(b);'), 'the expectation comes from the request, not from what was sent');
+  assert.doesNotMatch(ins, /IndexOf|Contains\(|Flat\(/, 'no contains-style success check');
+  assert.ok(!cs.includes('Flat('), 'Flat is gone');
+  assert.doesNotMatch(ins, /\bKey\(|\bUni\(|\bReal\(|SendInput/, 'no key call in Insert');
+  assert.ok(ins.indexOf('0x00B0u') > 0 && ins.indexOf('0x00B0u') < ins.indexOf('Guard(fg, hkl, false)') && ins.indexOf('Guard(fg, hkl, false)') < ins.indexOf('0x00C2u'), 'selection read before the send');
+  assert.ok(ins.indexOf('ReadAll(h, "the program is not answering; nothing was typed")') < ins.indexOf('0x00B0u'), 'text read before the selection');
+  assert.ok(/Focus\(tid\) != h\) \{[^}]*\} IntPtr p = Marshal\.StringToHGlobalUni\(n\); IntPtr r = IntPtr\.Zero; bool sent = false; try \{ sent = SendMessageTimeout\(h, 0x00C2u/.test(ins), 'nothing between the focus check and the send');
+  assert.ok(ins.includes('Marshal.ReadInt32(pa, 0)') && ins.includes('Marshal.ReadInt32(pb, 0)') && ins.includes('AllocHGlobal(4)') && /finally \{ if \(pa != IntPtr\.Zero\)/.test(ins));
+  assert.ok(ins.includes('a >= 0 && b <= nb.Length') && ins.includes('"the text was sent but could not be checked; read the field before typing again"'));
+  assert.ok(ins.indexOf('could not be checked') > ins.indexOf('0x00C2u'), 'unchecked is thrown after the send');
+  assert.ok(ins.includes('"the program is not answering; nothing was typed"') && ins.indexOf('nothing was typed') < ins.indexOf('0x00C2u'));
+  assert.ok(/static string ReadAll\(IntPtr h, string why\)[^]*0x000Eu[^]*1000000[^]*0x000Du/.test(cs));
+  assert.ok(cs.includes('static string Norm(string x) { return x.Replace(((char)13).ToString() + ((char)10).ToString(), ((char)10).ToString()).Replace((char)13, (char)10); }'));
+  assert.ok(cs.includes('public static void NotDesktop(IntPtr fg) { if (fg == IntPtr.Zero) { throw new Exception("the desktop is in front, not a program window"); } string c = Cls(fg); if (c == "Progman" || c == "WorkerW") { throw new Exception("the desktop is in front, not a program window"); } }'));
+  assert.ok(cs.includes('public static extern IntPtr GetForegroundWindow();'));
+});
+
+test('windows: NotDesktop is emitted for delete and ctrl+x only', () => {
+  const ND = '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())';
+  const has = (k) => win.keyScript({ keys: k }).includes(ND);
+  for (const k of ['delete', 'del', 'shift+delete', 'ctrl+delete', 'ctrl+x']) assert.ok(has(k), k);
+  for (const k of ['escape', 'win+r', 'ctrl+a', 'ctrl+shift+x', 'backspace', 'x']) assert.ok(!has(k), k);
+  const s = win.keyScript({ keys: 'shift+delete' });
+  const nd = s.indexOf(ND), k1 = s.indexOf('[MMIn]::Key(');
+  assert.ok(nd > 0, 'the NotDesktop call exists');
+  assert.ok(k1 > 0, 'the first key-down exists');
+  assert.ok(nd < k1, 'NotDesktop comes before the first key-down');
+  const b = win.batchScript({ steps: [{ do: 'key', keys: 'ctrl+x' }, { do: 'key', keys: 'escape' }] });
+  assert.strictEqual(b.split(ND).length - 1, 1);
+});
+
+test('windows: new TypeText errors map; DllImports are unique; no whitespace literal; C# balanced', () => {
+  for (const w of [win.TYPE_DESKTOP, win.TYPE_PASSWORD, win.TYPE_NOANSWER, win.TYPE_NOTAKEN, win.TYPE_UNCHECKED, win.TYPE_NOTREADY]) assert.strictEqual(win.typeStopped(`Exception calling "TypeText": "${w}"`), w);
+  const imports = win.INPUT_CS.match(/\[DllImport\([^\]]*\)\] [^;]*;/g);
+  const names = imports.map((d) => /(\w+)\(/.exec(d.replace(/\[DllImport\([^\]]*\)\]/, ''))[1]);
+  assert.strictEqual(new Set(names).size, names.length);
+  const eps = win.INPUT_CS.match(/EntryPoint = "(\w+)"/g) || [];
+  assert.strictEqual(new Set(eps).size, eps.length);
+  const sent = [win.typeScript({ text: 'ab' }), win.keyScript({ keys: 'delete' }), win.batchScript({ steps: [{ do: 'type', text: 'ab' }] })];
+  for (const x of sent) {
+    const cs = /using System;[^]*?public static void Pause\(int ms\) \{ Thread\.Sleep\(ms\); \} \}/.exec(x)[0];
+    assert.doesNotMatch(cs, /\s{2,}|[\t\r\n]/);
+    assert.doesNotMatch(cs, /" "|' '|"\s+"|\\[trn]/);
+    const n = (c) => cs.split(c).length - 1;
+    assert.strictEqual(n('{'), n('}'));
+    assert.strictEqual(n('('), n(')'));
+    assert.strictEqual(n('['), n(']'));
+  }
+});
+
+test('tools: the new type / key errors reach the agent as plain errors, never as done', async () => {
+  const mk = (result) => { const t = setup(); t.handlers.runcommands = async () => ({ result }); return t; };
+  const e = async (tool, args, result) => (await mk(result).call(tool, { ...AGENT, computer: 'demo-pc', ...args })).error;
+  assert.match(await e('type', { text: 'x' }, `"${win.TYPE_DESKTOP}"\r\n`), /Nothing was typed on demo-pc: the desktop is in front/);
+  assert.match(await e('type', { text: 'x' }, `"${win.TYPE_PASSWORD}"\r\n`), /Nothing was typed on demo-pc: this is a password field/);
+  assert.match(await e('type', { text: 'x' }, `"${win.TYPE_NOANSWER}"\r\n`), /read the field first and do not type it again/);
+  assert.match(await e('type', { text: 'x' }, `"${win.TYPE_NOTAKEN}"\r\n`), /read the field first and do not type it again/);
+  assert.match(await e('type', { text: 'x' }, `"${win.TYPE_UNCHECKED}"\r\n`), /may already be in the field; read the field first and do not type it again/);
+  assert.match(await e('type', { text: 'x' }, `"${win.TYPE_NOTREADY}"\r\n`), /Nothing was typed on demo-pc: the program is not answering/);
+  assert.doesNotMatch(await e('type', { text: 'x' }, `"${win.TYPE_NOTREADY}"\r\n`), /may already/);
+  assert.match(await e('key', { keys: 'delete' }, `"${win.TYPE_DESKTOP}"\r\n`), /Nothing was pressed on demo-pc: the desktop is in front/);
+  for (const [w, re] of [[win.TYPE_DESKTOP, /desktop is in front/], [win.TYPE_PASSWORD, /password field/], [win.TYPE_NOANSWER, /read the field first/], [win.TYPE_NOTAKEN, /read the field first/], [win.TYPE_UNCHECKED, /may already be in the field/], [win.TYPE_NOTREADY, /nothing was typed/]]) {
+    const t = setup(); t.handlers.runcommands = async () => ({ result: `STEP 2 FAILED: ${w}\r\nMMOK\r\n` });
+    const r = await t.call('batch', { ...AGENT, computer: 'demo-pc', screenshot: false, steps: [{ do: 'key', keys: 'a' }, { do: 'type', text: 'x' }] });
+    assert.strictEqual(r.ok, false); assert.match(r.error, re); assert.doesNotMatch(r.message, /are done/);
+  }
+});

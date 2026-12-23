@@ -97,7 +97,7 @@ const int = (v, name, min, max) => {
 
 // The C# helper compiled on the computer. Only what the scripts below use.
 const INPUT_CS = `
-using System; using System.Runtime.InteropServices; using System.Threading;
+using System; using System.Runtime.InteropServices; using System.Text; using System.Threading;
 public class MMIn {
   [StructLayout(LayoutKind.Sequential)] public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
@@ -116,7 +116,7 @@ public class MMIn {
   public static void Mouse(uint flags, int data) { INPUT i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = unchecked((uint)data); Send(i); }
   public static void Key(ushort vk, uint flags) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wVk = vk; i.u.ki.dwFlags = flags; Send(i); }
   public static void Uni(ushort ch, bool up) { INPUT i = new INPUT(); i.type = 1; i.u.ki.wScan = ch; i.u.ki.dwFlags = 4u | (up ? 2u : 0u); Send(i); }
-  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint tid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "VkKeyScanExW")] public static extern short VkKeyScanEx(char ch, IntPtr hkl);
@@ -127,7 +127,19 @@ public class MMIn {
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   static bool Dn(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
   static void Guard(IntPtr fg, IntPtr hkl, bool shiftOurs) { if (Dn(0x11) || Dn(0x12) || Dn(0x5B) || Dn(0x5C) || (!shiftOurs && Dn(0x10))) { throw new Exception("a modifier key is held down"); } uint gp = 0; if (GetForegroundWindow() != fg || GetKeyboardLayout(GetWindowThreadProcessId(fg, out gp)) != hkl) { throw new Exception("the window in front changed while typing"); } }
-  public static void TypeText(string s) { uint pid = 0; IntPtr fg = GetForegroundWindow(); uint tid = GetWindowThreadProcessId(fg, out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { Guard(fg, hkl, false); for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
+  [StructLayout(LayoutKind.Sequential)] public struct RC { public int l; public int t; public int r; public int b; }
+  [StructLayout(LayoutKind.Sequential)] public struct GTI { public uint cb; public uint flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RC rcCaret; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GTI info);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "GetClassNameW")] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+  [DllImport("user32.dll", ExactSpelling = true, EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  static string Cls(IntPtr h) { StringBuilder b = new StringBuilder(256); GetClassName(h, b, 256); return b.ToString(); }
+  public static void NotDesktop(IntPtr fg) { if (fg == IntPtr.Zero) { throw new Exception("the desktop is in front, not a program window"); } string c = Cls(fg); if (c == "Progman" || c == "WorkerW") { throw new Exception("the desktop is in front, not a program window"); } }
+  static IntPtr Focus(uint tid) { GTI g = new GTI(); g.cb = (uint)Marshal.SizeOf(typeof(GTI)); if (!GetGUIThreadInfo(tid, ref g)) { return IntPtr.Zero; } return g.hwndFocus; }
+  static string Norm(string x) { return x.Replace(((char)13).ToString() + ((char)10).ToString(), ((char)10).ToString()).Replace((char)13, (char)10); }
+  static string ReadAll(IntPtr h, string why) { IntPtr r = IntPtr.Zero; if (SendMessageTimeout(h, 0x000Eu, IntPtr.Zero, IntPtr.Zero, 0x22u, 5000u, out r) == IntPtr.Zero) { throw new Exception(why); } long len = r.ToInt64(); if (len > 1000000) { return null; } IntPtr b = Marshal.AllocHGlobal((int)((len + 1) * 2)); try { Marshal.WriteInt16(b, 0, (short)0); if (SendMessageTimeout(h, 0x000Du, new IntPtr(len + 1), b, 0x22u, 5000u, out r) == IntPtr.Zero) { throw new Exception(why); } return Marshal.PtrToStringUni(b); } finally { Marshal.FreeHGlobal(b); } }
+  static void Insert(IntPtr fg, IntPtr hkl, uint tid, IntPtr h, string s) { if ((GetWindowLong(h, -16) & 0x20) != 0) { throw new Exception("this is a password field"); } string requested = Norm(s); string n = requested.Replace((char)10, (char)13); if (n.Length == 0) { return; } string before = ReadAll(h, "the program is not answering; nothing was typed"); int a = 0; int b = 0; IntPtr pa = IntPtr.Zero; IntPtr pb = IntPtr.Zero; try { pa = Marshal.AllocHGlobal(4); pb = Marshal.AllocHGlobal(4); Marshal.WriteInt32(pa, 0, 0); Marshal.WriteInt32(pb, 0, 0); IntPtr rs = IntPtr.Zero; if (SendMessageTimeout(h, 0x00B0u, pa, pb, 0x22u, 5000u, out rs) == IntPtr.Zero) { throw new Exception("the program is not answering; nothing was typed"); } a = Marshal.ReadInt32(pa, 0); b = Marshal.ReadInt32(pb, 0); } finally { if (pa != IntPtr.Zero) { Marshal.FreeHGlobal(pa); } if (pb != IntPtr.Zero) { Marshal.FreeHGlobal(pb); } } if (a > b) { int w = a; a = b; b = w; } string nb = before == null ? null : Norm(before); bool usable = nb != null && a >= 0 && b <= nb.Length; Guard(fg, hkl, false); if (Focus(tid) != h) { throw new Exception("the window in front changed while typing"); } IntPtr p = Marshal.StringToHGlobalUni(n); IntPtr r = IntPtr.Zero; bool sent = false; try { sent = SendMessageTimeout(h, 0x00C2u, new IntPtr(1), p, 0x22u, 5000u, out r) != IntPtr.Zero; } finally { Marshal.FreeHGlobal(p); } if (!sent) { throw new Exception("the program did not answer; read the field before typing again"); } string after = ReadAll(h, "the program did not answer; read the field before typing again"); if (!usable || after == null) { throw new Exception("the text was sent but could not be checked; read the field before typing again"); } string expected = nb.Substring(0, a) + requested + nb.Substring(b); if (!String.Equals(Norm(after), expected, StringComparison.Ordinal)) { throw new Exception("the program did not take the text as written; read the field before typing again"); } }
+  public static void TypeText(string s) { IntPtr fg = GetForegroundWindow(); NotDesktop(fg); uint pid = 0; uint tid = GetWindowThreadProcessId(fg, out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { Guard(fg, hkl, false); IntPtr foc = Focus(tid); if (foc != IntPtr.Zero && Cls(foc).StartsWith("RichEditD2DPT", StringComparison.OrdinalIgnoreCase)) { Insert(fg, hkl, tid, foc, s); return; } for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
   public static void Pause(int ms) { Thread.Sleep(ms); }
 }
 `;
@@ -257,11 +269,16 @@ function typeScript({ text } = {}) {
 // What TypeText throws when it stops (the script then ends without MMOK, the error text is in the output). The single type tool names the reason; the batch
 // reports it as the step's failure message.
 const TYPE_HELD = 'a modifier key is held down', TYPE_MOVED = 'the window in front changed while typing';
+// Also thrown by the helper: before anything is sent (the desktop is in front; a password field), and after the text was sent by message (no answer; not as written).
+const TYPE_DESKTOP = 'the desktop is in front, not a program window', TYPE_PASSWORD = 'this is a password field';
+const TYPE_NOANSWER = 'the program did not answer; read the field before typing again', TYPE_NOTAKEN = 'the program did not take the text as written; read the field before typing again';
+const TYPE_UNCHECKED = 'the text was sent but could not be checked; read the field before typing again', TYPE_NOTREADY = 'the program is not answering; nothing was typed';
 // The reason the typing stopped, or null. The caller removes the echo of our own line first (it holds both phrases inside the C#).
 function typeStopped(output) {
   const s = String(output == null ? '' : output);
   if (s.includes(TYPE_HELD)) return TYPE_HELD;
   if (s.includes(TYPE_MOVED)) return TYPE_MOVED;
+  for (const w of [TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOTREADY, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED]) if (s.includes(w)) return w;
   return null;
 }
 function typeBody(text) {
@@ -312,7 +329,8 @@ function keyBody(keys) {
   const seq = parseKeys(keys);
   const down = seq.map(([vk, ext]) => `[MMIn]::Key(${vk}, ${ext})`);
   const up = [...seq].reverse().map(([vk, ext]) => `[MMIn]::Key(${vk}, ${ext | 2})`);
-  return [...down, '[MMIn]::Pause(30)', ...up];
+  const cuts = seq.some(([vk]) => vk === 0x2e) || (seq.length === 2 && seq[0][0] === 0x11 && seq[1][0] === 0x58);   // delete (any modifiers) and ctrl+x remove what is selected: never on the desktop
+  return [...(cuts ? ['[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())'] : []), ...down, '[MMIn]::Pause(30)', ...up];
 }
 
 function scrollScript({ x, y, screenWidth, screenHeight, amount, jitter: radius = 0, rnd = Math.random, expectedPrimary } = {}) {
@@ -469,5 +487,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_NOTREADY, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
 Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)

@@ -618,9 +618,11 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const raw = await onScreen(pc, line, timeoutMs, sendCheck({ who, pc, need: batch ? batch.need : 'drive', deadline, tool, timeoutMs }), t);
     const out = raw.split(line).join('');   // the shell may echo the line, which is readable text now and quotes the typed text and the messages checked below
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
-    if (tool === 'type' && !batch && !win.sawOk(out)) {
+    if ((tool === 'type' || tool === 'key') && !batch && !win.sawOk(out)) {
       const why = win.typeStopped(out);
-      if (why) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
+      if (why === win.TYPE_DESKTOP || why === win.TYPE_PASSWORD || why === win.TYPE_NOTREADY) throw new ToolError(`Nothing was ${tool === 'key' ? 'pressed' : 'typed'} on ${pc.name}: ${why}.${why === win.TYPE_DESKTOP ? ' Click the window you want first.' : ''}`);
+      if (why === win.TYPE_NOANSWER || why === win.TYPE_NOTAKEN || why === win.TYPE_UNCHECKED) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. The text may already be in the field; read the field first and do not type it again until you know what is there.`);
+      if (why && tool === 'type') throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
     }
     if (!win.sawOk(out)) {
       if (out.includes(win.SCREEN_CHANGED)) throw new ToolError(win.SCREEN_CHANGED);
@@ -1023,7 +1025,12 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   // The same gate, shot rules, approval, busy-lock and send check as the single tools; the script is built only by lib/windows.js (batchScript). Every step
   // is checked before anything is asked or sent. The script stops at the first step that fails and says which one; the answer never claims a step after it.
   // What a failing step may say to the agent: only these words (the computer's own error text is never passed on).
-  const STEP_WHY = [[win.SCREEN_CHANGED, win.SCREEN_CHANGED], ['outside the screen', 'That place is outside the screen.'], ['did not accept the input', 'The computer did not accept the input (is a secure screen showing?).']];
+  const STEP_WHY = [[win.SCREEN_CHANGED, win.SCREEN_CHANGED], ['outside the screen', 'That place is outside the screen.'], ['did not accept the input', 'The computer did not accept the input (is a secure screen showing?).'],
+    [win.TYPE_DESKTOP, 'The desktop is in front, not a program window. Click the window you want first.'], [win.TYPE_PASSWORD, 'That is a password field, so the text was not typed.'],
+    [win.TYPE_NOTREADY, 'The program is not answering, so nothing was typed.'],
+    [win.TYPE_UNCHECKED, 'The text was sent but could not be checked. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
+    [win.TYPE_NOANSWER, 'The program did not answer. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
+    [win.TYPE_NOTAKEN, 'The program did not take the text as written. The text may be in the field in part; read the field first and do not type it again until you know what is there.']];
   const stepWhy = (m) => { const hit = STEP_WHY.find(([part]) => String(m).includes(part)); return hit ? hit[1] : 'The computer reported an error for it.'; };
   const stepRange = (from, to) => (from > to ? '' : from === to ? `Step ${from}` : `Steps ${from} to ${to}`);
   const toolBatch = (a, who, call, deadline) => timed('batch', (T, track) => batchRun(a, who, call, deadline, T, track));
@@ -1221,7 +1228,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
 
   const READ_BACK = 'Read the field back with hands_elements first.';
   const UNRESOLVED = 'The last typed value is wrong and must be fixed first: select the field\'s text with hands_key ctrl+a and type again, then read it back with hands_elements. Or finish with hands_done stuck.';
-  const BATCH_ONE_TYPE = 'In hands_batch, a type step is the only step but for waits and a ctrl+a before it, and only one field. Read it back with hands_elements, then press Tab, Enter or click the next field.';
+  const BATCH_ONE_TYPE = 'In hands_batch, a type step is the only step but for waits and a ctrl+a before it, and only one field. Send the type step alone, read the field with hands_elements, then press Enter with hands_key.';
   const ONE_FIELD = 'Type one field at a time; press Tab or Enter with hands_key after reading the field back.';
   const CLICK_READ = 'Click the field, read it with hands_elements, then type.';
   const NO_FIELD = 'That is not the field that needs fixing. Select its text with hands_key ctrl+a, read it with hands_elements, then type, or finish with hands_done stuck.';
