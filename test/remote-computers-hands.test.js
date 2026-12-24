@@ -2153,7 +2153,7 @@ test('refusal words: buttons that buy, pay, send, submit or publish are refused,
     ['Send', 'send'], ['Send message', 'send'], ['Resend code', 'send'], ['Submit', 'submit'], ['SUBMIT FORM', 'submit'], ['Publish', 'publish'],
     ['Post', 'post'], ['Post reply', 'post'], ['Repost', 'post'], ['Save and post', 'post'],
     ['Post!', 'post'], ['+ Post', 'post'], ['Save & post', 'post'], ['Post to group', 'post'], ['Check out!', 'checkout'], ['Check\nout', 'checkout'], ['Check out now', 'checkout'], ['Send\u2026', 'send'], ['re-send', 'send'], ['Repay loan', 'pay'], ['Place  the order', 'place order'],
-    ['Post Tweet', 'post'], ['Post feedback', 'post'], ['Post (Ctrl+Enter)', 'post'], ['Post privately', 'post'], ['Post anything at all', 'post'], ['Place your pre-order', 'place order'], ['Pre-order', 'place order'],
+    ['Post Tweet', 'post'], ['Post 2 photos', 'post'], ['Repost 3 comments', 'post'], ['Post feedback', 'post'], ['Post (Ctrl+Enter)', 'post'], ['Post privately', 'post'], ['Post anything at all', 'post'], ['Place your pre-order', 'place order'], ['Pre-order', 'place order'],
     ['Preorder now', 'place order'], ['Place my mobile order', 'place order'], ['Order today', 'place order'], ['Check out:', 'checkout'],
   ];
   for (const [name, word] of ref) {
