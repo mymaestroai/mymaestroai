@@ -10,7 +10,7 @@ const { spawnSync } = require('child_process');
 const daily = require('../lib/lockbox/daily.js');
 const report = require('../scripts/lockbox-report.js');
 
-const SCRIPT = '/tmp/lockbox-prep/scripts/lockbox-report.js';
+const SCRIPT = path.join(__dirname, '..', 'scripts', 'lockbox-report.js');
 const TODAY = new Date(2026, 10, 15, 12); // local time in tests only
 
 function freshHub() {
@@ -77,7 +77,7 @@ function seedLogHub(hub) {
 
 test('parseArgs: defaults and every option', () => {
   const d = report.parseArgs([]);
-  assert.equal(d.hub, path.resolve('/tmp/lockbox-prep'));
+  assert.equal(d.hub, path.resolve(__dirname, '..'));
   assert.equal(d.agent, null);
   assert.equal(d.days, null);
   assert.equal(d.fromLog, false);
