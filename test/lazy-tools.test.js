@@ -113,15 +113,15 @@ test('upFront: create_task brings schedule_task along; schedule_task alone bring
   assert.ok(!up3.has('schedule_task'));
 });
 
-// ── wallet_, mail_ and TURN_TOOLS are never held ────────────────────────────
+// ── wallet_, hl_, mail_ and TURN_TOOLS are never held ────────────────────────────
 
-test('wallet_, mail_ and TURN_TOOLS never held back, whatever the turn', () => {
-  const names = ['wallet_status', 'wallet_swap', 'mail_send', 'mail_read', 'for_owner', 'ask_back',
+test('wallet_, hl_, mail_ and TURN_TOOLS never held back, whatever the turn', () => {
+  const names = ['wallet_status', 'wallet_swap', 'hl_order', 'hl_cancel', 'mail_send', 'mail_read', 'for_owner', 'ask_back',
     'voice_interrupt_reminder', 'change_setting', 'request_additional_rounds', 'job_status', 'deep_research'];
   // Over the threshold: job_status and deep_research are held; everything core/TURN_TOOLS stays visible.
   const p = LT.plan(names.map(fnBig), { texts: [], recent: [], extra: [] });
   const visibleNames = p.visible.map((t) => t.function.name);
-  for (const n of ['wallet_status', 'wallet_swap', 'mail_send', 'mail_read', 'for_owner', 'ask_back',
+  for (const n of ['wallet_status', 'wallet_swap', 'hl_order', 'hl_cancel', 'mail_send', 'mail_read', 'for_owner', 'ask_back',
     'voice_interrupt_reminder', 'change_setting', 'request_additional_rounds']) {
     assert.ok(visibleNames.includes(n), `${n} must be visible`);
   }
