@@ -306,8 +306,8 @@ test('the tool description tells the lead about the box, folders and command loc
   assert.ok(agentsLib.AGENT_PATCH_FIELDS.includes('lockbox'));
 });
 
-// ---- Claude and Codex sign-in inside the lockbox (OPT-1124): only the owner's own browser ----------------------------------------
-const CLIENTS_REC = 'OPT-1124';
+// ---- Claude and Codex sign-in inside the lockbox (OPT-1125): only the owner's own browser ----------------------------------------
+const CLIENTS_REC = 'OPT-1125';
 test('client sign-in: the record is dangerous, lead screen, not an access row the lead may confirm; the lead is told to use their own browser; nothing is written, no card', async () => {
   reset();
   const r = records.byId(CLIENTS_REC);

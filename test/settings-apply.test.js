@@ -545,7 +545,7 @@ test('agentFieldAllowed(): lockboxClients needs an admin\'s own browser session,
   assert.equal(f(body, { service: true, user: null }).ok, false, 'the hub itself');
   assert.equal(f(body, person({ ownSession: true })).ok, true, 'an admin\'s own browser session');
   // setting-record check(): the same
-  const r = records.byId('OPT-1124');
+  const r = records.byId('OPT-1125');
   assert.ok(r, 'the record exists');
   assert.equal(apply.check({ record: r, value: ['claude'], agent: 'tester', user: admin, isAdmin: true, ownSession: false, internal: proof }).ok, false);
 });

@@ -1705,7 +1705,7 @@
    "facts": "agents[].lockboxEnv; comma list or array of valid names, max 32, no repeats lib/lockbox/settings.js:10-12 (ENV_NAME_RE, ENV_MAX), cleanEnv lib/lockbox/settings.js:30-37. Applies only when the lockbox is on. No restart (read per command, not fully traced)."
   },
   {
-   "id": "OPT-1124",
+   "id": "OPT-1125",
    "kind": "setting",
    "name": "Claude and Codex sign-in inside the lockbox",
    "labels": [
