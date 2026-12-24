@@ -515,7 +515,7 @@ test('uia script: exact only switches constant text (the actionable-types check)
   assert.ok(uia.PICK_EXACT.includes('[System.Windows.Automation.Automation]::Compare($hit, $e)'));
   assert.ok(uia.PICK_EXACT.includes("if ($mmht -eq 'ControlType.Text' -or $mmht -eq 'ControlType.Image') { $mmpp = $mmwalker.GetParent($hit); if ([System.Windows.Automation.Automation]::Compare($mmpp, $e)) { $mmok = $true } }"));
   assert.strictEqual((uia.PICK_EXACT.match(/GetParent/g) || []).length, 1, 'one parent step only');
-  assert.match(uia.PICK_EXACT, /catch \{ \$mmok = \$false \}; if \(\$mmok\) \{ return @\(\$px, \$py, \$sxp, \$syp\) \} \} \}; return \$null \}$/, 'an exception rejects the candidate and the loop moves on');
+  assert.match(uia.PICK_EXACT, /catch \{ \$mmok = \$false; \$hit = \$null \}; if \(\$mmok\) \{ return @\(\$px, \$py, \$sxp, \$syp\) \}; if \(\$mmwc\.far -and \$hit -ne \$null -and \(\$x1 - \$x0\) -ge 16 -and \(\$y1 - \$y0\) -ge 16\) \{ return \$null \} \} \}; return \$null \}$/, 'an exception rejects the candidate and the loop moves on');
   // still the same rules: one line, nothing forbidden, the numbers and the filter data the only variable parts
   const full = uia.uiaScript({ exact: true, window: 'a"b$(x)`c;\n', sx: 2.4, sy: 2.4, shotWidth: 1600, shotHeight: 900, screenWidth: 3840, screenHeight: 2160, depth: 3, limit: 50, taskbar: true });
   assert.strictEqual(skeleton(full), skeleton(uia.uiaScript({ exact: true })), 'only the numbers and data differ');
@@ -710,7 +710,7 @@ test('uia script, web page: one constant line with paired brackets and quotes, t
     assert.strictEqual(skeleton(full), skeleton(s), 'no call data in it');
     psBalance(full);
   }
-  assert.match(uia.PAGE, /^\$mmseen = @\{\}; \$mmwc = @\{ n = 0 \}; \$mmkeep = \[Math\]::Min\(40, \[int\]\[Math\]::Floor\(\$mmlimit \/ 2\)\); \$mmpage = \{ param\(\$mmdoc, \$mmpf, \$mmdone\) \$mmst = \$null; try \{ .* \} catch \{ if \(\$mmst -ne \$null\) \{ Write-Output \('MMUIAPAGE ' \+ \$mmst\.n \+ ' 1'\) \} \} \}$/);
+  assert.match(uia.PAGE, /^\$mmseen = @\{\}; \$mmwc = @\{ n = 0; c = 0; w = 0; e = 0; far = \$false \}; \$mmkeep = \[Math\]::Min\(40, \[int\]\[Math\]::Floor\(\$mmlimit \/ 2\)\); \$mmpage = \{ param\(\$mmdoc, \$mmpf, \$mmdone, \$mmonly\) \$mmst = \$null; try \{ .* \} catch \{ if \(\$mmst -ne \$null\) \{ \$mmst\.more = \$true \} \}; if \(\$mmst -ne \$null -and \(\$mmdone -or \$mmst\.n -gt 0\)\) \{ .* \}$/);
   assert.doesNotMatch(uia.PAGE, /\$(mmsx|mmsy|mmshw|mmshh|mmscw|mmsch|mmclock|mmwalker|mmids|mmlimit) = /i, 'no local hides what $mmpick and the walk read');
 });
 
@@ -723,7 +723,7 @@ test('uia script, web page: the Document is part of both passes, fields first, t
   assert.ok(p.includes('@($mmcty::Button, $mmcty::SplitButton, $mmcty::Hyperlink, $mmcty::CheckBox, $mmcty::RadioButton, $mmcty::MenuItem, $mmcty::TabItem, $mmcty::ListItem, $mmcty::TreeItem, $mmcty::Slider)) {'));
   assert.ok(p.includes("NotCondition((New-Object System.Windows.Automation.PropertyCondition($mmae::NameProperty, '')))"), 'an action needs a name');
   assert.ok(p.includes('@($mmcty::Edit, $mmcty::Spinner, $mmcty::Slider, $mmcty::Hyperlink, $mmcty::Button, $mmcty::CheckBox, $mmcty::RadioButton) -notcontains $mmy'));
-  assert.ok(p.includes('if ($mmy -ne $mmcty::Document) { & $mmput $mme $false }'), 'a nested document is entered, not printed');
+  assert.ok(p.includes('if ($mmy -ne $mmcty::Document -and -not $mmwr) { & $mmput $mme $false }'), 'a nested document is entered, not printed');
 });
 
 test('uia script, web page: a value only of a field or the top document and never of a password; nothing of a value is cached', () => {
@@ -742,20 +742,24 @@ test('uia script, web page: bounded in printed and visited elements, in time and
   const p = uia.PAGE;
   assert.ok(p.includes('if ($mmwc.n -ge ($mmlimit - $mmkeep) -or $mmst.v -ge (5 * $mmlimit + 200) -or $mmclock.ElapsedMilliseconds -ge $mmend) { $mmst.more = $true; break }'));
   assert.ok(p.includes('$mmend = [Math]::Min($mmt0 + 4500, 7500)'));
-  assert.ok(p.includes('($mmclock.ElapsedMilliseconds - $mmt0) -ge 2000 -or $mmclock.ElapsedMilliseconds -ge $mmend) { break }; [MMIn]::Pause(200)'));
+  assert.ok(p.includes('if ($mmwc.e -gt 0) { $mmend = [Math]::Min($mmend, $mmwc.e) }'), 'all pages of a browser window share one end time');
+  assert.ok(p.includes('if (-not $mmdone -or $mmst.n -gt 0 -or $mmst.more -or $mmwc.c -gt 0 -or ($mmclock.ElapsedMilliseconds - $mmt0) -ge $mmwc.w -or $mmclock.ElapsedMilliseconds -ge $mmend) { break }; [MMIn]::Pause(200)'), 'only a web view in another program waits by itself, within the waiting time of its window');
   assert.ok(p.includes('if ($mmpf -and $mmclock.ElapsedMilliseconds -lt 9000) { $mmcp = & $mmpick $mme $mmr'));
   assert.ok(p.includes("Write-Output ('MMUIAPAGE ' + $mmst.n + ' ' + [int]$mmst.more)"));
-  assert.ok(loop(uia.uiaScript({})).includes('$mmdi -lt 3'), 'at most 3 documents');
+  const l = loop(uia.uiaScript({}));
+  assert.ok(l.includes('$mmds.Count -lt 8'), 'at most 8 documents');
+  assert.ok(l.includes('$mmwc.e = [Math]::Min($mmft + 4500, 7500)') && l.includes('$mmwc.w = 0; $mmft = '));
+  assert.ok(l.includes('if ($mmwc.c -gt 0 -or $mmclock.ElapsedMilliseconds -ge $mmwc.e -or ($mmclock.ElapsedMilliseconds - $mmft) -ge 3000 -or ($mmrd -ge 2 -and -not $mmany -and -not $mmag)) { break }; [MMIn]::Pause(200)'), 'one shared wait, only while no page gave a control');
 });
 
 test('uia script, web page: only for a Chrome window class or a Chrome document; the rest of the walk is as before', () => {
   const s = uia.uiaScript({}), l = loop(s);
-  assert.strictEqual(occurs(s, '& $mmpage '), 2);
+  assert.strictEqual(occurs(s, '& $mmpage '), 3);
   assert.ok(l.includes("if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try {"));
-  assert.ok(l.indexOf("StartsWith('Chrome_WidgetWin_')") < l.indexOf('& $mmpage $mmdk $mmfront $false'));
+  assert.ok(l.indexOf("StartsWith('Chrome_WidgetWin_')") < l.indexOf('& $mmpage $mmdk $mmfront $false $false'));
   assert.ok(l.indexOf("Write-Output ('MMUIAW '") < l.indexOf('$mmcn =') && l.indexOf('& $mmpage $mmdk') < l.indexOf('$mmq = New-Object'), 'the page comes first');
-  assert.ok(l.includes("PropertyCondition($mmae::FrameworkIdProperty, 'Chrome')") && l.includes('$mmae::IsOffscreenProperty, $false') && l.includes('$mmae::NativeWindowHandleProperty, [int]$mmroot.Current.NativeWindowHandle'));
-  assert.ok(l.includes("if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { $mmwc.n = $mmn; & $mmpage $mme $mmfront $true; $mmn = $mmwc.n }"));
+  assert.ok(l.includes("PropertyCondition($mmae::FrameworkIdProperty, 'Chrome')") && l.includes('$mmae::NativeWindowHandleProperty, $mmrn)') && l.includes('if ($mmrn -eq 0) { throw '));
+  assert.ok(l.includes("if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { $mmwc.n = $mmn; & $mmpage $mme $mmfront $true $false; $mmn = $mmwc.n }"));
   assert.ok(l.includes('$mmdup = $false; if ($mmseen.Count -gt 0) {') && l.includes('if (-not $mmdup -and -not $mmc.IsOffscreen'));
   // statements of the walk that must still be there, unchanged
   for (const part of [
@@ -774,8 +778,8 @@ test('uia script, web page: one limit for the window: every printed control coun
   // every place that prints a control counts it on the window's counter
   assert.strictEqual(occurs(s, "Write-Output ('MMUIA ' + "), 2, 'the page and the ordinary walk are the only printers');
   assert.ok(p.includes("Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; $mmwc.n++; if (-not $mmtop) { $mmst.n++ }"), 'the document too');
-  assert.ok(l.indexOf('$mmwc.n = 0; $mmcn') > 0 && l.indexOf('$mmwc.n = 0; $mmcn') < l.indexOf('& $mmpage $mmdk') && l.indexOf('& $mmpage $mmdk') < l.indexOf('$mmn = $mmwc.n; '), 'reset per window, then carried into the ordinary walk');
-  assert.ok(l.includes('$mmn -lt $mmlimit') && l.includes('$mmwc.n = $mmn; & $mmpage $mme $mmfront $true; $mmn = $mmwc.n'));
+  assert.ok(l.indexOf('$mmwc.n = 0; $mmwc.c = 0;') > 0 && l.indexOf('$mmwc.n = 0; $mmwc.c = 0;') < l.indexOf('& $mmpage $mmdk') && l.indexOf('& $mmpage $mmdk') < l.indexOf('$mmn = $mmwc.n; '), 'reset per window, then carried into the ordinary walk');
+  assert.ok(l.includes('$mmn -lt $mmlimit') && l.includes('$mmwc.n = $mmn; & $mmpage $mme $mmfront $true $false; $mmn = $mmwc.n'));
   // the same arithmetic: at most `limit` lines for a window, whatever the page holds
   for (const [limit, page, own] of [[10, 10, 39], [150, 400, 39], [150, 20, 200], [400, 1000, 1000], [11, 3, 3]]) {
     const keep = Math.min(40, Math.floor(limit / 2));
@@ -814,6 +818,23 @@ test('uia format: a window with a page gets one note under its title, once, with
   assert.strictEqual(lines[1], '1. Edit "Search" [cats] (10,10 100x30) click 20,20');
   assert.strictEqual(lines[2], '2. Edit "Password" (10,10 100x30) click 20,20');
   assert.strictEqual(lines[3], '3. Hyperlink "Read more" (10,10 100x30) click 20,20');
+});
+
+test('uia format: a page none of whose controls could be read says so instead of the page note; times are parsed, never shown', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 1600, screenHeight: 900 };
+  const own = 'MMUIA {"t":"Button","n":"Back","x":10,"y":10,"w":100,"h":30}\r\n';
+  const read = (marks) => { const p = uia.parseUia(`MMUIAS 1600 900\r\nMMUIAW {"t":"Web","a":true}\r\n${marks}${own}MMUIAMS 812 2100\r\nMMUIAOK\r\n`, shot); return { p, text: uia.formatElements(p, shot, (x) => String(x)).text }; };
+  for (const marks of ['MMUIAPAGE 0 0\r\n', 'MMUIAPAGE 0 1\r\n', 'MMUIAPAGE 0 0\r\nMMUIAPAGE 0 0\r\n']) {
+    const { p, text } = read(marks);
+    assert.strictEqual(occurs(text, uia.PAGE_EMPTY), 1, marks);
+    assert.ok(!text.includes(uia.PAGE_NOTE) && !text.includes(uia.PAGE_MORE), marks);
+    assert.match(text, /could be read.*Read the window again/);
+    assert.match(text, /1\. Button "Back"/);
+    assert.deepStrictEqual(p.ms, { page: 812, all: 2100 });
+    assert.doesNotMatch(text, /812|2100|MMUIAMS/);
+  }
+  const found = read('MMUIAPAGE 0 0\r\nMMUIAPAGE 4 0\r\n').text;   // the ordinary walk still reached the page
+  assert.ok(found.includes(uia.PAGE_NOTE) && !found.includes(uia.PAGE_EMPTY));
 });
 
 test('tool texts: elements and hands_elements say that depth does not apply to web pages', () => {

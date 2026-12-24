@@ -917,7 +917,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (exact) internal.focus = parsed.focus;   // the focused control's full text goes to the hands helper's own code only, never into the agent's text
     const r = uia.formatElements(parsed, s, clean);
     if (exact) internal.list = r.list;   // the controls really shown, with their real names: the hands helper uses them instead of reading the text back
-    log(`elements (look) on ${pc.name} for ${who}: ${r.count} elements`);
+    log(`elements (look) on ${pc.name} for ${who}: ${r.count} elements${parsed.ms ? ` (pages ${parsed.ms.page} ms, walk ${parsed.ms.all} ms)` : ''}`);
     return new Rich([{ type: 'text', text: r.text }]);
   }
 
@@ -1257,6 +1257,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   const BATCH_ONE_TYPE = 'In hands_batch, a type step is the only step but for waits and a ctrl+a before it, and only one field. Send the type step alone, read the field with hands_elements, then press Enter with hands_key.';
   const ONE_FIELD = 'Type one field at a time; press Tab or Enter with hands_key after reading the field back.';
   const CLICK_READ = 'Click the field, read it with hands_elements, then type.';
+  const NO_PASSWORD = 'Password fields are never typed into. Do not try again: go on without it, or finish with hands_done stuck.';
   const NO_FIELD = 'That is not the field that needs fixing. Select its text with hands_key ctrl+a, read it with hands_elements, then type, or finish with hands_done stuck.';
   const normNl = (s) => String(s).replace(/\r\n?/g, '\n');
   // Before typing: the last hands_elements read is fresh (after the last action) and its focus entry is a readable field with an id. -> the record of the typing, or a refusal.
@@ -1264,6 +1265,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   function typeTarget(run, text, fail, replace = false) {
     if (typeof text === 'string' && /[\t\n\r]/.test(text)) throw fail(ONE_FIELD, ' (refused)');
     const f = run.focus;
+    if (run.elShot && run.elAt === run.acts && f && typeof f === 'object' && f.p === true) throw fail(NO_PASSWORD, ' (refused)');
     if (!run.elShot || run.elAt !== run.acts || !f || typeof f !== 'object' || f.p === true || typeof f.v !== 'string' || typeof f.id !== 'string' || !f.id) throw fail(CLICK_READ, ' (refused)');
     if (run.unresolved && run.pending && !sameField(f, run.pending)) throw fail(NO_FIELD, ' (refused)');
     if (run.unresolved && run.pending && normNl(text) !== run.pending.typed) throw fail('Retype the original field text or finish unverified.', ' (refused)');
@@ -1334,6 +1336,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (!clicked && !run.unresolved) throw fail(CLICK_READ, ' (refused)');
     if (clicked && (!clicked.id || !clicked.wh)) throw fail(CLICK_READ, ' (refused)');
     if (!(await freshElements(run))) throw fail(CLICK_READ, ' (refused)');
+    if (run.focus && typeof run.focus === 'object' && run.focus.p === true) throw fail(NO_PASSWORD, ' (refused)');   // the click still counts, so a second try reads again and gets the same words
     if (clicked) {
       const f = run.focus;
       if (!f || typeof f !== 'object' || f.id !== clicked.id || f.wh !== clicked.wh) {

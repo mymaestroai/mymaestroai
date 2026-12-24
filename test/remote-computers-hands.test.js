@@ -1180,8 +1180,11 @@ test('typing: refused without a fresh read of a readable field with an id, and r
   await t.do();
   const ONE = 'Type one field at a time; press Tab or Enter with hands_key after reading the field back.';
   const READ = 'Click the field, read it with hands_elements, then type.';
+  const PW = 'Password fields are never typed into. Do not try again: go on without it, or finish with hands_done stuck.';
   for (const k of ['tab', 'nl', 'cr', 'enter', 'batchTab']) { assert.strictEqual(out[k].isError, true, k); assert.strictEqual(t.text(out[k]), ONE, k); }
-  for (const k of ['noRead', 'stale', 'staleBatch', 'pw', 'noId', 'noValue', 'noFocus']) { assert.strictEqual(out[k].isError, true, k); assert.strictEqual(t.text(out[k]), READ, k); }
+  for (const k of ['noRead', 'stale', 'staleBatch', 'noId', 'noValue', 'noFocus']) { assert.strictEqual(out[k].isError, true, k); assert.strictEqual(t.text(out[k]), READ, k); }
+  assert.strictEqual(out.pw.isError, true, 'pw');
+  assert.strictEqual(t.text(out.pw), PW, 'pw');
   assert.strictEqual(t.runs().length, 2, 'only the click and the key reached the computer: nothing was typed');
 });
 
@@ -2135,12 +2138,46 @@ test('web page: a password field with the focus cannot be typed into and its val
     seen.push(t.text(await call('hands_click', { element: 'Password' })));
     t.screen.focus = { n: 'Password', t: 'Edit', id: '42.1234.4.10', wh: '5005', v: SECRET, p: true };
     typed = await call('hands_type', { text: 'abc' });
-    seen.push(t.text(typed), t.text(await call('hands_elements')));
+    const again = await call('hands_type', { text: 'abc' });
+    assert.match(t.text(again), /Password fields are never typed into/, 'a second try gets the same words');
+    seen.push(t.text(typed), t.text(again), t.text(await call('hands_elements')));
     await call('hands_done', { status: 'failed', summary: 'no' });
   };
   const r = await t.do();
-  refusedAll(t, [typed]);
+  assert.strictEqual(typed.isError, true, t.text(typed));
+  assert.match(t.text(typed), /Password fields are never typed into/);
+  assert.doesNotMatch(t.text(typed), /read it with hands_elements/);
   assert.strictEqual(t.runs().length, 1, 'only the click');
+  assert.ok(!JSON.stringify([seen, r.actions, r.summary, t.logs]).includes(SECRET));
+});
+
+test('web page: a password field is refused with the same words after an explicit read, and another field still works afterwards', async () => {
+  const t = pageSetup();
+  const SECRET = 'hunter2secret';
+  const seen = [];
+  let pw, pwText;
+  t.screen.onSend = (cmds) => { if (cmds.includes("$mmfi -cne '42.1234.4.7'")) t.screen.focus = search('Ada Lovelace'); };
+  t.script = async (call) => {
+    seen.push(t.text(await call('hands_elements')));
+    seen.push(t.text(await call('hands_click', { element: 'Password' })));
+    t.screen.focus = { n: 'Password', t: 'Edit', id: '42.1234.4.10', wh: '5005', v: SECRET, p: true };
+    seen.push(t.text(await call('hands_elements')));
+    pw = await call('hands_type', { text: 'abc' });
+    pwText = t.text(pw);
+    seen.push(pwText);
+    seen.push(t.text(await call('hands_click', { element: 'Search Wikipedia' })));
+    t.screen.focus = search('');
+    const other = await call('hands_type', { text: 'Ada Lovelace' });
+    seen.push(t.text(other));
+    assert.notStrictEqual(other.isError, true, t.text(other));
+    assert.match(t.text(other), /Typed text confirmed\./, t.text(other));
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do();
+  assert.strictEqual(pw.isError, true, pwText);
+  assert.match(pwText, /Password fields are never typed into/);
+  assert.doesNotMatch(pwText, /read it with hands_elements/);
+  assert.strictEqual(t.runs().length, 3, 'the click on Password, the click on Search Wikipedia and the typing; nothing was typed into the password field');
   assert.ok(!JSON.stringify([seen, r.actions, r.summary, t.logs]).includes(SECRET));
 });
 
