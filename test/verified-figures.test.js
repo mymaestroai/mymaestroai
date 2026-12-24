@@ -24,6 +24,8 @@ fs.writeFileSync(path.join(ISO.data, 'agents.json'), JSON.stringify(AGENTS, null
 const L = (p) => require(path.join(ISO.lib, p));
 const vf = L('verified-figures');
 const sdkChat = L('sdk-chat');
+// No request leaves this test: the tool handlers read pages through this stand-in.
+vf.setFetchPageForTest(async (url) => ({ url, finalUrl: url, markdown: 'The elective deferral limit is $24,500 for 2026.', via: 'fetch' }));
 
 const pad = (x) => String(x).padStart(2, '0');
 const dayOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -121,7 +123,7 @@ test('conflict: a different value without update is flagged, both values reporte
 test('refusals: official source only, https, dates, keys, values, units; nothing is written', () => {
   const f = newFile();
   const refuse = (over, re, by = 'helper-a') => { assert.throws(() => vf.record(base(over), by), re, JSON.stringify(over)); };
-  const SRC = /official government source/;
+  const SRC = /needs an official source/;
   refuse({ source: 'https://www.example.com/irs' }, SRC);
   refuse({ source: 'https://irs.gov.evil.com/x' }, SRC);
   refuse({ source: 'https://notgov.com/' }, SRC);
@@ -130,7 +132,7 @@ test('refusals: official source only, https, dates, keys, values, units; nothing
   refuse({ source: 'https://user@evil.com/' }, SRC);
   refuse({ source: 'not a link' }, SRC);
   refuse({ source: '' }, SRC);
-  assert.match(vf.recordText(base({ source: 'https://www.example.com/' }), 'helper-a'), /A figure needs an official government source \(https, \.gov or a state site\)\./);
+  assert.match(vf.recordText(base({ source: 'https://www.example.com/' }), 'helper-a'), /A figure needs an official source: an https page on a government site, or on a site the owner added under Settings \(More official sites\)\./);
   refuse({ checkedOn: dayOf(new Date(Date.now() + 3 * 86400000)) }, /future/);
   refuse({ checkedOn: ago(401 + 1) }, /400 days/);
   refuse({ checkedOn: '2026-13-40' }, /YYYY-MM-DD/);
@@ -156,7 +158,7 @@ test('refusals: official source only, https, dates, keys, values, units; nothing
 });
 
 test('source: only official government hosts are accepted (no blanket .us, no look-alikes, no punycode, no credentials)', () => {
-  const SRC = /official government source/;
+  const SRC = /needs an official source/;
   for (const bad of [
     'https://zoom.us/x', 'https://evil.us/x', 'https://ca.us/x',
     'https://gov.evil.com/x', 'https://irs.gov.evil.com/x', 'https://irs.gov./x',
@@ -173,7 +175,7 @@ test('source: only official government hosts are accepted (no blanket .us, no lo
     'https://www.canada.ca/x', 'https://www.cra-arc.gc.ca/x',
   ]) assert.doesNotThrow(() => vf.officialSource(ok), ok);
   const f = newFile();
-  assert.match(vf.recordText(base({ source: 'https://zoom.us/2026' }), 'helper-a'), /A figure needs an official government source \(https, \.gov or a state site\)\./);
+  assert.match(vf.recordText(base({ source: 'https://zoom.us/2026' }), 'helper-a'), /A figure needs an official source: an https page on a government site/);
   assert.ok(!fs.existsSync(f), 'a refused source writes nothing');
 });
 
@@ -272,29 +274,29 @@ test('conflict: a value that becomes current is dropped from conflicts, the othe
   assert.deepStrictEqual(vf.record(base({ value: 25000 }), 'helper-a').figure.conflicts.map((c) => c.value), [27000], 'the refresh keeps the other reported value');
 });
 
-test('checkedBy comes from the trusted caller, never from the arguments', () => {
+test('checkedBy comes from the trusted caller, never from the arguments', async () => {
   newFile();
   const r = vf.record({ ...base(), checkedBy: 'someone-else', checked_by: 'x' }, 'helper-a');
   assert.strictEqual(r.figure.checkedBy, 'helper-a');
   const deps = { agents: AGENTS, adminIds: new Set() };
-  assert.match(vf.runRecord('helper-a', { ...base({ key: 'k9' }), checkedBy: 'forged' }, deps), /Added/);
+  assert.match(await vf.runRecord('helper-a', { ...base({ key: 'k9' }), checkedBy: 'forged' }, deps), /Added/);
   assert.strictEqual(vf.lookup({ key: 'k9' })[0].checkedBy, 'helper-a');
   // a temporary worker counts as its parent
-  assert.match(vf.runRecord('tw-1', base({ key: 'k8' }), { ...deps, parentOf: (x) => (x === 'tw-1' ? 'helper-b' : undefined) }), /Added/);
+  assert.match(await vf.runRecord('tw-1', base({ key: 'k8' }), { ...deps, parentOf: (x) => (x === 'tw-1' ? 'helper-b' : undefined) }), /Added/);
   assert.strictEqual(vf.lookup({ key: 'k8' })[0].checkedBy, 'helper-b');
 });
 
-test('member isolation: the handlers refuse a member-owned agent, an unknown name and a check agent (fails closed)', () => {
+test('member isolation: the handlers refuse a member-owned agent, an unknown name and a check agent (fails closed)', async () => {
   const f = newFile();
   const deps = { agents: AGENTS, adminIds: new Set() };
-  assert.strictEqual(vf.runRecord('sam-helper', base(), deps), vf.ADMIN_ONLY);
+  assert.strictEqual(await vf.runRecord('sam-helper', base(), deps), vf.ADMIN_ONLY);
   assert.strictEqual(vf.runLookup('sam-helper', {}, deps), vf.ADMIN_ONLY);
-  assert.strictEqual(vf.runRecord('nobody', base(), deps), vf.ADMIN_ONLY);
-  assert.strictEqual(vf.runRecord('tw-m', base(), { ...deps, parentOf: (x) => (x === 'tw-m' ? 'sam-helper' : undefined) }), vf.ADMIN_ONLY, "a member's temporary worker");
-  assert.strictEqual(vf.runRecord('tw-check', base(), { ...deps, parentOf: () => null }), vf.ADMIN_ONLY, 'a check agent');
-  assert.strictEqual(vf.runRecord('helper-a', base(), { ...deps, parentOf: () => { throw new Error('boom'); } }), vf.ADMIN_ONLY);
+  assert.strictEqual(await vf.runRecord('nobody', base(), deps), vf.ADMIN_ONLY);
+  assert.strictEqual(await vf.runRecord('tw-m', base(), { ...deps, parentOf: (x) => (x === 'tw-m' ? 'sam-helper' : undefined) }), vf.ADMIN_ONLY, "a member's temporary worker");
+  assert.strictEqual(await vf.runRecord('tw-check', base(), { ...deps, parentOf: () => null }), vf.ADMIN_ONLY, 'a check agent');
+  assert.strictEqual(await vf.runRecord('helper-a', base(), { ...deps, parentOf: () => { throw new Error('boom'); } }), vf.ADMIN_ONLY);
   assert.ok(!fs.existsSync(f));
-  assert.match(vf.runRecord('sam-helper', base(), { ...deps, adminIds: new Set(['u-sam']) }), /Added/, "an admin's own agent (owner is an admin) is admin-side");
+  assert.match(await vf.runRecord('sam-helper', base(), { ...deps, adminIds: new Set(['u-sam']) }), /Added/, "an admin's own agent (owner is an admin) is admin-side");
 });
 
 function listed(names, n) { return names.includes(n); }
@@ -309,8 +311,8 @@ test('three paths: admin-side agents get both tools; a member-owned agent gets n
   const memberMcp = (await sdkChat.__moduleTurn.buildHubMcpServer('sam-helper', fakeRes(), fakeSdk, {})).tools;
   for (const t of TOOLS) { assert.ok(listed(adminMcp.map((x) => x.name), t), `mcp admin ${t}`); assert.ok(!listed(memberMcp.map((x) => x.name), t), `mcp member ${t}`); }
   const rec = adminMcp.find((x) => x.name === 'figure_record'), look = adminMcp.find((x) => x.name === 'figure_lookup');
-  assert.strictEqual(look.description, 'Look up a verified figure (tax limits, rates, thresholds) by key, year, jurisdiction or words');
-  assert.strictEqual(rec.description, 'Add or update a verified figure with its official source link and the date you checked it; a different value for the same key, year and place is flagged as a conflict unless update is true');
+  assert.strictEqual(look.description, 'Look up a verified figure (limits, rates, thresholds, statutes, benefit amounts, drug label and clinical score values) by key, year, jurisdiction, kind or words');
+  assert.strictEqual(rec.description, 'Add or update a verified figure. Your Maestro opens the official page at source itself and checks that your quote is on it and contains the figure; then the figure is stored as fetched, with the date and those words. A page it cannot read is stored as agent-entered. A different value for the same key, year and place is flagged as a conflict unless update is true');
   const out = await rec.handler({ ...base({ key: 'mcp-k' }), checkedBy: 'forged' });
   assert.match(out.content[0].text, /Added mcp-k/);
   assert.strictEqual(vf.lookup({ key: 'mcp-k' })[0].checkedBy, 'helper-a');

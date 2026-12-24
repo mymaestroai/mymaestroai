@@ -5272,6 +5272,8 @@
       {
         const wsc = (data && data.webSearch) || {};
         const wfc = (data && data.webFetch) || {};
+        // Shown while no list is saved; the same as DEFAULT_SITES in lib/verified-figures.js (a test compares them).
+        const DEFAULT_OFFICIAL_SITES = ['floridarevenue.com'];
         const keys = wsc.keys || {};
         const selWs = (id, opts, cur) => `<select id="${id}" style="padding:4px;min-width:0;max-width:100%">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         const keyRow = (id, label, note) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="password" id="st-ws-key-${id}" placeholder="${keys[id] ? esc(keys[id]) : 'Not set'}" style="width:260px" autocomplete="off"> <span class="st-hint" style="margin:0 0 0 8px">${note}</span></div><div class="pg-slot st-pg" data-pg-id="${id}" style="margin:2px 0 8px 158px">${window.hubProviderGuide ? hubProviderGuide.html(id) : ''}</div>`;   // brave, serper, tavily: the shared guide under the row
@@ -5289,6 +5291,8 @@
         <div class="st-row"><label style="flex-basis:150px">Private addresses</label>${selWs('st-wf-private', [['admin', 'admin-side agents may fetch them (default)'], ['none', 'nobody'], ['all', 'every agent']], wfc.allowPrivate || 'admin')}</div>
         <div class="st-row"><label style="flex-basis:150px" for="st-wf-render">Browser rendering</label>${selWs('st-wf-render', [['auto', 'auto (when the plain fetch is empty)'], ['off', 'off'], ['always', 'always']], wfc.render || 'auto')}</div>
         <div class="st-row"><label style="flex-basis:150px">Jina Reader</label><label style="flex:1;min-width:0;display:flex;gap:6px;align-items:center;text-align:left;cursor:pointer"><input type="checkbox" id="st-wf-jina" ${wfc.jina ? 'checked' : ''}> Fallback reader (sends the URL to r.jina.ai)</label></div>
+        <div class="st-row" style="flex-wrap:wrap;row-gap:6px"><label style="flex-basis:150px" for="st-wf-sites">More official sites</label><input type="text" id="st-wf-sites" value="${esc((data && data.verifiedFigures && Array.isArray(data.verifiedFigures.sites) ? data.verifiedFigures.sites : DEFAULT_OFFICIAL_SITES).join(', '))}" style="flex:1 1 180px;min-width:0"></div>
+        <div class="st-hint" style="margin-left:158px">Figures your agents check must come from an official page. Government sites always count (.gov, .mil, state and national government addresses). Add others here, separated by commas.</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="saveWebSearch()">Save web settings</button><span id="st-ws-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div id="st-ws-status" class="st-hint" style="margin-left:158px"></div>
         <div class="st-row"><label style="flex-basis:150px">Try a search</label><input type="text" id="st-ws-try" placeholder="query" style="flex:1" onkeydown="if(event.key==='Enter')tryWebSearch()"> ${selWs('st-ws-try-backend', [['', 'chain'], ['brave', 'brave'], ['perplexity', 'perplexity'], ['serper', 'serper'], ['tavily', 'tavily'], ['searxng', 'searxng'], ['duckduckgo', 'duckduckgo']], '')}<button class="st-test-btn" onclick="tryWebSearch()">Search</button></div>
@@ -6504,15 +6508,17 @@ document.addEventListener('click', csHealthButtonClick);
       }
     }
     async function saveWebSearch(opts = {}) {
-      const saved = dialogGuard.savePoint(['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina'].map(id => document.getElementById(id)));
+      const saved = dialogGuard.savePoint(['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina', 'st-wf-sites'].map(id => document.getElementById(id)));
       const state = document.getElementById('st-ws-state');
       const keys = {}, sent = {};   // sent: each key field as it was when Save was pressed
       for (const k of ['brave', 'serper', 'tavily']) { const v = (document.getElementById(`st-ws-key-${k}`) || {}).value || ''; if (v.trim()) { keys[k] = v.trim(); sent[k] = v; } }
+      const sites = document.getElementById('st-wf-sites');   // no field: nothing sent, so the saved list stays
       const body = {
         order: (document.getElementById('st-ws-order').value || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
         keys,
         searxng: { url: document.getElementById('st-ws-searxng').value || '' },
         fetch: { allowPrivate: document.getElementById('st-wf-private').value, render: document.getElementById('st-wf-render').value, jina: document.getElementById('st-wf-jina').checked },
+        officialSites: sites ? (sites.value || '').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean) : undefined,
       };
       try {
         const r = await (await stSaveFetch('/api/websearch/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) })).json();
@@ -8823,7 +8829,7 @@ document.addEventListener('click', csHealthButtonClick);
     // The main Save also runs each section of this dialog that has its own Save button, when that section's fields changed
     // (one at a time: several post to /api/settings). A section that did not change sends nothing.
     const ST_SECTION_SAVES = [
-      { label: 'Web search and fetch', fields: () => ['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina'].map(id => document.getElementById(id)), save: (o) => saveWebSearch(o) },
+      { label: 'Web search and fetch', fields: () => ['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina', 'st-wf-sites'].map(id => document.getElementById(id)), save: (o) => saveWebSearch(o) },
       { label: 'Auto model classifier', fields: () => ['st-cl-backend', 'st-cl-provider', 'st-cl-model', 'st-cl-think', 'st-cl-floor', 'st-cl-keep', 'st-cl-shadow'].map(id => document.getElementById(id)), save: (o) => saveClassifier(o) },
       { label: 'Member defaults', fields: () => ['st-mp-web', 'st-mp-read_outside', 'st-mp-write_outside', 'st-mp-send'].map(id => document.getElementById(id)), save: (o) => saveMemberPolicy(o) },
       { label: 'Sandbox defaults', fields: () => ['st-sb-member', 'st-sb-admin', 'st-tools-default'].map(id => document.getElementById(id)), save: (o) => saveSandboxDefaults(o) },

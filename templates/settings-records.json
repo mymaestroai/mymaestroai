@@ -14899,6 +14899,41 @@
    "facts": "lib/web-fetch.js:11 off by default because it sends the URL off the machine; lib/web-fetch.js:316, 345 used only after a failure or empty page and never for private or local addresses; settings.webFetch.jina"
   },
   {
+   "id": "OPT-1124",
+   "kind": "setting",
+   "name": "More official sites",
+   "labels": [
+    "More official sites"
+   ],
+   "what": "Figures your agents check, such as tax rates and limits, must come from an official page. Government sites always count. This adds other sites that count as official too.",
+   "when": "Add a site when a state tax department or health body you rely on is not on a government address.",
+   "risk": "Your agents will treat pages on a site you add as official. Add only sites you know are run by that body.",
+   "def": "Default: floridarevenue.com (Florida's tax department). We recommend leaving it unless you need another site.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "official sites",
+    "official pages",
+    "verified figures",
+    "figure sources",
+    "trusted sites",
+    "tax department",
+    "floridarevenue.com"
+   ],
+   "scope": "install",
+   "home": "Settings > Tools and connections",
+   "storedAs": "settings.verifiedFigures.sites",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-wf-sites"
+    }
+   ],
+   "facts": "lib/verified-figures.js DEFAULT_SITES and cleanSites; a missing list means the default, an empty list means government sites only; saved with Web search and fetch through POST /api/websearch/config (officialSites); settings.verifiedFigures.sites"
+  },
+  {
    "id": "OPT-0492",
    "kind": "indicator",
    "name": "Search status",
