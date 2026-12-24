@@ -15,8 +15,13 @@
 // when equal).
 // Node fields (JSON): type, name, value, x, y, w, h (missing ones are the parent's), handle, className, framework, password, offscreen, focused, enabled, z,
 // children, tag (a label for the checks) and the FAULTS nextSiblingThrows, nextSiblingNull, firstChildThrows, offscreenReads, handleThrows (counts) and
-// childrenAfterMs (the children exist only that long after the first look at them).
+// childrenAfterMs (the children exist only that long after the first look at them), classThrows, nameThrows, typeThrows (counts of failing reads of that
+// property), ridThrows (GetRuntimeId always throws). Scenario fields (beside fg and root): focusNull (the first n FocusedElement reads give null), focusFirst
+// (the tag of the node the first FocusedElement read gives; later reads give the node with focused:true). MMIn.Key(vk, ext) is recorded and printed as
+// `SIMKEYS 13:0,13:2`. An item of simBatch with `key: { keys, confirmed }` runs the real win.keyScript text (from `$mmkt = ''` on) instead of the uia script;
+// splitOutput gives its `keys` (an array of 'vk:ext').
 const uia = require('../../modules/remote-computers/lib/uia');
+const win = require('../../modules/remote-computers/lib/windows');
 
 const SIM_CS = String.raw`
 using System;
@@ -48,8 +53,22 @@ public class MMNode {
   public double X, Y, W, H; public int Handle, Z;
   public bool Password, Offscreen, Focused, Enabled = true;
   public MMNode Parent; public List<MMNode> Children = new List<MMNode>();
-  public int NextThrows, NextNull, FirstThrows, OffReads, HandleThrows, ChildrenAfterMs;
+  public int NextThrows, NextNull, FirstThrows, OffReads, HandleThrows, ChildrenAfterMs, ClassThrows, NameThrows, TypeThrows;
+  public bool RidThrows;
   Stopwatch sw; static List<MMNode> none = new List<MMNode>();
+  public string ReadClass() {
+    MMSim.Count("readClass");
+    if (ClassThrows > 0) { ClassThrows--; MMSim.Count("injectedThrow"); throw new System.Windows.Automation.ElementNotAvailableException("simulated: the class name cannot be read"); }
+    return ClassName;
+  }
+  public string ReadName() {
+    if (NameThrows > 0) { NameThrows--; MMSim.Count("injectedThrow"); throw new System.Windows.Automation.ElementNotAvailableException("simulated: the name cannot be read"); }
+    return Name;
+  }
+  public System.Windows.Automation.ControlType ReadType() {
+    if (TypeThrows > 0) { TypeThrows--; MMSim.Count("injectedThrow"); throw new System.Windows.Automation.ElementNotAvailableException("simulated: the control type cannot be read"); }
+    return Type;
+  }
   public List<MMNode> Kids() {
     if (ChildrenAfterMs > 0) { if (sw == null) sw = Stopwatch.StartNew(); if (sw.ElapsedMilliseconds < ChildrenAfterMs) return none; }
     return Children;
@@ -65,6 +84,7 @@ public class MMNode {
 
 public static class MMSim {
   public static MMNode Root; public static MMNode Focus; public static int Fg; public static int NextId;
+  public static int FocusNull; public static string FocusFirst; public static List<string> KeyLog = new List<string>();
   public static SortedDictionary<string, long> Counts = new SortedDictionary<string, long>();
   public static void Count(string k) { long v; Counts.TryGetValue(k, out v); Counts[k] = v + 1; }
   public static void Add(string k, long n) { long v; Counts.TryGetValue(k, out v); Counts[k] = v + n; }
@@ -90,6 +110,7 @@ public static class MMSim {
     n.Password = B(e, "password", false); n.Offscreen = B(e, "offscreen", false); n.Focused = B(e, "focused", false); n.Enabled = B(e, "enabled", true);
     n.NextThrows = (int)D(e, "nextSiblingThrows", 0); n.NextNull = (int)D(e, "nextSiblingNull", 0); n.FirstThrows = (int)D(e, "firstChildThrows", 0);
     n.OffReads = (int)D(e, "offscreenReads", 0); n.HandleThrows = (int)D(e, "handleThrows", 0); n.ChildrenAfterMs = (int)D(e, "childrenAfterMs", 0);
+    n.ClassThrows = (int)D(e, "classThrows", 0); n.NameThrows = (int)D(e, "nameThrows", 0); n.TypeThrows = (int)D(e, "typeThrows", 0); n.RidThrows = B(e, "ridThrows", false);
     if (n.Focused && Focus == null) Focus = n;
     JsonElement kids;
     if (e.TryGetProperty("children", out kids) && kids.ValueKind == JsonValueKind.Array) foreach (JsonElement k in kids.EnumerateArray()) n.Children.Add(Build(k, n));
@@ -97,8 +118,11 @@ public static class MMSim {
   }
   // The scenario: { "fg": <handle of the window in front>, "root": <the desktop element with its tree> }
   public static void Load(string json) {
-    Counts.Clear(); NextId = 0; Focus = null;
-    using (JsonDocument d = JsonDocument.Parse(json)) { Fg = (int)D(d.RootElement, "fg", 0); Root = Build(d.RootElement.GetProperty("root"), null); }
+    Counts.Clear(); NextId = 0; Focus = null; KeyLog.Clear();
+    using (JsonDocument d = JsonDocument.Parse(json)) {
+      Fg = (int)D(d.RootElement, "fg", 0); FocusNull = (int)D(d.RootElement, "focusNull", 0); FocusFirst = S(d.RootElement, "focusFirst", null);
+      Root = Build(d.RootElement.GetProperty("root"), null);
+    }
   }
   static MMNode FindBy(MMNode n, Func<MMNode, bool> f) { if (f(n)) return n; foreach (MMNode k in n.Children) { MMNode r = FindBy(k, f); if (r != null) return r; } return null; }
   public static MMNode ByHandle(int h) { return h == 0 ? null : FindBy(Root, delegate(MMNode n) { return n.Handle == h; }); }
@@ -113,6 +137,7 @@ public class MMIn {
   }
   public static void Pause(int ms) { MMSim.Count("pause"); MMSim.Add("pauseMs", ms); Thread.Sleep(ms); }
   public static void Aware() { }
+  public static void Key(int vk, int ext) { MMSim.Count("key"); MMSim.KeyLog.Add(vk + ":" + ext); }
 }
 [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] public struct MMRect { public int L; public int T; public int R; public int B; }
 public class MMUia {
@@ -223,8 +248,8 @@ namespace System.Windows.Automation {
     MMNode n; Snap s;
     internal AutomationElementInformation(MMNode n, Snap s) { this.n = n; this.s = s; }
     void Need(string p) { if (!s.Has.Contains(p)) throw new InvalidOperationException("The property " + p + " was not requested in the cache"); }
-    public string Name { get { if (s != null) { Need("Name"); return s.Name; } return n.Name; } }
-    public ControlType ControlType { get { if (s != null) { Need("ControlType"); return s.Type; } return n.Type; } }
+    public string Name { get { if (s != null) { Need("Name"); return s.Name; } return n.ReadName(); } }
+    public ControlType ControlType { get { if (s != null) { Need("ControlType"); return s.Type; } return n.ReadType(); } }
     public Rect BoundingRectangle { get { if (s != null) { Need("BoundingRectangle"); return s.Rect; } return n.GetRect(); } }
     public bool IsEnabled { get { if (s != null) { Need("IsEnabled"); return s.Enabled; } return n.Enabled; } }
     public bool HasKeyboardFocus { get { if (s != null) { Need("HasKeyboardFocus"); return s.Focus; } return n.Focused; } }
@@ -232,7 +257,7 @@ namespace System.Windows.Automation {
     public bool IsOffscreen { get { if (s != null) { Need("IsOffscreen"); return s.Offscreen; } return n.ReadOffscreen(); } }
     public int NativeWindowHandle { get { if (s != null) { Need("NativeWindowHandle"); return s.Handle; } return n.ReadHandle(); } }
     public string FrameworkId { get { if (s != null) { Need("FrameworkId"); return s.Framework; } return n.Framework; } }
-    public string ClassName { get { if (s != null) { Need("ClassName"); return s.ClassName; } return n.ClassName; } }
+    public string ClassName { get { if (s != null) { Need("ClassName"); return s.ClassName; } return n.ReadClass(); } }
   }
 
   public class ValuePatternInformation { public string Value; public bool IsReadOnly; }
@@ -258,7 +283,11 @@ namespace System.Windows.Automation {
     public static readonly AutomationProperty FrameworkIdProperty = new AutomationProperty("FrameworkId");
     public static readonly AutomationProperty ClassNameProperty = new AutomationProperty("ClassName");
     public static AutomationElement RootElement { get { MMSim.Count("rootElement"); return new AutomationElement(MMSim.Root, null); } }
-    public static AutomationElement FocusedElement { get { MMSim.Count("focusedElement"); if (MMSim.Focus == null) throw new ElementNotAvailableException("no focus"); return new AutomationElement(MMSim.Focus, null); } }
+    public static AutomationElement FocusedElement { get {
+      MMSim.Count("focusedElement");
+      if (MMSim.FocusNull > 0) { MMSim.FocusNull--; return null; }
+      if (MMSim.FocusFirst != null) { string t = MMSim.FocusFirst; MMSim.FocusFirst = null; AutomationElement f = MMSim.ByTag(t); if (f != null) return f; }
+      if (MMSim.Focus == null) throw new ElementNotAvailableException("no focus"); return new AutomationElement(MMSim.Focus, null); } }
     public static AutomationElement FromHandle(IntPtr h) {
       MMSim.Count("fromHandle"); MMNode n = MMSim.ByHandle((int)h.ToInt64());
       if (n == null) throw new ElementNotAvailableException("no window with that handle"); return new AutomationElement(n, null);
@@ -275,7 +304,7 @@ namespace System.Windows.Automation {
     }
     public AutomationElementInformation Current { get { MMSim.Count("current"); return new AutomationElementInformation(N, null); } }
     public AutomationElementInformation Cached { get { MMSim.Count("cached"); if (S == null) throw new InvalidOperationException("The element was not retrieved with a cache request"); return new AutomationElementInformation(N, S); } }
-    public int[] GetRuntimeId() { MMSim.Count("getRuntimeId"); return new int[] { 42, N.Id }; }
+    public int[] GetRuntimeId() { MMSim.Count("getRuntimeId"); if (N.RidThrows) { MMSim.Count("injectedThrow"); throw new ElementNotAvailableException("simulated: the runtime id cannot be read"); } return new int[] { 42, N.Id }; }
     public AutomationElement GetUpdatedCache(CacheRequest r) { MMSim.Count("getUpdatedCache"); return new AutomationElement(N, Snap.Make(N, r)); }
     public bool TryGetCurrentPattern(AutomationPattern p, out object o) {
       MMSim.Count("tryPattern"); o = null;
@@ -448,22 +477,33 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 // ---- the PowerShell text ---------------------------------------------------------------------------------------------------------------------------------
 
 const ps = (s) => String(s);
-function realScript({ depth = 4, limit = 60, exact = true } = {}) {
-  const full = uia.uiaScript({ depth, limit, exact });
+function realScript({ depth = 4, limit = 60, exact = true, window: filter } = {}) {
+  const full = uia.uiaScript({ depth, limit, exact, ...(filter === undefined ? {} : { window: filter }) });
   const i = full.indexOf('$mmdepth = ');
   if (i < 0 || full.indexOf('$mmcut = {', i) < 0) throw new Error('uia-sim: the script has no $mmdepth / $mmcut statement any more');
+  return full.slice(i);
+}
+
+// The real text of win.keyScript({ keys, check: { confirmed } }) from the statement `$mmkt = ''` on (without the C# helper and the assembly loading before it).
+function realKeyScript({ keys = 'enter', confirmed } = {}) {
+  const full = win.keyScript({ keys, check: { confirmed } });
+  const i = full.indexOf("$mmkt = ''; $mmkn = ''; $mmki = ''");
+  if (i < 0) throw new Error("uia-sim: the key script has no `$mmkt = ''` statement any more");
   return full.slice(i);
 }
 
 function section(name, sc, opts) {
   const json = JSON.stringify(sc.root ? sc : { fg: 500, root: sc });
   if (/'@/.test(json)) throw new Error('uia-sim: a scenario text must not contain the end of a here-string');
+  const body = opts && opts.key ? realKeyScript(opts.key) : realScript(opts);
+  if (/'@/.test(body)) throw new Error('uia-sim: a script text must not contain the end of a here-string');
   return [
     `Write-Output 'SIMBEGIN ${name}'`,
     `$simjson = @'\n${json}\n'@`,
     '[MMSim]::Load($simjson)',
-    "Write-Output 'MMUIAPROV 1'",
-    `try { & { ${realScript(opts)} } } catch { Write-Output ('SIMERROR ' + $_.Exception.GetType().Name + ': ' + $_.Exception.Message) }`,
+    ...(opts && opts.key ? [] : ["Write-Output 'MMUIAPROV 1'"]),
+    `try { & { ${body} } } catch { Write-Output ('SIMERROR ' + $_.Exception.GetType().Name + ': ' + $_.Exception.Message) }`,
+    "Write-Output ('SIMKEYS ' + ([MMSim]::KeyLog -join ','))",
     "Write-Output ('SIMCOUNT ' + [MMSim]::CountsJson())",
     `Write-Output 'SIMEND ${name}'`,
   ].join('\n');
@@ -498,11 +538,12 @@ function splitOutput(out) {
     if (/^SIMEND /.test(raw)) { cur.ended = true; cur = null; continue; }
     if ((m = /^SIMCOUNT (.*)$/.exec(raw))) { try { cur.count = JSON.parse(m[1]); } catch { cur.count = null; } continue; }
     if ((m = /^SIMERROR (.*)$/.exec(raw))) { cur.error = m[1]; continue; }
+    if ((m = /^SIMKEYS (.*)$/.exec(raw))) { cur.keys = m[1] ? m[1].trim().split(',') : []; continue; }
     cur.lines.push(raw);
   }
   for (const k of Object.keys(res)) res[k].stdout = res[k].lines.join('\n');
   return res;
 }
 
-module.exports = { simScript, simBatch, splitOutput, SIM_CS, SELF_CHECKS, realScript, browserWindow, docNode, pageControls, pane, desktop, scenario, find, clone, nest,
+module.exports = { simScript, simBatch, splitOutput, SIM_CS, SELF_CHECKS, realScript, realKeyScript, browserWindow, docNode, pageControls, pane, desktop, scenario, find, clone, nest,
   PAGE, WINDOW_TITLE, DOC_NAME, DOC_URL, ps };

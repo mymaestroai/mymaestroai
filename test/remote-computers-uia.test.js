@@ -298,7 +298,7 @@ test('uia script: the PC hit-tests the click point (FromPoint, Automation::Compa
 test('uia script: it prints for every root window whether it is in front (the taskbar counts as in front)', () => {
   const s = uia.uiaScript({ window: 'Notes', taskbar: true });
   assert.match(s, /if \(\$mmhow -eq 'zorder'\) \{ \$mmfg = 0 \} else \{ \$mmfg = \$mmfgh\.ToInt64\(\) \}/, 'a guessed (z-order) window is never "in front": $mmfg stays 0');
-  assert.match(s, /\$mmfront = \(\(\$mmfg -ne 0\) -and \(\$mmroot\.Current\.NativeWindowHandle -eq \$mmfg\)\) -or \(\$mmroot\.Current\.ClassName -eq 'Shell_TrayWnd'\)/);
+  assert.match(s, /\$mmfront = \(\(\$mmfg -ne 0\) -and \(\$mmfw -eq \$mmfg\)\) -or \(\$mmfc -eq 'Shell_TrayWnd'\)/);
   assert.match(s, /a = \[bool\]\$mmfront/);
   for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
   const p = uia.parseUia('MMUIAS 1 1\r\nMMUIAW {"t":"A","a":true}\r\nMMUIAW {"t":"B","a":false}\r\nMMUIAW {"t":"C"}\r\nMMUIAOK\r\n');
@@ -763,7 +763,7 @@ test('uia script, web page: only for a Chrome window class or a Chrome document;
   assert.ok(l.includes('$mmdup = $false; if ($mmseen.Count -gt 0) {') && l.includes('if (-not $mmdup -and -not $mmc.IsOffscreen'));
   // statements of the walk that must still be there, unchanged
   for (const part of [
-    "$mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); ",
+    "$mmfront = (($mmfg -ne 0) -and ($mmfw -eq $mmfg)) -or ($mmfc -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); ",
     '$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = $mmwc.n; ',
     'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt 9000) { $mmi = $mmq.Dequeue(); ',
     "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern(",

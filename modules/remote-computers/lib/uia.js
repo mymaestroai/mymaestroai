@@ -181,7 +181,8 @@ const BODY = [
   "if ($mmhow -eq 'zorder') { $mmfg = 0 } else { $mmfg = $mmfgh.ToInt64() }",
   PICK,
   PAGE,
-  "foreach ($mmroot in $mmroots) { $mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); " + PAGE_FIND + "$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = $mmwc.n; "
+  // Is this the window in front? A read of its handle or class can fail once (PowerShell then gives nothing), so it is tried up to 4 times, 50 ms apart. Never known: not in front, no click points.
+  "foreach ($mmroot in $mmroots) { $mmfw = 0; $mmfc = ''; for ($mmtr = 0; $mmtr -lt 4 -and ($mmfw -eq 0 -or -not $mmfc); $mmtr++) { if ($mmtr -gt 0) { [MMIn]::Pause(50) }; try { $mmfw = [long]$mmroot.Current.NativeWindowHandle; $mmfc = [string]$mmroot.Current.ClassName } catch { } }; $mmfront = (($mmfg -ne 0) -and ($mmfw -eq $mmfg)) -or ($mmfc -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); " + PAGE_FIND + "$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = $mmwc.n; "
     + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; $mmh = $mmi[2]; '
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; '
     + "$mmdup = $false; if ($mmseen.Count -gt 0) { try { $mmdup = $mmseen.ContainsKey((($mme.GetRuntimeId()) -join '.')) } catch { $mmdup = $false } }; "

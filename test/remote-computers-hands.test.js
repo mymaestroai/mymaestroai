@@ -38,11 +38,29 @@ const FORM = [
   { n: 'Run', x: 1200, y: 700, w: 240, h: 60, cx: 550, cy: 305 },
 ];
 
+// The PC's answer to the key check of a key (hands.js: Enter or Space, alone or with shift or ctrl). The line is the same as the one the PC prints, and the
+// hub reads it back with win.parseKeyCheck. screen.keyFocus ({ t, id, n }, or a function that reads it) is the control with the keyboard focus; the default is
+// the text field 'Name'. The same rule as the PC: pressed when the type is a text field, a combo box, a spinner, a document or the window itself, or the name is
+// blank, or the command carries the confirmation of exactly this control (its runtime id and its name, as UTF-16 code units). Every command that really
+// pressed the key ends up in t.pressed.
+const KEY_TYPES = ['Edit', 'ComboBox', 'Spinner', 'Document', 'Window'];
+const DEFAULT_KEY_FOCUS = { t: 'Edit', id: '7.1', n: 'Name' };
+const codes = (name) => Array.from(String(name)).map((ch) => ch.charCodeAt(0)).join(',');
+function keyCheck(screen, cmds, pressed) {
+  const focus = typeof screen.keyFocus === 'function' ? screen.keyFocus(cmds) : (screen.keyFocus || DEFAULT_KEY_FOCUS);
+  const t = (focus && focus.t) || '', id = (focus && focus.id) || '', n = (focus && focus.n) || '';
+  const confirmed = cmds.includes(`$mmki -ceq '${id}'`) && cmds.includes(`(-join [char[]]@(${codes(n)}))`);
+  const go = KEY_TYPES.includes(t) || !n.trim() || confirmed;
+  const dash = (v) => (v ? v : '-');
+  if (go) pressed.push(cmds);
+  return { result: `MMKEYF ${go ? 1 : 0} ${dash(t)} ${dash(id)} ${n ? codes(n) : '-'}\r\nMMOK\r\n` };
+}
+
 function setup(over = {}) {
   const time = { t: new Date(2026, 10, 7, 9, 5, 3).getTime() };
-  const calls = [], logs = [], hubRequests = [], gateCalls = [], approvals = [], captures = [];
+  const calls = [], logs = [], hubRequests = [], gateCalls = [], approvals = [], captures = [], pressed = [];
   const frame = { n: 0 };                                  // the screen: a new number is a changed picture
-  const screen = { els: over.els || FORM, title: 'Notes', fail: null, focus: null };
+  const screen = { els: over.els || FORM, title: 'Notes', fail: null, focus: null, keyFocus: null };
   const handlers = {};
   const client = {
     request: async (action, fields, opts) => {
@@ -56,6 +74,7 @@ function setup(over = {}) {
         if (/'STEPS DONE ' \+ (\d+)/.test(cmds)) { if (screen.onSend) screen.onSend(cmds); frame.n++; return { result: `STEPS DONE ${/'STEPS DONE ' \+ (\d+)/.exec(cmds)[1]}\r\nMMOK\r\n` }; }
         if (screen.onSend) screen.onSend(cmds);   // a program that answers what was sent (typing, a key)
         if (!over.frozen) frame.n++;
+        if (cmds.includes('MMKEYF')) return keyCheck(screen, cmds, pressed);
         return { result: 'MMOK\r\n' };
       }
       throw new MeshError('Unexpected action in the test.', 'EMESH');
@@ -109,7 +128,7 @@ function setup(over = {}) {
   let n = 0;
   const raw = async (name, args) => (await remote.handle({ jsonrpc: '2.0', id: ++n, method: 'tools/call', params: { name, arguments: args } })).result;
   const text = (r) => r.content[0].text;
-  const t = { deny, remote, calls, logs, hubRequests, gateCalls, approvals, captures, frame, screen, handlers, time, raw, script: async () => {}, text,
+  const t = { deny, remote, calls, logs, hubRequests, gateCalls, approvals, captures, frame, screen, handlers, time, raw, script: async () => {}, text, pressed,
     runs: () => calls.filter((c) => c.action === 'runcommands' && !String(c.fields.cmds).includes('MMUIAS')),
     // the do call as sam: the parsed answer, the picture and the raw result
     async do(args = {}, who = 'sam') {
@@ -2274,3 +2293,147 @@ test('refusal words: the do tool and the guide name the new words; the guide sho
   assert.ok(guide.includes('allow: ["submit"]'), 'the guide shows allow: ["submit"]');
 });
 
+
+// ── Enter and Space on the control with the keyboard focus: checked like the name of a click ──
+// keyRun: one run, every key of `keys` through hands_key; t.pressed holds every command that really pressed the key (the stand-in PC's own record).
+const keyRun = async (keyFocus, keys, doArgs = {}) => {
+  const t = setup();
+  t.screen.keyFocus = keyFocus;
+  const out = {};
+  t.script = async (call) => {
+    for (const k of keys) out[k] = await call('hands_key', { keys: k });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  out.run = await t.do(doArgs);
+  return { t, run: out };
+};
+const BUY_FOCUS = { t: 'Button', id: '42.9', n: 'Buy now' };
+const BUY_REFUSAL = 'Refused: "Buy now" would buy, send or publish something, and this job does not allow that action (buy). Do not press it. Call hands_done with status stuck and say what is needed.';
+const BUY_CODES = '(66,117,121,32,110,111,119)';   // "Buy now", as the PC writes it
+
+test('key check: enter, space, shift+enter and ctrl+space on the button "Buy now" are refused with the words of a click, and nothing is pressed', async () => {
+  const keys = ['enter', 'space', 'shift+enter', 'ctrl+space'];
+  const { t, run } = await keyRun(BUY_FOCUS, keys);
+  for (const k of keys) {
+    assert.strictEqual(run[k].isError, true, k);
+    assert.strictEqual(t.text(run[k]), BUY_REFUSAL, k);
+  }
+  assert.deepStrictEqual(t.pressed, [], 'nothing was pressed');
+  assert.strictEqual(run.run.steps.used, 0, 'the refused calls did not use a step');
+  assert.ok(run.run.steps.refused >= keys.length, `the refusals are counted: ${JSON.stringify(run.run.steps)}`);
+});
+
+test('key check: allow: ["buy"] lets enter through: the first command only reports, the second carries the confirmation', async () => {
+  const { t, run } = await keyRun(BUY_FOCUS, ['enter'], { allow: ['buy'] });
+  assert.notStrictEqual(run.enter.isError, true, t.text(run.enter));
+  assert.strictEqual(t.pressed.length, 1, 'pressed once');
+  const sent = t.runs().map((c) => String(c.fields.cmds));
+  assert.strictEqual(sent.length, 2, 'two commands were sent');
+  assert.ok(!sent[0].includes("$mmki -ceq '42.9'"), 'the first only reported');
+  assert.ok(sent[1].includes("$mmki -ceq '42.9'") && sent[1].includes(BUY_CODES), 'the second carries the confirmation of exactly that control');
+});
+
+test('key check: another word in allow (send) does not let "Buy now" through', async () => {
+  const { t, run } = await keyRun(BUY_FOCUS, ['enter'], { allow: ['send'] });
+  assert.strictEqual(run.enter.isError, true);
+  assert.match(t.text(run.enter), /Refused: "Buy now" .*\(buy\)\./);
+  assert.deepStrictEqual(t.pressed, [], 'nothing was pressed');
+});
+
+test('key check: a text field, a combo box and a document are pressed at once, one command each', async () => {
+  for (const focus of [{ t: 'Edit', id: '7.1', n: 'Name' }, { t: 'ComboBox', id: '3.4', n: 'Post type' }, { t: 'Document', id: '9.1', n: 'Submit your work' }]) {
+    const { t, run } = await keyRun(focus, ['enter']);
+    assert.notStrictEqual(run.enter.isError, true, `${focus.t}: ${t.text(run.enter)}`);
+    assert.strictEqual(t.pressed.length, 1, focus.t);
+    assert.strictEqual(t.runs().length, 1, `${focus.t}: one command`);
+  }
+});
+
+test('key check: a link, a menu item, a check box and a list item named Delete are refused; a button named Sort order is pressed', async () => {
+  for (const focus of [
+    { t: 'Hyperlink', id: '1.1', n: 'Delete' }, { t: 'MenuItem', id: '2.2', n: 'Delete' }, { t: 'CheckBox', id: '3.3', n: 'Delete' }, { t: 'ListItem', id: '4.4', n: 'Delete' },
+  ]) {
+    const { t, run } = await keyRun(focus, ['enter']);
+    assert.strictEqual(run.enter.isError, true, focus.t);
+    assert.match(t.text(run.enter), /would change or destroy something[\s\S]*\(delete\)/, focus.t);
+    assert.deepStrictEqual(t.pressed, [], focus.t);
+  }
+  const { t, run } = await keyRun({ t: 'Button', id: '5.5', n: 'Sort order' }, ['space']);
+  assert.notStrictEqual(run.space.isError, true, t.text(run.space));
+  assert.strictEqual(t.pressed.length, 1);
+  assert.ok(t.runs().length >= 1, `the key was sent: ${t.runs().length}`);
+});
+
+test('key check: a control that cannot be read and a control with no name are pressed, and the answer says which of the two', async () => {
+  const a = await keyRun({ t: '', id: '', n: '' }, ['enter']);
+  assert.notStrictEqual(a.run.enter.isError, true, a.t.text(a.run.enter));
+  assert.ok(a.run.run.actions.some((line) => line.includes('could not be read, so it was not checked')), JSON.stringify(a.run.run.actions));
+  assert.strictEqual(a.t.pressed.length, 1);
+  const b = await keyRun({ t: 'Button', id: '1.2', n: '' }, ['enter']);
+  assert.notStrictEqual(b.run.enter.isError, true, b.t.text(b.run.enter));
+  assert.ok(b.run.run.actions.some((line) => line.includes('has no name, so it was not checked')), JSON.stringify(b.run.run.actions));
+  assert.strictEqual(b.t.pressed.length, 1);
+});
+
+test('key check: a control whose name keeps changing is not pressed: three commands, every one refused', async () => {
+  let n = 0;
+  const { t, run } = await keyRun(() => ({ t: 'Button', id: `${n % 2}.9`, n: `Item ${++n}` }), ['enter', 'enter', 'enter']);
+  assert.match(t.text(run.enter), /keeps changing/);
+  assert.strictEqual(t.pressed.length, 0, 'nothing was pressed');
+});
+
+test('key check: an answer without the report of the control says the key may or may not have been pressed', async () => {
+  const t = setup();
+  t.handlers.runcommands = async () => ({ result: 'MMOK\r\n' });   // the PC answered nothing about the control
+  const out = {};
+  t.script = async (call) => { out.enter = await call('hands_key', { keys: 'enter' }); await call('hands_done', { status: 'failed', summary: 'no' }); };
+  const run = await t.do({});
+  assert.strictEqual(out.enter.isError, true);
+  assert.match(t.text(out.enter), /may or may not have been pressed/);
+  assert.strictEqual(run.status, 'failed');
+});
+
+test('key check: enter and space in a hands_batch are refused: press them alone with hands_key', async () => {
+  for (const keys of ['enter', 'space']) {
+    const t = setup();
+    t.screen.keyFocus = BUY_FOCUS;
+    const out = {};
+    t.script = async (call) => {
+      out.batch = await call('hands_batch', { steps: [{ do: 'key', keys: 'tab' }, { do: 'key', keys }] });
+      out.plain = await call('hands_batch', { steps: [{ do: 'key', keys: 'tab' }] });
+      await call('hands_done', { status: 'done', summary: 'ok' });
+    };
+    const run = await t.do({});
+    assert.strictEqual(out.batch.isError, true, keys);
+    assert.match(t.text(out.batch), /Press Enter or Space alone with hands_key/);
+    assert.strictEqual(t.pressed.length, 0, `${keys}: nothing was pressed`);
+    assert.strictEqual(t.runs().length, 1, `${keys}: only the batch with tab alone was sent`);
+    assert.notStrictEqual(out.plain.isError, true, t.text(out.plain));
+  }
+});
+
+test('key check: tab and alt+enter are sent as they are, with no report of the control', async () => {
+  const { t, run } = await keyRun(BUY_FOCUS, ['tab', 'alt+enter']);
+  assert.notStrictEqual(run.tab.isError, true, t.text(run.tab));
+  assert.notStrictEqual(run['alt+enter'].isError, true, t.text(run['alt+enter']));
+  const sent = t.runs().map((c) => String(c.fields.cmds));
+  assert.strictEqual(sent.length, 2);
+  assert.ok(!sent[0].includes('MMKEYF'), 'tab');
+  assert.ok(!sent[1].includes('MMKEYF'), 'alt+enter');
+});
+
+test('key check: the plain key and batch tools send enter as it is, with no report of the control', async () => {
+  const t = setup();
+  t.screen.keyFocus = BUY_FOCUS;
+  const plain = await t.raw('key', { __agent: 'sam', __call: 'c', computer: 'demo-pc', keys: 'enter' });
+  assert.notStrictEqual(plain.isError, true, t.text(plain));
+  const plainTab = await t.raw('key', { __agent: 'sam', __call: 'c', computer: 'demo-pc', keys: 'tab' });
+  assert.notStrictEqual(plainTab.isError, true, t.text(plainTab));
+  const batch = await t.raw('batch', { __agent: 'sam', __call: 'c', computer: 'demo-pc', steps: [{ do: 'key', keys: 'enter' }] });
+  assert.notStrictEqual(batch.isError, true, t.text(batch));
+  const sent = t.runs().map((c) => String(c.fields.cmds));
+  assert.strictEqual(sent.length, 3);
+  assert.ok(!sent.some((c) => c.includes('MMKEYF')), 'no command carries a report of the control');
+  // the answer of key has no field other than before: the same shape as the answer of a tab
+  assert.deepStrictEqual(JSON.parse(t.text(plain)), JSON.parse(t.text(plainTab)));
+});
