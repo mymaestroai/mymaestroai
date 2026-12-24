@@ -384,6 +384,33 @@ test('hand_off with design on: ensure before create, the result lines, and failu
   assert.deepEqual(e.created[e.created.length - 1].design, { folder: F, before: null });
 });
 
+test('hand_off with design on: a template that could not be written is named, the hand-off starts, the next one uses the same folder', async () => {
+  const { execFile } = require('node:child_process');
+  const dir = tmp(), filesDir = tmp();
+  const pre = path.join(dir, 'preload.js');
+  fs.writeFileSync(pre, `const fs = require('fs'); const open = fs.openSync;
+    fs.openSync = function (p, ...r) { if (p === 'decisions.md') fs.writeFileSync('decisions.md', 'MINE'); return open.call(this, p, ...r); };`);
+  const runFolder = (req) => new Promise((resolve) => {
+    const c = execFile(process.execPath, ['-r', pre, path.join(ISO.lib, 'hand-off-folder.js')], { env: {} }, (err, out) => resolve(JSON.parse(String(out))));
+    c.stdin.end(JSON.stringify(req));
+  });
+  const store = projectsLib.createProjects({ file: path.join(dir, 'projects.json'), log: () => {} });
+  const pj = store.create({ title: 'Big Job', lead: 'agent-a' });
+  const recs = L('design-record').createDesignRecords({ store, filesFolderFor: () => filesDir, mayUsePath: () => true, runFolder, log: () => {} });
+  const e = toolEnv({ deps: { features: ON, design: recs, project: () => ({ project: pj.id }) } });
+  const F = path.join(filesDir, 'projects', 'big-job', 'design');
+  const out = await call(e, {});
+  assert.match(out, /^Handed off to agent-b/);
+  assert.equal(e.created.length, 1);
+  assert.ok(out.includes(`Design record: ${F}. Your Maestro could not write decisions.md there; add it.`));
+  assert.ok(!out.includes('It is new'));
+  assert.equal(fs.readFileSync(path.join(F, 'decisions.md'), 'utf8'), 'MINE');
+  assert.equal(e.created[0].design.folder, F);
+  await call(e, {});
+  assert.equal(e.created[1].design.folder, F);
+  assert.deepEqual(fs.readdirSync(path.join(filesDir, 'projects')), ['big-job']);
+});
+
 test('hand_off with design on: no project, project none, or a switch off never asks for a record', async () => {
   let asked = 0;
   const design = { ensure: async () => { asked++; return null; }, before: () => null };

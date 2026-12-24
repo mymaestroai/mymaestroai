@@ -380,3 +380,118 @@ test('project tool: design is hidden while its gate is off, shown while on; GUID
   assert.ok(projectTool.GUIDANCE_DESIGN.includes('give hand_off `design: "none"`'));
   assert.ok(!/hub/i.test(projectTool.GUIDANCE_DESIGN));
 });
+
+// ── a template write that fails (the real helper, run with a patched fs so one write fails for real) ──────────────
+const { execFile } = require('child_process');
+function failingRunner(dir) {
+  const pre = path.join(dir, 'preload.js');
+  fs.writeFileSync(pre, `
+    const fs = require('fs');
+    const open = fs.openSync, write = fs.writeSync;
+    const bad = new Set();
+    fs.openSync = function (p, fl, ...r) {
+      if (p === 'decisions.md') { fs.writeFileSync('decisions.md', 'MINE'); }   // someone puts the file there meanwhile
+      const fd = open.call(this, p, fl, ...r);
+      if (p === 'changes.md') bad.add(fd);
+      return fd;
+    };
+    fs.writeSync = function (fd, ...r) { if (bad.has(fd)) { const e = new Error('disk trouble'); e.code = 'EIO'; throw e; } return write.call(this, fd, ...r); };
+  `);
+  return (req) => new Promise((resolve) => {
+    const c = execFile(process.execPath, ['-r', pre, require.resolve('../lib/hand-off-folder')], { env: {} }, (err, out) => resolve(JSON.parse(String(out))));
+    c.stdin.end(JSON.stringify(req));
+  });
+}
+
+test('folder op design: a file that can not be written is named, nothing is deleted, the other files stay', async () => {
+  const dir = tmp();
+  const base = tmp();
+  const files = dr.templates('X');
+  const a = await failingRunner(dir)({ op: 'design', base, slug: 'big-job', files });
+  assert.deepEqual(a, { ok: true, name: 'big-job', failed: ['decisions.md', 'changes.md'] });
+  const d = path.join(base, 'projects', 'big-job', 'design');
+  assert.equal(fs.readFileSync(path.join(d, 'overview.md'), 'utf8'), files['overview.md']);
+  assert.equal(fs.readFileSync(path.join(d, 'current.md'), 'utf8'), files['current.md']);
+  assert.equal(fs.readFileSync(path.join(d, 'decisions.md'), 'utf8'), 'MINE', 'the file that was already there is untouched');
+  assert.ok(fs.existsSync(path.join(d, 'changes.md')), 'the file that was begun is not removed');
+});
+
+test('ensure: a failed template write keeps the folder as the record, names the files, and the next call reuses it', async () => {
+  const dir = tmp();
+  const root = tmp();
+  const filesDir = path.join(root, 'files-a');
+  fs.mkdirSync(filesDir);
+  const logs = [];
+  const store = projectsLib.createProjects({ file: path.join(root, 'projects.json'), now: () => 1000000000000, log: () => {} });
+  const recs = dr.createDesignRecords({ store, filesFolderFor: () => filesDir, mayUsePath: () => true, runFolder: failingRunner(dir), log: (...a) => logs.push(a.join(' ')) });
+  const p = store.create({ title: 'Big Job', lead: 'agent-a' });
+  const a = await recs.ensure(p.id, { agent: 'agent-a' });
+  const folder = path.join(filesDir, 'projects', 'big-job', 'design');
+  assert.deepEqual(a, { folder, isNew: true, blank: true, custom: false, missing: ['decisions.md', 'changes.md'], failed: ['decisions.md', 'changes.md'] });
+  assert.equal(logs.length, 1);
+  const d = store.get(p.id).design;
+  assert.equal(d.folder, folder);
+  assert.deepEqual(d.seed, dr.digests(folder));
+  const b = await recs.ensure(p.id, { agent: 'agent-a' });
+  assert.equal(b.folder, folder);
+  assert.equal(b.isNew, false);
+  assert.deepEqual(fs.readdirSync(path.join(filesDir, 'projects')), ['big-job']);
+});
+
+// ── ensure: calls for one project run one after the other, each with its own options ──────────────────────────────
+test('ensure: plain then none at once on a blank record ends as none, and the second caller gets none', async () => {
+  const s = setup();
+  const p = newProject(s);
+  const [a, b] = await Promise.all([s.recs.ensure(p.id, { agent: 'agent-a' }), s.recs.ensure(p.id, { agent: 'agent-a', design: 'none' })]);
+  assert.equal(a.isNew, true);
+  assert.deepEqual(b, { none: true });
+  assert.deepEqual(s.store.get(p.id).design, { none: true });
+});
+
+test('ensure: none then plain at once: both get none and no folder is made', async () => {
+  const s = setup();
+  const p = newProject(s);
+  const [a, b] = await Promise.all([s.recs.ensure(p.id, { agent: 'agent-a', design: 'none' }), s.recs.ensure(p.id, { agent: 'agent-a' })]);
+  assert.deepEqual(a, { none: true });
+  assert.deepEqual(b, { none: true });
+  assert.ok(!fs.existsSync(path.join(s.filesDir, 'projects')));
+});
+
+test('ensure: a first call that fails does not break the second; projects do not wait for each other', async () => {
+  const root = tmp();
+  const filesDir = path.join(root, 'files-a');
+  fs.mkdirSync(filesDir);
+  const store = projectsLib.createProjects({ file: path.join(root, 'projects.json'), now: () => 1000000000000, log: () => {} });
+  let calls = 0;
+  const gates = {};
+  const recs = dr.createDesignRecords({ store, filesFolderFor: () => filesDir, mayUsePath: () => true, log: () => {},
+    runFolder: async (req) => {
+      calls++;
+      if (calls === 1) throw new Error('helper died');
+      if (req.slug === 'slow') await new Promise((r) => { gates.slow = r; });
+      return require('../lib/hand-off-folder').run(req);
+    } });
+  const p = store.create({ title: 'Big Job', lead: 'agent-a' });
+  const [a, b] = await Promise.all([recs.ensure(p.id, { agent: 'agent-a' }), recs.ensure(p.id, { agent: 'agent-a' })]);
+  assert.deepEqual(a, { error: 'The design record could not be made.' });
+  assert.equal(b.isNew, true);
+  assert.ok(b.folder);
+  // two projects: the slow one does not hold the other back
+  const slow = store.create({ title: 'Slow', lead: 'agent-a' });
+  const fast = store.create({ title: 'Fast', lead: 'agent-a' });
+  const ps = recs.ensure(slow.id, { agent: 'agent-a' });
+  const pf = await recs.ensure(fast.id, { agent: 'agent-a' });
+  assert.equal(pf.isNew, true);
+  await new Promise((r) => setImmediate(r));
+  gates.slow();
+  assert.equal((await ps).isNew, true);
+});
+
+test('ensure: two plain calls at once still make one folder; later calls leave nothing queued', async () => {
+  const s = setup();
+  const p = newProject(s);
+  const rs = await Promise.all([1, 2, 3].map(() => s.recs.ensure(p.id, { agent: 'agent-a' })));
+  assert.equal(rs.filter((r) => r.isNew).length, 1);
+  assert.equal(new Set(rs.map((r) => r.folder)).size, 1);
+  assert.deepEqual(fs.readdirSync(path.join(s.filesDir, 'projects')), ['big-job']);
+});
