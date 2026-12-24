@@ -20,7 +20,13 @@ const { JobRunner } = require('../lib/jobs');
 const { createGate } = require('../lib/policy-gate');
 const { createApprovals } = require('../lib/approvals');
 
-const tmp = (label = 'lockbox-wire-') => fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), label));
+// A temp worker's box now always has a read hole (its parent's clients folder), and the helper lists every sibling of a hole's
+// ancestors: so the folders live in a roomy base, never directly in a crowded /tmp (its limit is 20000 rules).
+const roomyBase = () => {
+  for (const d of [os.tmpdir(), '/var/tmp']) { try { const r = fs.realpathSync(d); if (fs.readdirSync(r).length <= 2000) return r; } catch (e) { /* next */ } }
+  return fs.realpathSync(os.tmpdir());
+};
+const tmp = (label = 'lockbox-wire-', roomy = false) => fs.mkdtempSync(path.join(roomy ? roomyBase() : fs.realpathSync(os.tmpdir()), label));
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms = 8000) { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await sleep(40); } return false; }
 
@@ -34,12 +40,12 @@ const okProbe = () => ({ ok: true, reason: '' });
 const badProbe = () => ({ ok: false, reason: 'no landlock' });
 
 /** Temp hub home and install folder, a workspace for agent-a and a share folder (neither under the real install). */
-function world() {
-  const hubHome = tmp();
-  const hubRoot = tmp();
+function world(roomy = false) {
+  const hubHome = tmp('lockbox-wire-', roomy);
+  const hubRoot = tmp('lockbox-wire-', roomy);
   const ws = path.join(hubRoot, 'workspaces', 'agent-a');
   const share = path.join(hubHome, 'share');
-  const outside = tmp('lockbox-outside-');
+  const outside = tmp('lockbox-outside-', roomy);
   fs.mkdirSync(ws, { recursive: true });
   fs.mkdirSync(share, { recursive: true });
   return { hubHome, hubRoot, ws, share, outside, workspaces: ['agent-a'] };
@@ -301,7 +307,7 @@ test('hub Bash: the allow-listed environment reaches the command boxed or not; t
 });
 
 test('hub Bash, enforce: a temporary worker\'s box is its parent\'s mode and folder', { skip: NO_BOX }, async () => {
-  const w = world();
+  const w = world(true);   // roomy base: its box has a read hole, so the helper lists the siblings of the hole's ancestors
   const wire = wireFor(w, { agents: [AGENT_ENFORCE], virtual: (n) => (n === 'tw-1' ? { parent: 'agent-a' } : null), rolesAdmin: BOX_OK });
   const tools = createHubTools({ cwd: w.share, log: () => {}, lockboxFor: (o) => wire.lockboxFor({ ...o, agentName: 'tw-1' }) });
   const own = path.join(lb.agentDirs('agent-a', { hubHome: w.hubHome }).tmp, 'x.txt');
@@ -507,4 +513,31 @@ test('a self-check agent (selfcheck-<kind>, no parent) is boxed by its own recor
   } finally { tw.releaseVirtual('selfcheck-boxed'); }
   const w = tw.createVirtual({ parent: 'main', model: 'm', toolScope: 'read' });
   try { assert.strictEqual(wire.resolveAgent(w.id).folderName, 'main'); } finally { tw.releaseVirtual(w.id); }
+});
+
+test('wire: a temporary worker is told apart from its parent: no sign-in folder for it, the parent keeps its own', () => {
+  const w = world();
+  const home = tmp('lockbox-wire-home-');
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-access', refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3600_000 } }));
+  const parent = { name: 'agent-a', category: 'worker', lockbox: 'enforce', owner: null, lockboxClients: ['claude'] };
+  const wire = createWire({
+    getAgents: () => [parent],
+    getVirtual: (n) => (n === 'tw-1' ? { parent: 'agent-a' } : null),
+    getSetting: () => undefined,
+    policyFor: (rec) => policyIn(w)(rec),
+    decideExtra: { hubHome: w.hubHome, hubRoot: w.hubRoot, workspaces: w.workspaces, probe: okProbe, home, env: {} },
+  });
+  const dirs = path.join(w.hubHome, 'lockbox', 'agent-a', 'clients');
+  const own = wire.lockboxFor({ agentName: 'agent-a', tool: 'Bash', command: 'ls' });
+  assert.deepStrictEqual(own.profile.clientEnv, { CLAUDE_CONFIG_DIR: path.join(dirs, 'claude') });
+  assert.ok(fs.existsSync(path.join(dirs, 'claude', '.credentials.json')));
+  const tmpw = wire.lockboxFor({ agentName: 'tw-1', tool: 'Bash', command: 'ls' });
+  assert.strictEqual(tmpw.profile.clientEnv, null, 'a temporary worker gets no clientEnv');
+  assert.ok(tmpw.profile.writeHoles.includes(dirs) && tmpw.profile.readHoles.includes(dirs), 'the clients folder is a read and write hole for it');
+  assert.ok(fs.existsSync(path.join(dirs, 'claude', '.credentials.json')), 'the parent\'s file is left alone');
+  assert.ok(!JSON.stringify(tmpw.profile).includes('made-up'));
+  // the parent again: still its own, no hole
+  const again = wire.lockboxFor({ agentName: 'agent-a', tool: 'Bash', command: 'ls' });
+  assert.ok(again.profile.clientEnv && !again.profile.writeHoles.includes(dirs));
 });

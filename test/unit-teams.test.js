@@ -45,7 +45,7 @@ const ann = { id: 'u_ann1', login: 'Ann.Lee@example.com', name: 'Ann Lee' };
 
 function seedHub() {
   fs.mkdirSync(DATA, { recursive: true });
-  const list = [...T.TEMPLATES.medical.members, ...T.TEMPLATES.legal.members].map(n => ({ name: n, model: 'claude-sdk/x', category: n === 'gp' || n === 'counsel' ? 'primary' : 'specialist', lead: n === 'gp', sharedWith: ['u_x'], policy: { web: true }, envKeep: ['GITHUB_TOKEN'], display: n === 'gp' ? 'GP' : undefined }));
+  const list = [...T.TEMPLATES.medical.members, ...T.TEMPLATES.legal.members].map(n => ({ name: n, model: 'claude-sdk/x', category: n === 'gp' || n === 'counsel' ? 'primary' : 'specialist', lead: n === 'gp', sharedWith: ['u_x'], policy: { web: true }, envKeep: ['GITHUB_TOKEN'], lockboxClients: ['claude'], display: n === 'gp' ? 'GP' : undefined }));
   list.push({ name: 'maestro', model: 'm' });
   real.writeFileSync(path.join(DATA, 'agents.json'), JSON.stringify(list));
   for (const n of T.TEMPLATES.medical.members) fs.mkdirSync(path.join(WS, n), { recursive: true });
@@ -140,6 +140,8 @@ test('createTeamForUser: copies .md files with names and folders rewritten, writ
   assert.deepStrictEqual(doc, { name: 'annlee_gp', model: 'claude-sdk/x', category: 'primary', owner: 'u_ann1', display: 'GP', box: doc.box }, 'lead/sharedWith/policy/envKeep dropped, owner set');
   assert.ok(!('envKeep' in doc) && !('envKeep' in labs), 'a member does not inherit the template\'s envKeep');
   assert.deepStrictEqual(all.find(a => a.name === 'gp').envKeep, ['GITHUB_TOKEN'], 'template keeps its own');
+  assert.ok(!('lockboxClients' in doc) && !('lockboxClients' in labs), 'a member does not inherit the template\'s client sign-in grant');
+  assert.deepStrictEqual(all.find(a => a.name === 'gp').lockboxClients, ['claude'], 'template keeps its own grant');
   assert.ok(doc.box && doc.box !== labs.box, 'each member added through lib/agents, with a box of its own');
   assert.ok(cleared.includes('annlee_gp') && cleared.includes('annlee_wellness'), 'each name is cleared first');
   assert.strictEqual(labs.display, 'labs', 'display defaults to the template name');

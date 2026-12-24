@@ -315,3 +315,33 @@ test('unknown tools and thrown errors become text, never exceptions', async () =
   assert.match((await t.call('Nope', {})).text, /unknown tool/);
   assert.match((await t.call('Read', {})).text, /a path is required/);
 });
+
+// ---- Chrome's own --headless mode inside the lockbox: the hint names Playwright -----------------------------------------------
+// A made-up helper stands in for the boxed run: it fails with "Permission denied", as a unix socket refused by the lockbox does.
+function boxedChromeTools(d) {
+  const spawnImpl = (file, args, o) => require('child_process').spawn('sh', ['-c', 'echo "Permission denied" >&2; exit 1'], o);
+  const lockboxFor = async () => ({ profile: { v: 1 }, mode: 'enforce' });
+  const real = require('../lib/lockbox');
+  return { tools: createHubTools({ cwd: d, log: () => {}, lockboxFor, spawnImpl, scopeWrap: null, memLimit: () => null }), real };
+}
+const CHROME_LINE = " Chrome's own --headless mode needs a unix socket and can't start here; use Playwright (its Chromium or Firefox) for screenshots instead.";
+test('lockbox hint: a headless chrome, chromium or google-chrome command gets the Playwright line after the hint; other commands do not', async () => {
+  const d = dir();
+  const { tools: t } = boxedChromeTools(d);
+  for (const cmd of ['google-chrome --headless --screenshot=a.png https://example.test', 'chromium --headless=new --dump-dom https://example.test', 'cd x && chrome --headless --disable-gpu https://example.test']) {
+    const r = await t.call('Bash', { command: cmd });
+    assert.match(r.text, /\[lockbox\] This command ran in the command lockbox \(enforce\)/, cmd);
+    assert.ok(r.text.endsWith('may come from it.' + CHROME_LINE), cmd + ' -> ' + r.text);
+  }
+  for (const cmd of ['google-chrome https://example.test', 'echo --headless', 'chromium-notes --headless', 'ls']) {
+    const r = await t.call('Bash', { command: cmd });
+    assert.ok(r.text.endsWith('may come from it.'), cmd + ' has no Playwright line: ' + r.text);
+  }
+});
+test('lockbox hint: the Playwright line is only added together with the lockbox hint (not when the run is not boxed)', async () => {
+  const d = dir();
+  const spawnImpl = (file, args, o) => require('child_process').spawn('sh', ['-c', 'echo "Permission denied" >&2; exit 1'], o);
+  const t = createHubTools({ cwd: d, log: () => {}, spawnImpl, scopeWrap: null, memLimit: () => null });
+  const r = await t.call('Bash', { command: 'google-chrome --headless https://example.test' });
+  assert.ok(!/Playwright/.test(r.text) && !/\[lockbox\]/.test(r.text), r.text);
+});

@@ -1705,6 +1705,41 @@
    "facts": "agents[].lockboxEnv; comma list or array of valid names, max 32, no repeats lib/lockbox/settings.js:10-12 (ENV_NAME_RE, ENV_MAX), cleanEnv lib/lockbox/settings.js:30-37. Applies only when the lockbox is on. No restart (read per command, not fully traced)."
   },
   {
+   "id": "OPT-1124",
+   "kind": "setting",
+   "name": "Claude and Codex sign-in inside the lockbox",
+   "labels": [
+    "Claude and Codex sign-in inside the lockbox",
+    "Claude and Codex sign-in",
+    "Client sign-in in the lockbox"
+   ],
+   "what": "Lets this agent's commands run the Claude or Codex client on your subscription. They get their own private client folder and a temporary pass, never your lasting sign-in. Until it runs out (hours for Claude, up to several days for Codex) the agent's commands can use your plan with it.",
+   "when": "Turn one on only for an agent whose commands have to run the Claude or Codex client themselves, and only while its command lockbox is watching or blocking. Most agents need neither.",
+   "risk": "While the pass lasts, anything the agent's commands run can use your Claude or Codex plan, and what it costs or sends counts as yours. Your lasting sign-in is never given out, and turning the choice off removes the pass from the agent's folder.",
+   "def": "Default: both off. We recommend leaving both off.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "claude",
+    "codex",
+    "sign in",
+    "sign-in",
+    "subscription",
+    "login",
+    "lockbox",
+    "client",
+    "token",
+    "plan"
+   ],
+   "scope": "per-agent",
+   "home": "Agent card > Access",
+   "storedAs": "agents[].lockboxClients",
+   "anchors": [],
+   "facts": "agents[].lockboxClients; a list of claude and/or codex, fixed order, no repeats (lib/lockbox/settings.js cleanClients). Granted only to a worker or head agent that is not temporary, in the lockbox's watch or enforce mode (lib/lockbox clients). Changed only in an admin's own browser session: the lead's confirmed card, a token, the hub's own service and a member are refused (lib/settings-apply.js agentFieldAllowed). Not carried by a clone. Taking one away removes its sign-in file. No restart."
+  },
+  {
    "id": "OPT-0056",
    "kind": "indicator",
    "name": "Recently blocked commands",

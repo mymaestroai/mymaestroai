@@ -6,6 +6,7 @@
 # Standard library only. Meant to be started as: /usr/bin/python3 -I -S lockbox-run.py ...
 import base64
 import ctypes
+import datetime
 import errno
 import json
 import os
@@ -146,9 +147,32 @@ def validate(prof):
         mx = log.get("max")
         if type(mx) is not int or not 1 <= mx <= 1000:
             raise Fail("bad profile: log.max")
-        out["log"] = {"path": log["path"], "max": mx}
+        out["log"] = {"path": log["path"], "max": mx, "daily": None, "areas": []}
+        if log.get("daily") is not None:
+            if not is_path(log["daily"]):
+                raise Fail("bad profile: log.daily")
+            out["log"]["daily"] = log["daily"]
+        areas = log.get("areas")
+        if areas is not None:
+            if not isinstance(areas, list):
+                raise Fail("bad profile: log.areas")
+            for a in areas:
+                if not (isinstance(a, list) and len(a) == 2 and isinstance(a[0], str) and "\0" not in a[0] and is_path(a[1])):
+                    raise Fail("bad profile: log.areas")
+            out["log"]["areas"] = [[a[0], a[1]] for a in areas]
+    out["clientEnv"] = validate_client_env(prof.get("clientEnv"))
     out["test"] = validate_test(prof.get("test", {}))
     return out
+
+CLIENT_ENV_NAMES = ("CLAUDE_CONFIG_DIR", "CODEX_HOME")
+
+def validate_client_env(ce):
+    """null, or {CLAUDE_CONFIG_DIR?, CODEX_HOME?} with absolute paths; nothing else may travel here."""
+    if ce is None:
+        return None
+    if not isinstance(ce, dict) or any(k not in CLIENT_ENV_NAMES or not is_path(v) for k, v in ce.items()):
+        raise Fail("bad profile: clientEnv")
+    return dict(ce)
 
 # Test-only switches: they come ONLY from the profile (built by tests; the hub never sets it), never from the environment,
 # because in watch mode the command runs with the agent's own environment.
@@ -190,6 +214,8 @@ def make_env(prof):
         env.update(prof["env"]["set"])
     if prof["cwdFile"]:
         env["LOCKBOX_CWD_FILE"] = prof["cwdFile"]
+    if prof["clientEnv"]:
+        env.update(prof["clientEnv"])   # last: the agent's own client folders win over anything kept or set
     return env
 
 def inside(p, root):
@@ -481,6 +507,8 @@ def norm(p):
     p = os.path.normpath(p)
     return "/" + p.lstrip("/") if p.startswith("//") else p
 
+CC_SOCKS_RE = re.compile(r"^/run/user/[0-9]+/cc-socks(/[0-9]+\.sock)?$")
+
 class Judge:
     """Parses strace output line by line and records what the box would have refused."""
 
@@ -495,6 +523,8 @@ class Judge:
         self.more = 0
         self.slow_ms = prof["test"].get("slowJudgeMs", 0)   # test-only: sleep per judged line
         self.max = prof["log"]["max"] if prof["log"] else 50
+        self.areas = [(lab, real(base)) for lab, base in (prof["log"]["areas"] if prof["log"] else [])]
+        self.tally, self.done = {}, {}   # {(rule, area): distinct places refused}, and how much of it the daily file has
         self.lock = threading.Lock()
 
     # -- judgement
@@ -524,16 +554,44 @@ class Judge:
             return False
         for w in self.writes:
             if inside(p, w) and any(inside(w, h) for h in self.rholes if inside(p, h)):
-                return False
+                # The root lies inside a hole. Enforce lays the root out around the holes below it (Ruleset.grant),
+                # so a hole of its own below the root that covers p is still closed.
+                if not any(h2 != w and inside(h2, w) and inside(p, h2) for h2 in self.holes):
+                    return False
         return True
 
-    def add(self, rule, op, path):
+    def area_of(self, p):
+        """Same answer as lib/lockbox/daily.js areaOf."""
+        if p.startswith("/") and self.areas:
+            try:
+                rp = real(p)
+            except Exception:
+                rp = p
+            for label, base in self.areas:
+                b = base[:-1] if len(base) > 1 and base.endswith("/") else base
+                if rp == b or rp.startswith(b + "/"):
+                    return label
+        if p.startswith("@"):
+            return "@abstract"
+        if not p.startswith("/"):
+            return ""
+        parts = p.split("/")[1:]
+        if len(parts) >= 3:
+            return "/" + parts[0] + "/" + parts[1]
+        return "/" + parts[0]
+
+    def add(self, rule, op, path, quiet=False):
         key = (rule, op, path)
         with self.lock:
             if key in self.seen:
                 return
             if len(self.seen) < 200000:
                 self.seen.add(key)
+            # counted also past log.max: the daily counts are what the log is too short to hold
+            tk = (rule, "/run/user" if quiet else self.area_of(path))
+            self.tally[tk] = self.tally.get(tk, 0) + 1
+            if quiet:
+                return
             if len(self.entries) < self.max:
                 self.entries.append({"op": op, "path": path, "rule": rule})
             else:
@@ -627,6 +685,13 @@ class Judge:
         if not path:
             return
         if is_write:
+            # In watch the command gets XDG_RUNTIME_DIR from the agent's environment, so a client puts its sockets in
+            # /run/user/<uid>/cc-socks (the folder, or <digits>.sock directly in it). Enforce never passes that variable
+            # on, so a client there is not refused for this. A program could use the path on purpose, so the place is
+            # still counted in the daily counts (rule client-runtime), but it is not added to the watch log lines.
+            if self.p["env"] is not None and CC_SOCKS_RE.match(path):
+                self.add("client-runtime", name, path, quiet=True)
+                return
             if self.write_refused(path):
                 self.add("write-outside", name, path)
         elif self.read_refused(path):
@@ -655,7 +720,66 @@ def read_stream(fd, judge):
 def iso_now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
-def write_log(prof, entries, more):
+DAILY_NAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
+DAILY_KEEP_DAYS = 30
+
+def daily_sweep(folder, today):
+    """Removes day files older than the 30 most recent local days (today included); regular files only."""
+    cutoff = (today - datetime.timedelta(days=DAILY_KEEP_DAYS - 1)).strftime("%Y-%m-%d")
+    for name in os.listdir(folder):
+        if not DAILY_NAME_RE.match(name) or name[:10] >= cutoff:
+            continue
+        full = os.path.join(folder, name)
+        try:
+            if stat.S_ISREG(os.lstat(full).st_mode):
+                os.unlink(full)
+        except OSError:
+            pass
+
+def write_daily(prof, entries, judge):
+    """Appends the new daily counts, one line per (rule, area). Never raises: a count that can't be written is dropped."""
+    try:
+        log = prof["log"]
+        folder = log.get("daily") if log else None
+        if not folder:
+            return
+        counts = {}
+        if judge is not None:
+            with judge.lock:
+                for k, n in judge.tally.items():
+                    d = n - judge.done.get(k, 0)
+                    if d > 0:
+                        counts[k] = d
+                        judge.done[k] = n
+        for e in entries:
+            if str(e.get("rule", "")).startswith("watch-"):
+                k = (e["rule"], "")
+                counts[k] = counts.get(k, 0) + 1
+        if not counts:
+            return
+        agent = prof["agent"][:64]
+        data = "".join(json.dumps({"a": agent, "r": r[:64], "p": a[:80], "n": n}, separators=(",", ":")) + "\n"
+                       for (r, a), n in counts.items()).encode("utf-8", "surrogateescape")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        today = datetime.date.today()
+        file = os.path.join(folder, today.strftime("%Y-%m-%d") + ".jsonl")
+        try:
+            os.lstat(file)
+        except FileNotFoundError:
+            try:
+                daily_sweep(folder, today)
+            except OSError:
+                pass
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
+
+def write_log(prof, entries, more, judge=None):
+    write_daily(prof, entries, judge)   # also when there is nothing to log: quiet places are counted
     if not entries and not more:
         return
     base = {"agent": prof["agent"], "tool": prof["tool"], "mode": "watch", "cmd": prof["label"]}
@@ -1077,6 +1201,7 @@ def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gat
     The helper already logged judge.entries[:logged] and a 'more' count of more0: only what came after is written."""
     try:
         os.setsid()
+        judge.done = dict(judge.tally)   # the helper writes these daily counts itself: only what comes after is ours
         dn = os.open("/dev/null", os.O_RDWR)
         for i in (0, 1, 2):
             os.dup2(dn, i)
@@ -1096,7 +1221,7 @@ def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gat
             time.sleep(0.2)
         finish.set()
         th.join()   # strace is gone, so the file is finite
-        write_log(prof, list(judge.entries[logged:]), max(0, judge.more - more0))
+        write_log(prof, list(judge.entries[logged:]), max(0, judge.more - more0), judge)
         if leftovers:
             write_log(prof, [{"op": "watch", "path": "", "rule": "watch-leftovers-ended", "count": count}], 0)
         remove_trace(trace_path, tmpdir)
@@ -1120,6 +1245,8 @@ def run_watch(prof, argv):
     if prof["cwdFile"]:
         env["LOCKBOX_CWD_FILE"] = prof["cwdFile"]
     env["UV_USE_IO_URING"] = "0"
+    if prof["clientEnv"]:
+        env.update(prof["clientEnv"])   # on top of today's environment: the agent's own client folders
     fallback = False
     seccomp = strace_works(prof, True)
     if not seccomp:
@@ -1275,7 +1402,7 @@ def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, stat
         if reader is not None:
             reader.join(1.5)
         if reader is not None and not reader.is_alive():
-            write_log(prof, list(judge.entries) + failed, judge.more)
+            write_log(prof, list(judge.entries) + failed, judge.more, judge)
             remove_trace(trace_path, tmpdir)
             return
     # Leftovers keep strace running, a backlog of lines is still being judged, or no reader ever started: the reader (if
@@ -1297,10 +1424,10 @@ def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, stat
         # nothing more can be reviewed: say what is known, free the files (strace, if still running, keeps its open file)
         if entry is not None:
             entry["note"] = NOT_REVIEWED
-            write_log(prof, entries + [entry], more0)
+            write_log(prof, entries + [entry], more0, judge)
         else:
             write_log(prof, entries + [{"op": "watch", "path": "", "rule": "watch-incomplete",
-                                        "reason": "the end of the trace could not be reviewed in time"}], more0)
+                                        "reason": "the end of the trace could not be reviewed in time"}], more0, judge)
         remove_trace(trace_path, tmpdir)
 
     if reader_alive:
@@ -1325,7 +1452,7 @@ def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, stat
     if entry is not None:
         entry["note"] = "the job's command ended; these processes are still running and are still being watched until they end"
     try:
-        write_log(prof, entries + ([entry] if entry is not None else []), more0)
+        write_log(prof, entries + ([entry] if entry is not None else []), more0, judge)
     finally:
         os.close(w)   # releases the continuation
 

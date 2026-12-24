@@ -520,3 +520,32 @@ test('afterAgentChange: switching the browser grant on kicks the image build in 
     assert.equal(calls.length, 1, 'another field, or a grant switched off: no kick');
   } finally { fs.writeFileSync(AGENTS_FILE, before); }
 });
+
+test('agentFieldAllowed(): lockboxClients needs an admin\'s own browser session, ALWAYS (not the lead\'s confirmed card, a token, the service, a member or a half-signed-in session)', () => {
+  const person = (o = {}) => ({ service: false, token: false, user: admin, isAdmin: true, isOwner: true, pendingTotp: false, ownSession: false, ...o });
+  const f = apply.agentFieldAllowed;
+  const body = { lockboxClients: ['claude'] };
+  const proof = apply.leadConfirmed();
+  // the lockbox and kept variables DO open for the lead's confirmed card; this key does not (control for the difference)
+  assert.equal(f({ lockbox: 'watch' }, person({ leadConfirmed: proof })).ok, true);
+  assert.equal(f({ lockboxEnv: ['A'] }, person({ leadConfirmed: proof })).ok, true);
+  assert.equal(f(body, person({ leadConfirmed: proof })).ok, false, 'the lead\'s confirmed card');
+  assert.equal(f(body, person({ leadConfirmed: proof })).status, 403);
+  assert.match(f(body, person({ leadConfirmed: proof })).error, /Only you can change this, in your own browser/);
+  assert.equal(f(body, person()).ok, false, 'an admin without their own browser session');
+  assert.equal(f(body, person({ leadConfirmed: { by: 'lead-confirm' } })).ok, false, 'a look-alike proof');
+  assert.equal(f(body, person({ service: true })).ok, false, 'the hub\'s own service');
+  assert.equal(f(body, person({ service: true, ownSession: true })).ok, false, 'a service call even with the flag');
+  assert.equal(f(body, person({ token: true })).ok, false, 'an API token');
+  assert.equal(f(body, person({ token: true, ownSession: true })).ok, false);
+  assert.equal(f(body, person({ isAdmin: false, user: sam })).ok, false, 'a member');
+  assert.equal(f(body, person({ isAdmin: false, user: sam, ownSession: false })).status, 403);
+  assert.equal(f(body, person({ pendingTotp: true })).ok, false, 'a session still owing its code');
+  assert.equal(f({ lockboxClients: [], lockbox: 'off' }, person({ leadConfirmed: proof })).ok, false, 'hidden among other fields');
+  assert.equal(f(body, { service: true, user: null }).ok, false, 'the hub itself');
+  assert.equal(f(body, person({ ownSession: true })).ok, true, 'an admin\'s own browser session');
+  // setting-record check(): the same
+  const r = records.byId('OPT-1124');
+  assert.ok(r, 'the record exists');
+  assert.equal(apply.check({ record: r, value: ['claude'], agent: 'tester', user: admin, isAdmin: true, ownSession: false, internal: proof }).ok, false);
+});

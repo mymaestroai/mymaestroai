@@ -98,7 +98,11 @@ test('buildProfile for a worker', () => {
   assert.strictEqual(p.cwdFile, null);
   assert.strictEqual(p.blockUnixSockets, true);
   assert.strictEqual(p.blockIoUring, true);
-  assert.deepStrictEqual(p.log, { path: path.join(w.hubRoot, 'data', 'lockbox', 'watch.jsonl'), max: 50 });
+  // the contract added log.daily and log.areas (checked in lockbox-clients.test.js); path and max are as before
+  assert.strictEqual(p.log.path, path.join(w.hubRoot, 'data', 'lockbox', 'watch.jsonl'));
+  assert.strictEqual(p.log.max, 50);
+  assert.deepStrictEqual(Object.keys(p.log).sort(), ['areas', 'daily', 'max', 'path']);
+  assert.strictEqual(p.clientEnv, null);
   assert.strictEqual(p.label, 'echo hi there');
   assert.deepStrictEqual(p.writes, [...p.writes].sort());
   assert.strictEqual(lb.buildProfile({ agent, policy, mode: 'watch', tool: 'run_job', command: 'x'.repeat(500), ...base(w) }).label.length, 300);
