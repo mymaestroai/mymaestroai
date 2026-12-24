@@ -749,7 +749,7 @@ test('uia script, web page: bounded in printed and visited elements, in time and
   const l = loop(uia.uiaScript({}));
   assert.ok(l.includes('$mmds.Count -lt 8'), 'at most 8 documents');
   assert.ok(l.includes('$mmwc.e = [Math]::Min($mmft + 4500, 7500)') && l.includes('$mmwc.w = 0; $mmft = '));
-  assert.ok(l.includes('if ($mmwc.c -gt 0 -or $mmclock.ElapsedMilliseconds -ge $mmwc.e -or ($mmclock.ElapsedMilliseconds - $mmft) -ge 3000 -or ($mmsm -and $mmrd -ge 2 -and -not $mmany -and -not $mmag)) { break }; [MMIn]::Pause(200)'), 'one shared wait, only while no page gave a control');
+  assert.ok(l.includes('if ($mmwc.c -gt 0 -or $mmclock.ElapsedMilliseconds -ge $mmwc.e -or ($mmclock.ElapsedMilliseconds - $mmft) -ge 3000) { break }; [MMIn]::Pause(200)'), 'one shared wait, only while no page gave a control');
 });
 
 test('uia script, web page: only for a Chrome window class or a Chrome document; the rest of the walk is as before', () => {

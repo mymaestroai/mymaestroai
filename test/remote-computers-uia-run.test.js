@@ -83,6 +83,7 @@ add('W', noEmpty(base({ real: [hidden(), docNode()], legacy: {} })));
 const signIn = { type: 'Window', name: 'Sign in - Google Chrome', className: 'Chrome_WidgetWin_1', framework: 'Win32', handle: 510, z: 3, x: 600, y: 300, w: 480, h: 280, tag: 'signin',
   children: [pane([docNode({ name: 'Sign in', rect: { x: 600, y: 340, w: 480, h: 240 }, controls: [{ type: 'Edit', name: 'Account name', value: '', x: 620, y: 360, w: 300, h: 30 }] })], { childrenAfterMs: 600 })] };
 add('X', sim.scenario([sim.browserWindow(), signIn], 510));
+add('X2', sim.scenario([sim.browserWindow(), { ...signIn, name: '' }], 510));
 
 // ---- the one container run --------------------------------------------------------------------------------------------------------------------------
 let memo = null;
@@ -254,12 +255,12 @@ t('O: a Document of ANOTHER window on top, the real one missing: none of its con
   once(r, 'Edit', 'Address and search bar');
   noDuplicates(r);
 });
-t('P: a menu or bubble of the same class, without a title and without any Document: no page note, page search under 800 ms', () => {
+t('P: a menu or bubble of the same class, without a title and without any Document: its controls and the note, page search at most 4600 ms', () => {
   const r = get('P');
   basics(r);
-  ok(r, !r.text.includes(uia.PAGE_NOTE) && !r.text.includes(uia.PAGE_EMPTY), 'a page note is there');
+  ok(r, !r.text.includes(uia.PAGE_NOTE) && r.text.includes(uia.PAGE_EMPTY), 'the note that no page could be read is missing');
   once(r, 'Button', 'Close'); once(r, 'Edit', 'Account name');
-  ok(r, r.parsed.ms && r.parsed.ms.page < 800, `the page search took ${r.parsed.ms && r.parsed.ms.page} ms`);
+  ok(r, r.parsed.ms && r.parsed.ms.page <= 4600, `the page search took ${r.parsed.ms && r.parsed.ms.page} ms`);
   noDuplicates(r);
 });
 t('Q: two real Documents side by side: both listed, nothing twice', () => {
@@ -310,9 +311,11 @@ t('W: a hidden Document at once and the visible Document itself only after 600 m
   ok(r, !/hidden/i.test(r.text), 'something of the hidden page is in the answer');
   noDuplicates(r);
 });
-t('X: a small sign-in window whose page appears after 600 ms: its field is listed', () => {
-  const r = get('X');
-  basics(r);
-  once(r, 'Edit', 'Account name');
-  noDuplicates(r);
-});
+for (const name of ['X', 'X2']) {
+  t(`${name}: a small sign-in window${name === 'X2' ? ' without a title' : ''} whose page appears after 600 ms: its field is listed`, () => {
+    const r = get(name);
+    basics(r);
+    once(r, 'Edit', 'Account name');
+    noDuplicates(r);
+  });
+}

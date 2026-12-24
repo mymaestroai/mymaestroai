@@ -131,7 +131,7 @@ const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0; c = 0; w = 0; e = 0; far = $false
 // sibling navigation there), each is read once without waiting, and only when none of them gave a control the whole search is repeated, for at most FIND_MS.
 // $mmph 1: still nothing, so the page is also looked for from the pixel in the middle of the empty document (or the window), up to its outermost document; it must
 // belong to this window. A document is left out only when it is known to belong to another window. $mmph 2: the documents that say they are off the screen, in $mmhd, are a last
-// resort: read only when the time is up and nothing else gave a control. A window without a title (a menu, a bubble; $mmsm) that has no document is not waited for: a window with a page has one.
+// resort: read only when the time is up and nothing else gave a control.
 const FIND_STEP = (to, call) => `$${to} = $null; foreach ($mmtr in 0, 1) { try { $${to} = ${call}; break } catch { $${to} = $null } }`;
 const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $mmwc.e = 0; $mmwc.far = $false; $mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName } catch { $mmcn = '' }; if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try { "
   + '$mmae = [System.Windows.Automation.AutomationElement]; $mmdt = [System.Windows.Automation.ControlType]::Document; $mmwc.far = $true; $mmwc.w = 0; $mmft = $mmclock.ElapsedMilliseconds; '
@@ -139,8 +139,8 @@ const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $m
   + '$mmrn = 0; for ($mmtr = 0; $mmtr -lt 3 -and $mmrn -eq 0; $mmtr++) { $mmrn = [int]$mmroot.Current.NativeWindowHandle }; if ($mmrn -eq 0) { throw \'no handle\' }; $mmdw = New-Object System.Windows.Automation.TreeWalker((New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::NativeWindowHandleProperty, $mmrn)), '
   + '(New-Object System.Windows.Automation.AndCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::ControlTypeProperty, $mmdt)), '
   + "(New-Object System.Windows.Automation.PropertyCondition($mmae::FrameworkIdProperty, 'Chrome'))))))))); "
-  + '$mmow = [string](& $mmrootof $mmroot); $mmrd = 0; $mmany = $false; $mmem = New-Object System.Collections.ArrayList; $mmsm = -not ([string]$mmroot.Current.Name).Trim(); '
-  + 'while ($true) { $mmrd++; $mmag = $false; $mmem.Clear(); $mmhd = New-Object System.Collections.ArrayList; $mmds = New-Object System.Collections.ArrayList; '
+  + '$mmow = [string](& $mmrootof $mmroot); $mmrd = 0; $mmem = New-Object System.Collections.ArrayList;'
+  + 'while ($true) { $mmrd++; $mmem.Clear(); $mmhd = New-Object System.Collections.ArrayList; $mmds = New-Object System.Collections.ArrayList; '
   + FIND_STEP('mmdk', '$mmdw.GetFirstChild($mmroot)') + '; '
   + 'while ($mmdk -ne $null -and $mmds.Count -lt 8) { [void]$mmds.Add($mmdk); ' + FIND_STEP('mmdn', '$mmdw.GetNextSibling($mmdk)') + '; $mmdk = $mmdn }; '
   + 'foreach ($mmph in 0, 1, 2) { if ($mmwc.c -gt 0) { break }; if ($mmph -eq 2) { if (($mmclock.ElapsedMilliseconds - $mmft) -lt ' + FIND_MS + ') { break }; $mmds = $mmhd }; if ($mmph -eq 1) { if (-not $mmfront) { continue }; $mmds.Clear(); try { '
@@ -149,10 +149,10 @@ const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $m
   + 'for ($mmtr = 0; $mmtr -lt 20 -and $mmup -ne $null -and $mmup.Current.NativeWindowHandle -ne $mmrn; $mmtr++) { if ($mmup.Current.ControlType -eq $mmdt) { $mmtop1 = $mmup }; $mmup = $mmdw.GetParent($mmup) }; '
   + 'if ($mmtop1 -ne $null) { [void]$mmds.Add($mmtop1) } } catch { } }; '
   + 'foreach ($mmdk in @($mmds)) { try { $mmdr = [string](& $mmrootof $mmdk); if ($mmow -and $mmdr -and $mmdr -cne $mmow) { continue }; if ($mmph -eq 1 -and (-not $mmow -or -not $mmdr)) { continue }; '
-  + 'if ($mmph -ne 2) { $mmof = [bool]$mmdk.Current.IsOffscreen; if ($mmof -and $mmrd -eq 1) { [MMIn]::Pause(100); $mmof = [bool]$mmdk.Current.IsOffscreen }; if ($mmof) { $mmag = $true; [void]$mmhd.Add($mmdk); continue } }; '
-  + '$mmcb = $mmwc.c; & $mmpage $mmdk $mmfront $false $false; if ($mmwc.c -eq $mmcb -and $mmph -ne 2) { $mmany = $true; [void]$mmem.Add($mmdk) } } catch { $mmag = $true } } }; '
-  + `if ($mmwc.c -gt 0 -or $mmclock.ElapsedMilliseconds -ge $mmwc.e -or ($mmclock.ElapsedMilliseconds - $mmft) -ge ${FIND_MS} -or ($mmsm -and $mmrd -ge 2 -and -not $mmany -and -not $mmag)) { break }; [MMIn]::Pause(200) }; `
-  + "foreach ($mmdk in @($mmem)) { & $mmpage $mmdk $mmfront $false $true }; if ($mmwc.c -eq 0 -and ($mmany -or $mmag -or -not $mmsm)) { Write-Output 'MMUIAPAGE 0 0' } } catch { }; $mmwc.e = 0 }; $mmms = $mmclock.ElapsedMilliseconds; ";
+  + 'if ($mmph -ne 2) { $mmof = [bool]$mmdk.Current.IsOffscreen; if ($mmof -and $mmrd -eq 1) { [MMIn]::Pause(100); $mmof = [bool]$mmdk.Current.IsOffscreen }; if ($mmof) { [void]$mmhd.Add($mmdk); continue } }; '
+  + '$mmcb = $mmwc.c; & $mmpage $mmdk $mmfront $false $false; if ($mmwc.c -eq $mmcb -and $mmph -ne 2) { [void]$mmem.Add($mmdk) } } catch { } } }; '
+  + `if ($mmwc.c -gt 0 -or $mmclock.ElapsedMilliseconds -ge $mmwc.e -or ($mmclock.ElapsedMilliseconds - $mmft) -ge ${FIND_MS}) { break }; [MMIn]::Pause(200) }; `
+  + "foreach ($mmdk in @($mmem)) { & $mmpage $mmdk $mmfront $false $true }; if ($mmwc.c -eq 0) { Write-Output 'MMUIAPAGE 0 0' } } catch { }; $mmwc.e = 0 }; $mmms = $mmclock.ElapsedMilliseconds; ";
 // In the ordinary walk, right after a printed element: a web view inside another program is found here.
 const PAGE_INNER = "if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { $mmwc.n = $mmn; & $mmpage $mme $mmfront $true $false; $mmn = $mmwc.n }";
 
