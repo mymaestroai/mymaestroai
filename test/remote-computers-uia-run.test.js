@@ -73,6 +73,7 @@ add('S', noEmpty(base({ legacy: { childrenAfterMs: 600 } })));
 add('T', base({ real: [hidden(), docNode({ childrenAfterMs: 800 })] }));
 add('U', noEmpty(base({ real: [hidden()] })));
 add('V', noEmpty(base({ real: false })));
+add('Y', base({ window: { handleThrows: 50 } }));   // the window's handle can never be read: the page search cannot start
 add('W', noEmpty(base({ real: [hidden(), docNode()], legacy: {} })));
 { // the hidden Document is there at once; the visible one itself appears only after 600 ms, in a branch of its own
   const sc = items[items.length - 1].scenario, late = sim.find(sc.root, 'realDoc'), holder = sim.find(sc.root, 'branchE');
@@ -319,3 +320,8 @@ for (const name of ['X', 'X2']) {
     noDuplicates(r);
   });
 }
+t('Y: the page search cannot start (the window handle is never readable): the answer says that no page could be read', () => {
+  const r = get('Y');
+  basics(r);
+  ok(r, r.lines.filter((l) => l === uia.PAGE_EMPTY).length === 1 && !r.text.includes(uia.PAGE_NOTE), 'PAGE_EMPTY must be there exactly once');
+});

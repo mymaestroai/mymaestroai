@@ -152,7 +152,7 @@ const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $m
   + 'if ($mmph -ne 2) { $mmof = [bool]$mmdk.Current.IsOffscreen; if ($mmof -and $mmrd -eq 1) { [MMIn]::Pause(100); $mmof = [bool]$mmdk.Current.IsOffscreen }; if ($mmof) { [void]$mmhd.Add($mmdk); continue } }; '
   + '$mmcb = $mmwc.c; & $mmpage $mmdk $mmfront $false $false; if ($mmwc.c -eq $mmcb -and $mmph -ne 2) { [void]$mmem.Add($mmdk) } } catch { } } }; '
   + `if ($mmwc.c -gt 0 -or $mmclock.ElapsedMilliseconds -ge $mmwc.e -or ($mmclock.ElapsedMilliseconds - $mmft) -ge ${FIND_MS}) { break }; [MMIn]::Pause(200) }; `
-  + "foreach ($mmdk in @($mmem)) { & $mmpage $mmdk $mmfront $false $true }; if ($mmwc.c -eq 0) { Write-Output 'MMUIAPAGE 0 0' } } catch { }; $mmwc.e = 0 }; $mmms = $mmclock.ElapsedMilliseconds; ";
+  + "foreach ($mmdk in @($mmem)) { & $mmpage $mmdk $mmfront $false $true } } catch { }; if ($mmwc.c -eq 0) { Write-Output 'MMUIAPAGE 0 0' }; $mmwc.e = 0 }; $mmms = $mmclock.ElapsedMilliseconds; ";
 // In the ordinary walk, right after a printed element: a web view inside another program is found here.
 const PAGE_INNER = "if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { $mmwc.n = $mmn; & $mmpage $mme $mmfront $true $false; $mmn = $mmwc.n }";
 
