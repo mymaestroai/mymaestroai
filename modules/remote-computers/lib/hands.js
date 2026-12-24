@@ -22,8 +22,8 @@ const FORMS = {
   send: '(?:re)?send', submit: '(?:re)?submit', publish: '(?:re)?publish',
 };
 // post is a verb and a noun. It is the action when it starts the name (Post, Post reply, Post Tweet, Post (Ctrl+Enter)) unless a noun phrase follows (Post office,
-// Post code, Post 12, Post-production), or when it ends the name after "and" or "&" (Save and post). Anywhere else it is a noun (Next post, Blog posts).
-const POST_RE = /^[^A-Za-z0-9]*(?:re)?post(?![A-Za-z0-9]|-[A-Za-z]|\s+(?:\d+(?=\s*$)|offices?|codes?|box|titles?|dates?|types?|ids?|numbers?|history|details|settings|options|views?|counts?|categor(?:y|ies)|authors?|formats?|mortem|season|by|from)(?![A-Za-z0-9]))|(?:(?<![A-Za-z0-9])and\s+|&\s*)post[^A-Za-z0-9]*$/i;
+// Post code, Post 12, Post-production; Repost has none), or when it ends the name after "and" or "&" (Save and post). Anywhere else it is a noun (Next post, Blog posts).
+const POST_RE = /^[^A-Za-z0-9]*(?:repost(?![A-Za-z0-9])|post(?![A-Za-z0-9]|-[A-Za-z]|\s+(?:\d+(?=\s*$)|offices?|codes?|box|titles?|dates?|types?|ids?|numbers?|history|details|settings|options|views?|counts?|categor(?:y|ies)|authors?|formats?|mortem|season)(?![A-Za-z0-9])))|(?:(?<![A-Za-z0-9])and\s+|&\s*)post[^A-Za-z0-9]*$/i;
 const WORD_RES = IRREVERSIBLE.map((w) => [w, w === 'post' ? POST_RE : whole(FORMS[w] || w.replace(/ /g, '\\s+'))]);
 
 // -> the words of the list that appear (whole words, any capitals) in the text.
