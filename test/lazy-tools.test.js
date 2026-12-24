@@ -113,6 +113,11 @@ test('upFront: create_task brings schedule_task along; schedule_task alone bring
   assert.ok(!up3.has('schedule_task'));
 });
 
+test('upFront: a tool named like an inherited object property (constructor, toString) is an ordinary tool', () => {
+  const up = LT.upFront({ names: ['constructor', 'toString', 'create_task', 'schedule_task'], recent: ['constructor', 'toString', 'create_task'] });
+  assert.deepEqual([...up].sort(), ['constructor', 'create_task', 'schedule_task', 'toString']);
+});
+
 // ── wallet_, hl_, mail_ and TURN_TOOLS are never held ────────────────────────────
 
 test('wallet_, hl_, mail_ and TURN_TOOLS never held back, whatever the turn', () => {
