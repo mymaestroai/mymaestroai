@@ -86,7 +86,7 @@ function rig({ env = 'testnet', unlocked = true, paused = false, mids = { ETH: '
     // `state.lag` = how many reads after an approval still answer with the old value (Infinity: never).
     now: () => state.now, sleep: async (ms) => { state.svcSleeps.push(ms); },
     clients: () => ({ public: { readContract: async () => { state.reads++; if (state.lag > 0 && state.seenOld !== undefined) { state.lag--; return state.seenOld; } return state.allow; } } }),
-    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate,
+    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate, waitMeta: WalletService.prototype.waitMeta,
     sendTransaction: async (tx) => {
       state.sent.push(tx); const step = tx._meta && tx._meta.step; const f = state.fail[step];
       const applyApprove = () => { if (tx.functionName === 'approve' && !tx.dryRun) { state.seenOld = state.allow; state.allow = tx.args[1]; } };
@@ -320,11 +320,36 @@ describe('hyperliquid service: verifier review items', () => {
     const d = await r.hl.deposit({ agent: 'trader', usdc: 20 }); assert.strictEqual(d.ok, true);
     assert.deepStrictEqual(r.state.sent.map(t => t._meta.step + (t._meta.attempt ? '#' + t._meta.attempt : '')), ['hl-deposit approve', 'hl-deposit relay#1', 'hl-deposit relay#2']);
     assert.deepStrictEqual(r.state.sleeps, [3000]);
-    const p = rig({ env: 'mainnet' }); p.enableAll(); p.state.fail['hl-deposit relay'] = 9;
+    const p = rig({ env: 'mainnet' }); p.enableAll(); p.state.fail['hl-deposit relay'] = 20;
     await assert.rejects(p.hl.deposit({ agent: 'trader', usdc: 20 }), /Simulation failed.*was revoked/s);
-    assert.deepStrictEqual(p.state.sent.map(t => t._meta.step), ['hl-deposit approve', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit revoke']);
-    assert.deepStrictEqual(p.state.sleeps, [3000, 3000], 'three attempts, two pauses');
+    assert.deepStrictEqual(p.state.sent.map(t => t._meta.step), ['hl-deposit approve', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit relay', 'hl-deposit revoke']);
+    assert.deepStrictEqual(p.state.sleeps, repeat(5, 3000), 'six attempts, five pauses');
+    assert.deepStrictEqual(p.state.sent.filter(t => t._meta.step === 'hl-deposit relay').map(t => t._meta.attempt), [1, 2, 3, 4, 5, 6]);
+    assert.ok(p.state.sent.filter(t => t._meta.step === 'hl-deposit relay').every(t => typeof t._meta.allowancePolls === 'number' && typeof t._meta.allowanceWaitedMs === 'number'));
+    assert.ok(p.state.sent.filter(t => t._meta.step === 'hl-deposit approve').every(t => !('allowancePolls' in t._meta)));
   });
+  it('deposit: a bridge simulation that fails with "insufficient funds" in its text is not tried again and the approval is revoked', async () => {
+    const r = rig({ env: 'mainnet' }); r.enableAll();
+    const orig = r.service.sendTransaction;
+    r.service.sendTransaction = async (tx) => {
+      if (tx._meta && tx._meta.step === 'hl-deposit relay') {
+        r.state.sent.push(tx);
+        throw new Error('Simulation failed, so nothing was sent: insufficient funds for gas * price + value');
+      }
+      return orig(tx);
+    };
+    await assert.rejects(r.hl.deposit({ agent: 'trader', usdc: 20 }), /Simulation failed.*insufficient funds.*was revoked/s);
+    assert.deepStrictEqual(r.state.sent.map(t => t._meta.step), ['hl-deposit approve', 'hl-deposit relay', 'hl-deposit revoke']);
+    assert.deepStrictEqual(r.state.sleeps, []);
+  });
+  it('deposit: the bridge send that passes on the 6th try carries the wait in its _meta', async () => {
+    const r = rig({ env: 'mainnet', lag: 2 }); r.enableAll(); r.state.fail['hl-deposit relay'] = 5;
+    const d = await r.hl.deposit({ agent: 'trader', usdc: 20 });
+    assert.strictEqual(d.ok, true);
+    const last = r.state.sent.filter(t => t._meta.step === 'hl-deposit relay').slice(-1)[0];
+    assert.strictEqual(typeof last._meta.allowancePolls, 'number'); assert.strictEqual(typeof last._meta.allowanceWaitedMs, 'number');
+  });
+  const repeat = (n, v) => Array.from({ length: n }, () => v);
   it('caps are not racy: overlapping signing calls run one at a time, so the second sees the first in the ledger', async () => {
     const r = rig({ env: 'mainnet' }); r.enableAll(); r.hl.configure({ caps: { maxDepositPerCall: 300, maxDepositPerDay: 500 } });
     const results = await Promise.allSettled([r.hl.deposit({ agent: 'trader', usdc: 300 }), r.hl.deposit({ agent: 'trader', usdc: 300 })]);
