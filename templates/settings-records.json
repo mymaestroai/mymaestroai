@@ -13761,9 +13761,9 @@
    "labels": [
     "⚡ Load tools on demand"
    ],
-   "what": "Sends only the basic tools with each message and loads others when the agent asks for them. This keeps each message smaller.",
-   "when": "Leave it on to save plan or money. Turn it off if an agent often fails to find a tool it needs.",
-   "risk": "Turning it off makes every message bigger, so it uses more of your plan or more money.",
+   "what": "Sends each agent only the basic tools with every message (files, web, memory, asking other agents and you) and loads the rest when the agent needs them. The agent sees what else it has, by name or by group. It covers chats, questions between agents, temporary helpers and hand-offs. Tools that a message or an agent's own files name are there from the start. Codex models do this by themselves, whatever this is set to.",
+   "when": "Leave it on to save plan or money and to leave small local models more room for the conversation. Turn it off if an agent often fails to find a tool it has.",
+   "risk": "Turning it off sends every tool with every message, so it uses more of your plan or more money. It never changes what an agent is allowed to do.",
    "def": "Default: on. We recommend leaving it on.",
    "restart": false,
    "danger": "care",
@@ -13788,7 +13788,7 @@
      "selector": "#lazy-tools-label"
     }
    ],
-   "facts": "default on (anything but false) lib/settings.js:294, server.js:147; toggled live by the settings route server.js:2196-2201 so no restart; not used for helper agents or prescan mode lib/sdk-chat.js:3099"
+   "facts": "default on (anything but false) lib/settings.js:395; live, no restart (toggle server.js:2595-2599 via lib/settings-apply.js:418); decided by lib/lazy-tools.js: core tools and the tools offered only on the turn that needs them and wallet and mailbox tools (CORE, TURN_TOOLS, ALWAYS_PREFIX), tools named in the agent's SOUL.md, TOOLS.md or IDENTITY.md, and on the gateway also those named in the message or used in the last 3 replies (lib/sdk-chat.js:4980-4993 lazyPlan, minSaved 3000); gateway: request_tools lists the held-back groups (lib/lazy-tools.js loadToolDef, resolve); Claude client: per-tool alwaysLoad marks, the rest behind its own tool search (lib/sdk-chat.js:7682-7709); Codex: defers by itself, no switch; not used with pre-scan on, in a module's own turns, for the self-check agent, or when little would be saved (lib/sdk-chat.js:4895-4896)"
   },
   {
    "id": "OPT-0452",

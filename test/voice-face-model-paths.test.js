@@ -314,22 +314,19 @@ test('gateway output ceiling: tools loaded mid-turn by lazy loading are counted 
   const requestTools = { type: 'function', function: { name: 'request_tools', description: 'load', parameters: { type: 'object', properties: { categories: { type: 'array' } } } } };
   const g = gatewayRun({
     model: 'local/test-model',
-    calls: [[toolCallWith('c1', 'request_tools', { categories: ['big'] })], chunksOf(['Loaded.'])],
+    calls: [[toolCallWith('c1', 'request_tools', { categories: ['Big'] })], chunksOf(['Loaded.'])],
     extra: {
       getAgents: ceilingAgent('local/test-model'),
-      ALWAYS_INCLUDE: [], TOOL_CATEGORIES: { big: /^Big_/ }, global: { __lazyToolsEnabled: true },
-      // the sandbox does not slice the real filter out of sdk-chat.js; this mirrors it (categorised tools only when their category is active, the rest always)
-      filterToolsByCategories: (tools, active) => tools.filter(t => {
-        const name = t.function.name;
-        if (name === 'request_tools') return true;
-        return /^Big_/.test(name) ? active.has('big') : true;
-      }),
+      // updated on purpose (lazy tools, lib/lazy-tools): the real planner holds the four Big_ tools back (one group, "Big", by the word
+      // before the first underscore) and builds request_tools itself; the static request_tools buildAllTools returns never goes out
+      lazyTools: L('lazy-tools'), agentOwnTexts: async () => [], recentToolNamesFor: () => [], global: { __lazyToolsEnabled: true },
       buildAllTools: async () => ({ openaiTools: [requestTools, echoTool, big(1), big(2), big(3), big(4)], handlers: new Map([['Echo', async () => 'echoed']]) }),
     },
   });
   await g.exec();
   assert.equal(g.opts.length, 2);
   assert.ok(!g.opts[0].tools.some(t => /^Big_/.test(t.function.name)), 'call 1 has no big tools');
+  assert.equal(g.opts[0].tools.filter(t => t.function.name === 'request_tools').length, 1, 'call 1 has the load tool');
   assert.ok(g.opts[1].tools.length > g.opts[0].tools.length, 'the tool set grew');
   const grew = JSON.stringify(g.opts[1].tools).length - JSON.stringify(g.opts[0].tools).length;
   assert.ok(grew >= 20000, `grew by ${grew} chars`);
