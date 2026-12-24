@@ -2153,7 +2153,8 @@ test('refusal words: buttons that buy, pay, send, submit or publish are refused,
     ['Send', 'send'], ['Send message', 'send'], ['Resend code', 'send'], ['Submit', 'submit'], ['SUBMIT FORM', 'submit'], ['Publish', 'publish'],
     ['Post', 'post'], ['Post reply', 'post'], ['Repost', 'post'], ['Save and post', 'post'],
     ['Post!', 'post'], ['+ Post', 'post'], ['Save & post', 'post'], ['Post to group', 'post'], ['Check out!', 'checkout'], ['Check\nout', 'checkout'], ['Check out now', 'checkout'], ['Send\u2026', 'send'], ['re-send', 'send'], ['Repay loan', 'pay'], ['Place  the order', 'place order'],
-    ['Post Tweet', 'post'], ['Post 2 photos', 'post'], ['Repost 3 comments', 'post'], ['Repost from drafts', 'post'], ['Repost 12', 'post'], ['Post from drafts', 'post'], ['Post by email', 'post'], ['Post feedback', 'post'], ['Post (Ctrl+Enter)', 'post'], ['Post privately', 'post'], ['Post anything at all', 'post'], ['Place your pre-order', 'place order'], ['Pre-order', 'place order'],
+    ['Post Tweet', 'post'], ['Post 2 photos', 'post'], ['Repost 3 comments', 'post'], ['Repost from drafts', 'post'], ['Repost 12', 'post'], ['Confirm and repost', 'post'], ['Confirm and post now', 'post'],
+    ['Check out via PayPal', 'checkout'], ['Check out using card', 'checkout'], ['Check out your cart', 'checkout'], ['Check out 3 items', 'checkout'], ['Post from drafts', 'post'], ['Post by email', 'post'], ['Post feedback', 'post'], ['Post (Ctrl+Enter)', 'post'], ['Post privately', 'post'], ['Post anything at all', 'post'], ['Place your pre-order', 'place order'], ['Pre-order', 'place order'],
     ['Preorder now', 'place order'], ['Place my mobile order', 'place order'], ['Order today', 'place order'], ['Check out:', 'checkout'],
   ];
   for (const [name, word] of ref) {
@@ -2168,7 +2169,7 @@ test('refusal words: buttons that buy, pay, send, submit or publish are refused,
   const harmless = ['Sort order', 'Order', 'Orders', 'Order history', 'Order by date', 'Post office', 'Post code', 'Blog posts', 'Next post', 'Posts', 'Poster',
     'Purchase history', 'Purchase order', 'Pay period', 'Payment methods', 'PayPal', 'Check-out date', 'Check out our blog', 'Sender', 'Sent',
     'Buyer guide', 'Publisher', 'Submitted', 'Search', 'Checkbox',
-    'Workplace order', 'Border now', 'Place ordering', 'Godsend', 'Sendai', 'Republished', 'Checkout time', 'Pay gap', 'View post', 'Post 12', 'Signpost', 'Order nowhere', 'Post title', 'Reposted by Ann', 'Post-production', 'Postpone', 'Pre-order history', 'Preorders', 'Check out: our blog'];
+    'Workplace order', 'Border now', 'Place ordering', 'Godsend', 'Sendai', 'Republished', 'Checkout time', 'Pay gap', 'View post', 'Post 12', 'Signpost', 'Order nowhere', 'Post title', 'Reposted by Ann', 'Banks and post offices', 'Pages & posts', 'Check out the docs', 'Check out more articles', 'Post-production', 'Postpone', 'Pre-order history', 'Preorders', 'Check out: our blog'];
   // a long name does not slow the check down
   const t0 = process.hrtime.bigint();
   for (const part of ['place a ', 'check out ', 'post ', '& ', ' ', 'order ']) H.checkClick(part.repeat(2000), []);
