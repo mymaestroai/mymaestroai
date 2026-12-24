@@ -18560,7 +18560,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           // (no generic heading: the header says who is asking; the restart row says what restarts)
           html = '<div class="question-modal question-ask question-fixed"><div class="question-scroll">'
             + `<p class="question-text">${esc(questions[0].question)}</p>`
-            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
+            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : kind === 'detail-plain' ? ' class="question-row-detail question-row-plain"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
             + '</div>'   // .question-scroll ends: Cancel and Confirm stay in view
             + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;

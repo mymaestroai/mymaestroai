@@ -738,6 +738,82 @@ test('remove takes the room off the list but keeps its files; creating the same 
   });
 });
 
+test('gen: every create writes a fresh random generation id (32 hex), also one that brings a kept folder back; update keeps it, remove keeps it in room.removed.json; it is not the machine id and is never listed', async () => {
+  await withEnv(async ({ rooms, dirOf }) => {
+    const readJson = (f) => JSON.parse(fs.readFileSync(path.join(dirOf('office'), f), 'utf8'));
+    const mid = () => fs.readFileSync(path.join(dirOf('office'), 'identity', 'machine-id'), 'utf8').trim();
+    const seen = [];
+    const first = await rooms.create(spec({ precondition: async (s) => { seen.push(s); } }));
+    assert.deepEqual(seen, [{ room: null, gen: null, kept: false, keptGen: null, program: seen[0].program }]);
+    const gen1 = readJson('room.json').gen;
+    assert.match(gen1, /^[0-9a-f]{32}$/);
+    assert.notEqual(gen1, mid(), 'not the machine id');
+    assert.equal(first.gen, gen1, 'the result carries it, but not as a listed property');
+    assert.ok(!Object.keys(first).includes('gen') && !JSON.stringify(first).includes(gen1));
+    const machineId = mid();
+    // never shown: not in list, get or status
+    assert.ok(!JSON.stringify(await rooms.list()).includes(gen1));
+    assert.ok(!JSON.stringify(await rooms.get('office')).includes(gen1));
+    assert.ok(!JSON.stringify(await rooms.status('office')).includes(gen1));
+    assert.deepEqual(await rooms.gens('office'), { gen: gen1, keptGen: null });
+    // update keeps it, and a precondition is handed it
+    const upd = await rooms.update('office', { name: 'Renamed' }, { precondition: async (s) => { seen.push(s); } });
+    assert.equal(readJson('room.json').gen, gen1);
+    assert.equal(upd.gen, gen1);
+    assert.equal(seen[1].gen, gen1);
+    // an argument cannot set it
+    await rooms.update('office', { gen: 'f'.repeat(32), name: 'Renamed' });
+    assert.equal(readJson('room.json').gen, gen1);
+    // remove keeps it in room.removed.json
+    await rooms.remove('office');
+    assert.equal(readJson('room.removed.json').gen, gen1);
+    assert.deepEqual(await rooms.gens('office'), { gen: null, keptGen: gen1 });
+    const again = [];
+    const back = await rooms.create(spec({ precondition: async (s) => { again.push(s); } }));
+    assert.equal(again[0].kept, true); assert.equal(again[0].keptGen, gen1); assert.equal(again[0].gen, null);
+    const gen2 = readJson('room.json').gen;
+    assert.match(gen2, /^[0-9a-f]{32}$/);
+    assert.notEqual(gen2, gen1, 'a room brought back is a new generation');
+    assert.equal(back.gen, gen2);
+    assert.equal(mid(), machineId, 'the machine id (licences) stays the same');
+    assert.equal(readJson('room.json').identity.machineId, machineId);
+    // remove, create, remove, create: all different
+    await rooms.remove('office'); await rooms.create(spec());
+    const gen3 = readJson('room.json').gen;
+    assert.ok(new Set([gen1, gen2, gen3]).size === 3);
+    assert.equal(mid(), machineId);
+    // a wiped id is new again
+    await rooms.remove('office', { wipe: true });
+    await rooms.create(spec());
+    assert.ok(![gen1, gen2, gen3].includes(readJson('room.json').gen));
+  });
+});
+
+test('gen: a room made before gen existed has none (null), is never rewritten for it, and still works through update and remove; a create gives it one', async () => {
+  await withEnv(async ({ rooms, dirOf }) => {
+    await rooms.create(spec());
+    const file = path.join(dirOf('office'), 'room.json');
+    const j = JSON.parse(fs.readFileSync(file, 'utf8')); delete j.gen;
+    fs.writeFileSync(file, JSON.stringify(j, null, 2) + '\n');
+    const raw = fs.readFileSync(file, 'utf8');
+    assert.deepEqual(await rooms.gens('office'), { gen: null, keptGen: null });
+    await rooms.list(); await rooms.get('office');
+    assert.equal(fs.readFileSync(file, 'utf8'), raw, 'reading never rewrites it');
+    const seen = [];
+    await rooms.update('office', { allow: ['a.com:443'] }, { precondition: async (s) => { seen.push(s); } });
+    assert.equal(seen[0].gen, null);
+    assert.ok(!('gen' in JSON.parse(fs.readFileSync(file, 'utf8'))), 'update does not add one');
+    await rooms.remove('office', { precondition: async (s) => { seen.push(s); } });
+    assert.equal(seen[1].gen, null);
+    assert.ok(!('gen' in JSON.parse(fs.readFileSync(path.join(dirOf('office'), 'room.removed.json'), 'utf8'))));
+    assert.deepEqual(await rooms.gens('office'), { gen: null, keptGen: null });
+    const k = [];
+    await rooms.create(spec({ precondition: async (s) => { k.push(s); } }));
+    assert.deepEqual([k[0].kept, k[0].keptGen], [true, null]);
+    assert.match(JSON.parse(fs.readFileSync(file, 'utf8')).gen, /^[0-9a-f]{32}$/);
+  });
+});
+
 test('create {fresh:true} refuses any existing room folder (kept removed room, live room, bare folder); removedIds lists kept removed rooms; a plain create still restores', async () => {
   await withEnv(async ({ rooms, dirOf }) => {
     assert.deepEqual(rooms.removedIds(), []);
@@ -1323,5 +1399,168 @@ test('hit: runs roomctl hit X Y through the label-checked exec by Id; exit 3 JSO
       st.hitAnswer = () => ({ code: 0, stdout: Buffer.from(bad), stderr: '' });
       assert.deepEqual(await rooms.hit('office', 5, 5), { ok: false, reason: 'unclear' }, 'an answer without the window id is not an answer: ' + JSON.stringify(bad));
     }
+  });
+});
+
+// ── install with a confirmed fingerprint (sha256): checked on the private staged copy, before any container is started ──
+const sha256Of = (s) => require('crypto').createHash('sha256').update(s).digest('hex');
+test('install with sha256: a file swapped after the preview is refused; no container, old program kept, stage emptied', async () => {
+  await withEnv(async ({ rooms, st, base, dirOf }) => {
+    await rooms.create(spec({ launch: undefined }));
+    const file = path.join(base, 'Tool-1.0.AppImage'); fs.writeFileSync(file, 'the file the owner saw');
+    const confirmed = sha256Of('the file the owner saw');
+    const appDir = path.join(dirOf('office'), 'app');
+    fs.mkdirSync(path.join(appDir, 'old')); fs.writeFileSync(path.join(appDir, 'old', 'f'), 'old');
+    fs.writeFileSync(file, 'a swapped file');   // after the preview, before the install
+    let ran = 0; st.oneShot = async () => { ran++; return 0; };
+    const before = st.calls.length;
+    await assert.rejects(rooms.install('office', { file, sha256: confirmed }), (e) => e.message === 'The file is not the one that was confirmed, so nothing was installed.');
+    assert.equal(ran, 0, 'no container ran');
+    assert.equal(st.calls.slice(before).filter((c) => c.args[0] === 'run').length, 0, 'no docker run at all');
+    assert.equal(fs.readFileSync(path.join(appDir, 'old', 'f'), 'utf8'), 'old', 'the old program is kept');
+    assert.deepEqual(fs.readdirSync(path.join(dirOf('office'), 'stage')), [], 'the stage is emptied');
+    assert.equal(fs.existsSync(path.join(dirOf('office'), 'app.new')), false);
+    assert.equal((await rooms.get('office')).installed, null);
+  });
+});
+
+test('install with sha256: the matching fingerprint installs; none given installs as before; a malformed one is refused before anything', async () => {
+  await withEnv(async ({ rooms, st, base, dirOf }) => {
+    await rooms.create(spec({ launch: undefined }));
+    const file = path.join(base, 'Tool-1.0.AppImage'); fs.writeFileSync(file, 'program bytes');
+    st.oneShot = async (args) => { const src = args.find((x) => /dst=\/room\/app$/.test(x)).match(/src=([^,]+)/)[1]; fs.mkdirSync(path.join(src, 'squashfs-root'), { recursive: true }); fs.writeFileSync(path.join(src, 'squashfs-root', 'AppRun'), '#!/bin/sh\n'); return 0; };
+    for (const bad of ['abc', sha256Of('program bytes').toUpperCase(), 7, null, '']) { const n = st.calls.length; await assert.rejects(rooms.install('office', { file, sha256: bad }), /64 lower-case hex/); assert.equal(st.calls.length, n, 'nothing was asked of Docker'); }
+    const res = await rooms.install('office', { file, sha256: sha256Of('program bytes') });
+    assert.equal(res.installed, true);
+    assert.equal((await rooms.get('office')).installed.name, 'Tool-1.0.AppImage');
+    assert.deepEqual(fs.readdirSync(path.join(dirOf('office'), 'stage')), []);
+    assert.equal((await rooms.install('office', { file })).installed, true);
+  });
+});
+
+// ── preconditions: the last check is made inside the room's own lock, right before the change ──
+const CHANGED_MSG = 'It changed while you were answering, so nothing was done.';
+
+test('precondition on update: the allow list changed between the preview and the action = refused with the plain sentence, room.json untouched; a holding one changes it', async () => {
+  await withEnv(async ({ rooms, dirOf }) => {
+    await rooms.create(spec({ allow: ['a.example.com'] }));
+    const seen = (await rooms.get('office')).allow;   // what the preview saw
+    await rooms.update('office', { allow: ['other-admin.example.com'] });   // another admin, after the preview
+    const file = path.join(dirOf('office'), 'room.json');
+    const before = fs.readFileSync(file, 'utf8');
+    await assert.rejects(rooms.update('office', { allow: ['mine.example.com'] }, { precondition: ({ room }) => JSON.stringify(room.allow) === JSON.stringify(seen) }), (e) => e.message === CHANGED_MSG && e.code === 'ECHANGED');
+    assert.equal(fs.readFileSync(file, 'utf8'), before, 'nothing was written');
+    const ok = await rooms.update('office', { allow: ['mine.example.com'] }, { precondition: ({ room }) => room.allow.join() === 'other-admin.example.com:443' });
+    assert.deepEqual(ok.allow, ['mine.example.com:443'], 'the answer is the list as saved inside the step');
+    // no precondition: as before; one that returns nothing (not false) lets it through
+    assert.deepEqual((await rooms.update('office', { allow: [] })).allow, []);
+    assert.deepEqual((await rooms.update('office', { allow: ['x.example.com'] }, { precondition: () => undefined })).allow, ['x.example.com:443']);
+    await assert.rejects(rooms.update('office', { allow: [] }, { precondition: 'yes' }), /must be a function/);
+  });
+});
+
+test('precondition on create: the room (or a removed one\'s kept files) appeared since the preview = refused before any folder is made', async () => {
+  await withEnv(async ({ rooms, dirOf }) => {
+    const mine = { exists: false, kept: false };
+    const pre = ({ room, kept }) => room === null && kept === mine.kept;
+    await rooms.create(spec({ id: 'taken' }));
+    await assert.rejects(rooms.create({ ...spec({ id: 'taken' }), precondition: pre }), (e) => e.message === CHANGED_MSG);
+    assert.equal((await rooms.get('taken')).name, 'Office', 'the room that was there is untouched');
+    await rooms.remove('taken');   // its files are kept now: kept is true
+    await assert.rejects(rooms.create({ ...spec({ id: 'taken' }), precondition: pre }), (e) => e.message === CHANGED_MSG);
+    assert.equal(fs.existsSync(path.join(dirOf('taken'), 'room.json')), false, 'nothing was brought back');
+    const back = await rooms.create({ ...spec({ id: 'taken', name: 'Back' }), precondition: ({ room, kept }) => room === null && kept === true });
+    assert.equal(back.name, 'Back');
+    const fresh = await rooms.create({ ...spec({ id: 'brand-new' }), precondition: pre });
+    assert.equal(fresh.id, 'brand-new');
+  });
+});
+
+test('programState: running, stopped (no container, or the program says so) and unknown (roomctl cannot say)', async () => {
+  await withEnv(async ({ rooms, st }) => {
+    await rooms.create(spec());
+    assert.equal(await rooms.programState('office'), 'stopped', 'no container');
+    await rooms.ensureRunning('office');
+    st.appRunning = false;
+    assert.equal(await rooms.programState('office'), 'stopped');
+    st.appRunning = true;
+    assert.equal(await rooms.programState('office'), 'running');
+    st.appStatus = () => ({ code: 1, stdout: Buffer.alloc(0), stderr: 'boom' });
+    assert.equal(await rooms.programState('office'), 'unknown');
+    st.appStatus = null;
+    st.override = (args) => (args[0] === 'inspect' ? 'Cannot connect to the Docker daemon' : null);
+    assert.equal(await rooms.programState('office'), 'unknown', 'Docker could not say');
+  });
+});
+
+test('precondition on remove: a program started between the preview and the action is seen inside the lock = refused, the container is not removed, the room stays listed', async () => {
+  await withEnv(async ({ rooms, st }) => {
+    await rooms.create(spec());
+    await rooms.ensureRunning('office');
+    st.appRunning = true;                        // the preview saw "stopped"; the program was started meanwhile (by anything)
+    const cardSaid = 'stopped';
+    const before = st.calls.length;
+    await assert.rejects(rooms.remove('office', { precondition: async ({ program }) => (await program()) === cardSaid }), (e) => e.message === CHANGED_MSG);
+    assert.ok(st.ctrs.has('mm-room-tag1-office'), 'the container is still there');
+    assert.equal(st.calls.slice(before).filter((c) => c.args[0] === 'rm').length, 0, 'no docker rm was asked');
+    assert.deepEqual((await rooms.list()).map((r) => r.id), ['office']);
+    assert.equal(fs.existsSync(path.join(rooms.paths('office').dir, 'room.json')), true);
+    // as an Undo the add-on's own precondition throws its sentence from inside the lock
+    await assert.rejects(rooms.remove('office', { precondition: async ({ program }) => { if ((await program()) !== 'stopped') throw new Error('Its program is running, so unsaved work could be lost. Stop the program first.'); return true; } }), /Stop the program first/);
+    assert.ok(st.ctrs.has('mm-room-tag1-office'));
+    // stopped now: the same precondition lets it through
+    st.appRunning = false;
+    assert.equal((await rooms.remove('office', { precondition: async ({ program }) => (await program()) === 'stopped' })).removed, true);
+    assert.equal(st.ctrs.size, 0);
+  });
+});
+
+test('precondition on remove and install: the room itself (renamed since) is seen fresh from room.json; install is refused before Docker or the file is touched', async () => {
+  await withEnv(async ({ rooms, st, base }) => {
+    await rooms.create(spec());
+    await rooms.update('office', { name: 'Renamed since' });
+    await assert.rejects(rooms.remove('office', { precondition: ({ room }) => room.name === 'Office' }), (e) => e.message === CHANGED_MSG);
+    assert.equal((await rooms.get('office')).name, 'Renamed since');
+    const file = path.join(base, 'Tool-1.0.AppImage'); fs.writeFileSync(file, 'program bytes');
+    const before = st.calls.length;
+    await assert.rejects(rooms.install('office', { file, sha256: sha256Of('program bytes'), precondition: ({ room }) => room.installed === null && room.name === 'Office' }), (e) => e.message === CHANGED_MSG);
+    assert.equal(st.calls.length, before, 'nothing was asked of Docker');
+    assert.equal(fs.existsSync(rooms.paths('office').stage), false, 'no stage folder was even made');
+    assert.equal((await rooms.get('office')).installed, null);
+  });
+});
+
+test('startApp takes the room\'s lock: a start and a remove at the same time are serialised, the remove\'s check sees the program the start made, and nothing deadlocks', async () => {
+  await withEnv(async ({ rooms, st }) => {
+    await rooms.create(spec());
+    let release; st.buildGate = new Promise((r) => { release = r; });   // the first start waits inside ensureImage, holding the lock
+    const start = rooms.startApp('office');
+    await new Promise((r) => setTimeout(r, 20));
+    let seen = null;
+    const remove = rooms.remove('office', { precondition: async ({ program }) => { st.calls.push({ args: ['MARK', 'precondition'] }); seen = await program(); return true; } });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(seen, null, 'the remove has not looked yet: the start holds the lock');
+    assert.ok(!st.calls.some((c) => c.args[0] === 'rm'), 'and nothing was removed');
+    st.appRunning = true;   // what the start leaves behind
+    release();
+    assert.deepEqual(await start, { ok: true, pid: 9 });
+    const r = await remove;
+    assert.equal(seen, 'running', 'the check was made after the start, under the lock');
+    assert.equal(r.removed, true);
+    const order = st.calls.map((c) => (c.args[0] === 'exec' && c.args.includes('app-start') ? 'start' : c.args[0] === 'MARK' ? 'check' : null)).filter(Boolean);
+    assert.deepEqual(order, ['start', 'check'], 'the program was started before the check, never between the check and the removal');
+  });
+});
+
+test('ensureRunning and startApp still run one after the other for one room (no nested lock), and a failed start frees the lock', async () => {
+  await withEnv(async ({ rooms, st }) => {
+    await rooms.create(spec());
+    const both = await Promise.all([rooms.ensureRunning('office'), rooms.startApp('office'), rooms.ensureRunning('office')]);
+    assert.equal(both[0].running, true);
+    assert.deepEqual(both[1], { ok: true, pid: 9 });
+    await rooms.update('office', { launch: '' });
+    await assert.rejects(rooms.startApp('office'), /no launch command/);
+    assert.equal((await rooms.update('office', { name: 'Still works' })).name, 'Still works', 'the lock was released');
+    assert.equal(st.ctrs.size, 1);
   });
 });

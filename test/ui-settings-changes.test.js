@@ -131,14 +131,17 @@ test('fixedRows: change.details become rows after the others, in full, escaped b
   const details = [
     { label: 'Command', value: long },
     { label: 'Environment', value: 'CUDA_VISIBLE_DEVICES\nHF_HOME' },
-    { label: 'Notes', value: '<script>alert(1)</script> & more' },
+    { label: 'Notes', value: '<script>alert(1)</script> & more', plain: true },
+    { label: 'Plain-ish', value: '1\n2', plain: 'true' },
     { label: 'Number', value: 42 }, { label: 7, value: 'x' }, null, 'text', { label: '   ', value: 'no label' },
   ];
   const rows = H.fixedRows({ name: 'Local model qwen', before: undefined, after: 'llama.cpp, default context, on', details });
-  assert.deepStrictEqual(rows.map((r) => r[0]), ['Setting', 'Now', 'After', 'Command', 'Environment', 'Notes']);
+  assert.deepStrictEqual(rows.map((r) => r[0]), ['Setting', 'Now', 'After', 'Command', 'Environment', 'Notes', 'Plain-ish']);
   assert.deepStrictEqual(rows[3], ['Command', long, 'detail'], 'the whole command, not cut like Now/After');
   assert.strictEqual(rows[4][1], 'CUDA_VISIBLE_DEVICES\nHF_HOME', 'line breaks kept');
   assert.strictEqual(rows[1].length, 2, 'the usual rows have no kind');
+  assert.deepStrictEqual(rows[5], ['Notes', '<script>alert(1)</script> & more', 'detail-plain'], 'plain === true marks the row as plain text');
+  assert.deepStrictEqual(rows[6], ['Plain-ish', '1\n2', 'detail'], "plain 'true' (a string) is not plain");
   const many = H.fixedRows({ name: 'x', details: Array.from({ length: 14 }, (_, i) => ({ label: 'L' + i, value: 'v' + i })) });
   assert.strictEqual(many.filter((r) => r[2] === 'detail').length, 10);
   assert.strictEqual(many[many.length - 1][0], 'L9');
@@ -153,8 +156,9 @@ test('fixedRows: change.details become rows after the others, in full, escaped b
   // changed on purpose (confirm cards say who and why): fixedRows also gets the name for the restart line ({ name: ... })
   const mapSrc = app.match(/fixedHelp\.fixedRows\(data\.change, \{ name: [^}]*\}\)\.map\((\(\[k, v, kind\]\) => [^\n]*?)\)\.join\(''\)/)[1];
   const html = H.fixedRows({ name: 'Local model qwen', details }).map(new Function('esc', 'return ' + mapSrc)(esc)).join('');
-  assert.ok(html.includes('<dt>Notes</dt><dd class="question-row-detail">&lt;script&gt;alert(1)&lt;/script&gt; &amp; more</dd>'), html);
+  assert.ok(html.includes('<dt>Notes</dt><dd class="question-row-detail question-row-plain">&lt;script&gt;alert(1)&lt;/script&gt; &amp; more</dd>'), html);
   assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('<dd class="question-row-detail">1\n2</dd>'), 'plain is only for boolean true');
   assert.ok(html.includes('<dd class="question-row-detail">CUDA_VISIBLE_DEVICES\nHF_HOME</dd>'));
   assert.ok(html.includes('<dt>Setting</dt><dd>Local model qwen</dd>'), 'the usual rows keep their markup');
 
@@ -166,12 +170,18 @@ test('fixedRows: change.details become rows after the others, in full, escaped b
   new Function('document', 'rows', 'FH', 'data', loop)(doc, dl, H, { change: { name: 'Local model qwen', details } });
   const dds = dl.children.filter((c) => c.tagName === 'DD');
   const notes = dds.find((d) => d.textContent.startsWith('<script>'));
-  assert.ok(notes && notes.className === 'qrow-detail' && notes.children.length === 0, 'shown as text');
-  assert.strictEqual(dds.filter((d) => d.className === 'qrow-detail').length, 3);
+  assert.ok(notes && notes.className === 'qrow-detail qrow-plain' && notes.children.length === 0, 'shown as text');
+  const plainish = dds.find((d) => d.textContent === '1\n2');
+  assert.ok(plainish && plainish.className === 'qrow-detail', "plain 'true' (a string) draws an ordinary detail row");
+  assert.strictEqual(dds.filter((d) => d.className.includes('qrow-detail')).length, 4);
+  assert.strictEqual(dds.filter((d) => d.className === 'qrow-detail qrow-plain').length, 1);
 
   // CSS: the detail values wrap and keep their line breaks on both pages.
   assert.match(read('index.html'), /\.question-fixed dd\.question-row-detail \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;[^}]*font-family: var\(--font-mono\)/);
   assert.match(read('mobile.html'), /\.question-fixed \.qrows dd\.qrow-detail \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;[^}]*font-family: var\(--font-mono\)/);
+  // CSS: a plain detail row keeps pre-wrap (from the detail rule) and takes the page's normal font and size instead of the monospace one.
+  assert.match(read('index.html'), /\.question-fixed dd\.question-row-detail\.question-row-plain \{[^}]*font-family: inherit;[^}]*font-size: inherit;/);
+  assert.match(read('mobile.html'), /\.question-fixed \.qrows dd\.qrow-detail\.qrow-plain \{[^}]*font-family: inherit;[^}]*font-size: inherit;/);
 });
 
 test('desktop and phone: a fixed card has no text box and no "type an answer", only Confirm and Cancel, and carries fixed/change through every path', () => {
@@ -274,6 +284,31 @@ test('the × dismisses the strip and remembers the ids; a later load does not br
   assert.strictEqual(host.hidden, true, 'still dismissed after a reload');
   H.stripPaint(host, first.concat([entry(0, { name: 'Brand new' })]), { doc, now: () => NOW, storage: st });
   assert.deepStrictEqual(host.querySelectorAll('.change-text').map((e) => e.textContent), ['Changed Brand new: off → on.']);
+});
+
+test('an add-on setting (store "addons"): "<name>: <after>." with no double full stop, "Changed <name>." when after is empty, Undo as for a model file', () => {
+  const doc = makeDoc(); const host = el(doc, 'div'); doc.body.appendChild(host);
+  const e = entry(20, { store: 'addons', key: 'addons.app-rooms.network', name: 'App rooms: network of notes', before: 'off', after: 'on' });
+  assert.strictEqual(H.changeLine(e), 'App rooms: network of notes: on.');
+  assert.strictEqual(H.changeLine({ ...e, after: 'on.' }), 'App rooms: network of notes: on.', 'a trailing full stop is not doubled');
+  assert.strictEqual(H.changeLine({ ...e, after: '' }), 'Changed App rooms: network of notes.');
+  assert.strictEqual(H.changeLine({ ...e, after: undefined }), 'Changed App rooms: network of notes.');
+  H.stripPaint(host, [e], { doc, now: () => NOW, storage: store() });
+  const lines = host.querySelectorAll('.change-line');
+  assert.strictEqual(lines[0].querySelector('.change-text').textContent, 'App rooms: network of notes: on.');
+  assert.strictEqual(lines[0].querySelectorAll('.change-undo').length, 1, 'the Undo button shows exactly as for a model file');
+});
+
+test('an add-on change reads "<add-on name>: <what>: <after>." and a setup reads "<add-on name>: set up and on." (the name comes from viewEntry)', () => {
+  const e = entry(21, { store: 'addons', key: 'addons.app-rooms.set_allow.notes', name: 'App rooms: Network of the room "Notes"', before: 'No network', after: 'licence.example.com' });
+  assert.strictEqual(H.changeLine(e), 'App rooms: Network of the room "Notes": licence.example.com.');
+  const s = entry(22, { store: 'addons', key: 'addons.app-rooms.enabled', name: 'App rooms', before: 'set up, switched off', after: 'set up and on' });
+  assert.strictEqual(H.changeLine(s), 'App rooms: set up and on.');
+  assert.strictEqual(H.changeLine({ ...s, after: 'off' }), 'App rooms: off.');
+  // a restore's own line: the same name, the text that is back
+  const back = entry(23, { store: 'addons', key: 'addons.app-rooms.set_allow.notes', name: 'App rooms: Network of the room "Notes"', before: 'licence.example.com', after: 'No network' });
+  assert.strictEqual(H.changeLine(back), 'App rooms: Network of the room "Notes": No network.');
+  assert.strictEqual(H.changeLine({ ...s, name: 'App rooms', after: 'set up, switched off' }), 'App rooms: set up, switched off.');
 });
 
 test('page wiring: the strip is in the lead\'s chat on desktop and phone, loaded on open and on settings_changed', () => {

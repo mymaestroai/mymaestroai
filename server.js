@@ -3660,6 +3660,12 @@ async function handleHttpRequest(req, res) {
         const sj = require('./lib/settings-journal');
         const isAdmin = access.isAdmin(req.hubUser) || (!hubAuth.hasUsers() && !req.hubToken);
         const me = req.hubUser && req.hubUser.id;
+        // An add-on change is put back through the add-on itself (it takes a request to the add-on): an admin's own browser session only.
+        const addonEntry = sj.get(rm[1]);
+        if (addonEntry && addonEntry.store === 'addons') {
+          const ar = await require('./lib/addon-setup-tool').restoreAddon(addonEntry, { user: me || null, isAdmin, isAdminSession: access.isAdminSession(req) });
+          return jsonResponse(res, ar.ok ? 200 : (ar.status || 400), ar);
+        }
         const r = sj.restoreFor(rm[1], { user: me || null, isAdmin, isAdminSession: access.isAdminSession(req), isOwner: !!(req.hubUser && !req.hubService && !req.hubPendingTotp && hubAuth.isOwner(req.hubUser)), agents: isAdmin ? [] : require('./lib/agents').getAgentsSync() });
         return jsonResponse(res, r.ok ? 200 : (r.status || 400), r);
       }

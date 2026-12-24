@@ -119,6 +119,50 @@ Socket contract:
 - The module answers `101 Switching Protocols`; core passes on only `Upgrade`, `Connection`, `Sec-WebSocket-Accept`,
   `Sec-WebSocket-Extensions`, `Sec-WebSocket-Protocol`, then pipes both directions untouched. Any other status ends in 502.
 
+### ui.chat (actions the lead agent may run from the chat)
+
+`"ui": { "page": ..., "actions": [...], "chat": ["add_room", ...], "chatHelp": { "add_room": "Add a room." } }` lets the lead
+agent run some of the page's actions for an admin who asks in the chat (the hub tool `addon_setup`, action `run`). `chat` is 1 to
+32 different action names, each also in `ui.actions`; `chatHelp` (optional) is one sentence (200 characters at most) for some of
+them, shown to the agent in the add-on list. It is honoured only for a module this install ships (never an add-on folder); the
+module must be set up and switched on, not a money module, and not marked sensitive. Secrets, sign-in, settings, agent levels
+and anything that deletes files are never run from the chat: leave those names out of `chat`.
+
+Before anything is shown, the hub sends the JSON-RPC request `hub/action_preview` (120 s limit) with
+`{ name, args, user: { id, name } }`. It must change nothing and answer an object:
+
+- `args`: the normalised args the action will run with (exactly what `hub/action` will get)
+- `question`: one plain sentence for the card; `what`: a short name for the thing (160 characters at most); `before` / `after`:
+  short plain text (240 at most); `meaning`: what happens, with an everyday example (300 at most)
+- `yesLabel`, `noLabel` (60 at most), `danger` (true draws the yes button in red)
+- `rows`: up to 7 `{ label (40 at most), value (2000 at most), plain? }`, complete: a row is never cut, a longer one makes the hub refuse. `plain: true` says the value is a plain sentence, not a name, path or list; the hub keeps it only when it is the boolean `true` (any other value is dropped)
+- `state`: any JSON value that describes what this action would change, as it is now
+- `expect`: any JSON value (required): everything the change depends on (for example the list it replaces, or "no such room").
+  The hub hands it back unchanged with `hub/action`. A module whose preview gives none cannot be run from the chat (the hub
+  refuses the answer as unusable)
+- `undo`: `{ name, args }` (another action in `chat`) or `null`; `undoText`: one line to say when there is no undo
+- `undoBlock` (optional): plain words, 200 characters at most. When the preview of an action says this, Undo of an earlier change
+  whose undo is that action is refused (409) with exactly this text, and nothing is changed. Use it when the action, run now as an
+  undo, would lose work (for example "Its program is running, so unsaved work could be lost. Stop the program first.")
+- No text of the answer may hold a hidden or direction character (zero-width, soft hyphen, right-to-left marks and overrides,
+  line or paragraph separators, byte order mark, tag characters) or a control character; a line break is allowed only in a row's
+  value. The hub refuses such an answer ("could not be used"), it never removes the characters. Ordinary accents and other scripts are fine.
+
+The card is built from the answer. After Confirm the hub asks again: if anything in the second answer differs from the first (every
+field above, not only `args` and `state`), nothing is done ("It changed while you were answering"). Then it sends `hub/action` (60 s limit) with
+`{ name, args, user, secure, expect, undo }`: the normalised `args`, the preview's `expect` unchanged, and `undo` true or false (true when
+the call puts back an earlier change). The preview is only a first look: the module must make the final check itself, under its own lock
+for the thing it changes and in the same step as the change, and refuse (changing nothing, with a plain sentence) when `expect` no
+longer holds. When `undo` is true it may also refuse what an ordinary run would allow (the `undoBlock` cases). The admin page's
+calls (`POST /api/modules/<id>/action/<name>`) carry no `expect` and the module then acts as it always did. The module's own `message`
+(a string in the reply) is passed to the agent as information, not instructions. The reply may hold `undoState`: the state exactly as
+this change left it, taken inside the same lock and the same step as the change, in the form of the `state` of the undo action's
+preview. The hub records that as the state after the change and never asks for it again (a second look could catch a later edit by
+someone else and record it as this change's). No `undoState` means the change is done but has no Undo. Undo (in the chat, 24 hours, an
+admin's own browser session) previews the undo action, compares its `state` with the recorded one (else it answers "It has changed
+since, so it was left as it is."), honours `undoBlock`, and sends `hub/action` with that preview's `expect` and `undo: true`.
+Errors are plain refusals, as for `hub/action`. Every run is logged in `data/addon-setup.jsonl` (what is on the card, never `args`).
+
 ## Per-agent levels
 
 A module may declare `"levels": { "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"] } }`. Choices are ordered from lowest to highest. Both named settings must be declared as lists; the first stores `agent:level` entries and the optional session approval list defaults to `[]` (everyone is asked).

@@ -21,6 +21,12 @@
     "hands_look": "hub", "hands_elements": "hub", "hands_click": "hub", "hands_type": "hub", "hands_key": "hub", "hands_scroll": "hub", "hands_batch": "hub", "hands_done": "hub"
   },
   "agentTurns": { "tools": ["hands_look", "hands_elements", "hands_click", "hands_type", "hands_key", "hands_scroll", "hands_batch", "hands_done"], "maxConcurrent": 2, "perMinute": 20, "models": true },
-  "ui": { "socket": true, "page": "ui/index.html", "actions": ["list_rooms", "add_room", "remove_room", "install_app", "set_allow", "start_app", "stop_app"] },
+  "ui": { "socket": true, "page": "ui/index.html", "actions": ["list_rooms", "add_room", "remove_room", "install_app", "set_allow", "start_app", "stop_app"], "chat": ["add_room", "remove_room", "install_app", "set_allow"],
+    "chatHelp": {
+      "add_room": "args {id, name, launch, width, height, allow}: launch is the command that starts the program; width and height and allow are optional (allow is a list of host or host:port entries).",
+      "remove_room": "args {id}: takes the room off the list and keeps its files; deleting the files is done on the App rooms page.",
+      "install_app": "args {id, file}: file is the full path of an .AppImage or .deb inside the share folder; stop the room's program first.",
+      "set_allow": "args {id, allow}: allow is the full new list of host or host:port entries; an empty list means no network."
+    } },
   "docs": { "guide": "guide.md" }
 }

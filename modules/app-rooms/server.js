@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
+const { pipeline: streamPipeline } = require('node:stream/promises');
+const { Transform, Writable } = require('node:stream');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { createGate, GateError } = require('./lib/gate');
 const { pictureFor, ImageError } = require('./lib/image');
@@ -391,7 +393,8 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
       return st && typeof st === 'object' && st.appRunning === false ? { appRunning: false } : { appRunning: true };
     } catch { return { appRunning: true }; }
   }
-  async function toolList() { return { rooms: (await getRooms().list()).map(brief) }; }
+  const withJob = (r) => { const j = jobs.get(r.id); return j ? { ...brief(r), job: { what: j.what, state: j.state, message: j.message ? wrapScreen(j.message) : '' } } : brief(r); };
+  async function toolList() { return { rooms: (await getRooms().list()).map(withJob) }; }
 
   async function toolLook(a, who) {
     const width = widthOf(a);
@@ -403,6 +406,8 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
   async function toolStatus(a) {
     const room = await resolve(a.room);
     const out = { ...brief(room) };
+    const job = jobs.get(room.id);   // an install or a start that runs in the background: its state, and why it failed
+    if (job) out.job = { what: job.what, state: job.state, message: job.message ? wrapScreen(job.message) : '' };
     if (room.running) {
       let st = null;
       try { st = await getRooms().status(room.id); } catch (e) { log(`status of ${room.id} failed:`, e && (e.code || e.message)); }
@@ -1088,6 +1093,7 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
     }))];
   }
   const checkId = (id) => { if (typeof id !== 'string' || !ROOM_ID_RE.test(id) || RESERVED_ROOM_ID.test(id)) throw new ToolError('id: use 2 to 31 lower-case letters, digits and dashes, starting with a letter (not "proxy-" or "inst-").'); return id; };
+  const checkSha = (s) => { if (s === undefined) return undefined; if (typeof s !== 'string' || !/^[0-9a-f]{64}$/.test(s)) throw new ToolError('sha256: give 64 lower-case hex digits, or leave it out.'); return s; };
   // A regular file under <hub home>/share/, no link anywhere on the way. -> absolute path
   function shareFile(file) {
     if (!hubHome) throw new ToolError('The hub did not say where its files are, so nothing can be installed.');
@@ -1112,6 +1118,7 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
   // The room spec an owner form or an agent proposal gives, checked the same way for both. -> { id, name, launch, size }
   function roomSpec(a, { launchDefault } = {}) {
     const id = checkId(a.id);
+    if (typeof a.name === 'string' && /[\p{Cf}\u00AD\u061C\u180E\u2028\u2029]/u.test(a.name)) throw new ToolError('name: it has hidden characters, so nothing was done.');   // refused here, never cleaned away
     const rname = clean(a.name, 60);
     if (!rname) throw new ToolError('name: give the room a name (up to 60 characters).');
     let launch = typeof a.launch === 'string' ? a.launch.trim() : '';
@@ -1122,11 +1129,38 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
     if (!Number.isInteger(h) || h < 480 || h > 2160) throw new ToolError('height: a whole number from 480 to 2160.');
     return { id, name: rname, launch, size: { w, h } };
   }
+  // ── confirmed changes from the chat: the final check is made HERE, inside the room's own lock (lib/rooms.js: a precondition), in the same step
+  // as the change. The hub sends `expect` (what the preview said the change depends on) and `undo` (true when it puts an earlier change back).
+  // Without `expect` (the admin page) nothing below applies and an action behaves as it always did. ──
+  const CHANGED = 'It changed while you were answering, so nothing was done.';
+  const UNDO_RUNNING = 'Its program is running, so unsaved work could be lost. Stop the program first.';
+  const UNDO_UNKNOWN = 'It could not be told whether its program is running, so nothing was removed. Try again when it is stopped.';
+  const sameList = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
+  const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  // gen: the room's generation id (32 hex, or null for a room made before it existed); only ever compared, never shown or taken from an argument
+  const genOk = (g) => g === null || (typeof g === 'string' && /^[0-9a-f]{32}$/.test(g));
+  const sameRoomData = (room, ex) => !!room && isPlain(ex) && room.id === ex.id && room.name === ex.name && String(room.launch || '') === ex.launch
+    && !!room.size && room.size.w === ex.width && room.size.h === ex.height && sameList(room.allow, ex.allow);
+  /** The `expect` a confirmed change came with, checked for its shape: null when there is none (the admin page), else the object; a shape that is not
+   *  the one this action's preview gives is refused before anything is done. */
+  function expectOf(params, name) {
+    const ex = params ? params.expect : undefined;
+    if (ex === undefined) return null;
+    const bad = () => new ToolError('What was confirmed could not be read, so nothing was done.');
+    if (!isPlain(ex)) throw bad();
+    if (name === 'set_allow' && !(Array.isArray(ex.allow) && ex.allow.every((x) => typeof x === 'string') && genOk(ex.gen))) throw bad();
+    if (name === 'add_room' && !(ex.exists === false && typeof ex.kept === 'boolean' && genOk(ex.keptGen) && (ex.kept || ex.keptGen === null))) throw bad();
+    if (name === 'remove_room' && !(isPlain(ex.room) && genOk(ex.room.gen) && ['running', 'stopped', 'unknown'].includes(ex.program))) throw bad();
+    if (name === 'install_app' && !((ex.installed === null || typeof ex.installed === 'string') && /^[0-9a-f]{64}$/.test(String(ex.sha256)) && genOk(ex.gen))) throw bad();
+    return ex;
+  }
   async function action(params) {
     const name = params && params.name;
     const a = params && params.args && typeof params.args === 'object' && !Array.isArray(params.args) ? params.args : {};
     if (!ACTIONS.includes(name)) throw new ToolError('Unknown action.');
     const R = getRooms();
+    const ex = expectOf(params, name);   // null: no precondition
+    const isUndo = !!ex && params.undo === true;
     switch (name) {
       case 'list_rooms': {
         const list = await R.list();
@@ -1136,26 +1170,81 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
         const { id, name: rname, launch, size } = roomSpec(a);
         const allow = checkAllow(a.allow);
         if ((await R.list()).some((r) => r.id === id)) throw new ToolError(`A room with the id "${id}" exists already.`);
-        await R.create({ id, name: rname, launch, size, allow });
+        const created = await R.create({ id, name: rname, launch, size, allow, ...(ex ? { precondition: ({ room, kept, keptGen }) => room === null && kept === ex.kept && (keptGen === undefined ? null : keptGen) === ex.keptGen } : {}) });
         log(`room ${id} added by ${clean(params.user && params.user.name, 40)}`);
         background(id, 'start', () => R.ensureRunning(id));   // building the box can take minutes; the page shows its state
-        return { ok: true, id, message: 'The room is made and is starting. The first start can take a few minutes.' };
+        const out = { ok: true, id, message: 'The room is made and is starting. The first start can take a few minutes.' };
+        if (ex) {   // the room as the create step itself left it (the remove_room state form), not looked at again afterwards
+          const c = created && created.size ? created : { id, name: rname, launch, size, allow };
+          out.undoState = { room: { id, name: c.name, launch: String(c.launch || ''), width: c.size.w, height: c.size.h, allow: Array.isArray(c.allow) ? c.allow.map(String) : allow, gen: created && typeof created.gen === 'string' ? created.gen : null } };   // gen: the one this create wrote
+        }
+        return out;
       }
       case 'remove_room': {
         const id = checkId(a.id);
         if (a.wipe !== undefined && typeof a.wipe !== 'boolean') throw new ToolError('wipe must be true or false.');
-        await R.remove(id, { wipe: a.wipe === true });
+        if (ex && a.wipe === true) throw new ToolError('Deleting a room\'s files is done on the App rooms page.');
+        let precondition, seenGen = null;
+        if (ex) {
+          precondition = async ({ room, gen, program }) => {
+            if (!sameRoomData(room, ex.room) || (gen === undefined ? null : gen) !== ex.room.gen) return false;   // the same room, not one of the same id and settings made later
+            seenGen = gen === undefined ? null : gen;
+            const st = await program();   // read here, under the room's lock: a start cannot slip in between this and the removal
+            if (isUndo) {   // putting back an earlier add: only a program that is positively stopped
+              if (st === 'running') throw new ToolError(UNDO_RUNNING);
+              if (st !== 'stopped') throw new ToolError(UNDO_UNKNOWN);
+              return true;
+            }
+            if (ex.program === 'stopped') return st === 'stopped';
+            if (ex.program === 'running') return st === 'running' || st === 'stopped';
+            return true;   // the card said it could not be told: the person was warned
+          };
+        }
+        const res = await R.remove(id, { wipe: a.wipe === true, ...(precondition ? { precondition } : {}) });
+        const out = res && typeof res === 'object' ? res : {};
+        // rooms.remove says what really happened: an error (the room stays listed), or parts still to clean up. room.json is renamed (the room is off
+        // the list) only when every part is gone; with wipe the whole folder is deleted. So a pending removal is off the list only when it was wiped.
+        if (typeof out.error === 'string' && out.error) throw new ToolError(clean(out.error, 300));
+        if (out.removed !== true && out.pending === true) {
+          if (out.wiped !== true) throw new ToolError('The room is not removed yet: some of its parts are still being cleaned up and it is still on the list. Try again in a moment.');
+          jobs.delete(id);
+          log(`room ${id} removed by ${clean(params.user && params.user.name, 40)} (some parts still being cleaned up)`);
+          return { ok: true, id, message: 'The room is off the list. Some of its parts are still being cleaned up.' };
+        }
         jobs.delete(id);
         log(`room ${id} removed by ${clean(params.user && params.user.name, 40)}`);
-        return { ok: true, id, message: a.wipe === true ? 'The room and its files are removed.' : 'The room is removed. Its files are kept.' };
+        const done = { ok: true, id, message: a.wipe === true ? 'The room and its files are removed.' : 'The room is removed. Its files are kept.' };
+        if (ex && out.removed === true) done.undoState = { exists: false, kept: true, keptGen: seenGen };   // the add_room state form, as the removal step left it
+        return done;
       }
       case 'install_app': {
         const id = checkId(a.id);
         const file = shareFile(a.file);
+        const sha256 = checkSha(a.sha256);
         if (!(await R.list()).some((r) => r.id === id)) throw new ToolError(`There is no room "${id}".`);
         log(`install into ${id} by ${clean(params.user && params.user.name, 40)}`);
-        background(id, 'install', () => R.install(id, { file }));
-        return { ok: true, id, message: 'The program is being installed. This can take a few minutes; the list shows when it is done.' };
+        if (!ex) {
+          background(id, 'install', () => R.install(id, sha256 ? { file, sha256 } : { file }));
+          return { ok: true, id, message: 'The program is still being installed. This can take a few minutes; list_rooms (or room_status) shows when it is done, and why if it failed.' };
+        }
+        // Confirmed from the chat: the install itself runs in the background, but the answer waits for its precondition (checked under the room's lock),
+        // so a refusal is an answer, not a failed job nobody sees.
+        if (!sha256 || ex.sha256 !== sha256) throw new ToolError(CHANGED);
+        let verdict;
+        const first = new Promise((resolve) => { verdict = resolve; });
+        const precondition = async ({ room, gen }) => {
+          const ok = !!room && (room.installed && room.installed.name ? room.installed.name : null) === ex.installed && (gen === undefined ? null : gen) === ex.gen;
+          verdict(ok ? null : new ToolError(CHANGED));
+          return ok;
+        };
+        background(id, 'install', async () => {
+          try { return await R.install(id, { file, sha256, precondition }); }
+          catch (e) { verdict(e instanceof ToolError ? e : new ToolError(clean(e && e.message, 200) || 'The install could not be started.')); throw e; }
+          finally { verdict(null); }
+        });
+        const refusal = await first;
+        if (refusal) throw refusal;
+        return { ok: true, id, message: 'The program is still being installed. This can take a few minutes; list_rooms (or room_status) shows when it is done, and why if it failed.' };
       }
       case 'start_app': {   // owner only by construction: the hub runs actions only for a signed-in admin
         const id = checkId(a.id);
@@ -1180,7 +1269,7 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
         const id = checkId(a.id);
         const allow = checkAllow(a.allow);
         if (!(await R.list()).some((r) => r.id === id)) throw new ToolError(`There is no room "${id}".`);
-        const saved = await R.update(id, { allow });
+        const saved = await R.update(id, { allow }, ex ? { precondition: ({ room, gen }) => !!room && sameList(room.allow, ex.allow) && (gen === undefined ? null : gen) === ex.gen } : undefined);
         log(`allow list of ${id} changed by ${clean(params.user && params.user.name, 40)}`);
         const what = allow.length ? 'The room may reach only those addresses.' : 'The room has no network.';
         let message;
@@ -1193,7 +1282,178 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
             catch (e) { message = `Saved, but it could not be applied yet: ${clean(e && e.message, 160) || 'unknown reason'}. ${what}`; }
           } else message = `Saved. ${what}`;
         } catch { message = `Saved. ${what}`; }
-        return { ok: true, id, allow: saved && Array.isArray(saved.allow) ? saved.allow : allow, message };
+        const kept = saved && Array.isArray(saved.allow) ? saved.allow : allow;
+        // the list as the update step itself saved it (read inside the lock), in the form of this action's own preview state
+        return { ok: true, id, allow: kept, message, ...(ex ? { undoState: { room: id, allow: kept.slice(), gen: ex.gen } } : {}) };
+      }
+    }
+  }
+
+  // ── hub/action_preview: what an action from the chat WOULD do, checked by the same functions as the action itself; it changes nothing ──
+  const CHAT_ACTIONS = ['add_room', 'remove_room', 'install_app', 'set_allow'];
+  const MAX_INSTALL_BYTES = 4 * 1024 * 1024 * 1024;
+  // Characters that can disguise text: Unicode format characters (Cf), soft hyphen, direction marks and overrides, zero-width characters, line and
+  // paragraph separators, byte order mark, tag characters. Refused, never taken out (accents and other scripts are fine).
+  const DISGUISE = '\\p{Cf}\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u2028\\u2029\\u202A-\\u202E\\u2060-\\u206F\\uFEFF\\uFFF9-\\uFFFB\\u{E0000}-\\u{E007F}';
+  const CTRL_ALL = new RegExp(`[\\u0000-\\u001f\\u007f-\\u009f${DISGUISE}]`, 'u'), CTRL_NO_NL = new RegExp(`[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f${DISGUISE}]`, 'u');
+  // text for a card: never cut and never with control or disguising characters (a line break only where a row says so); otherwise a plain refusal
+  function fit(text, max, what, multiline = false) {
+    const t = String(text == null ? '' : text);
+    if ((multiline ? CTRL_NO_NL : CTRL_ALL).test(t)) throw new ToolError(`${what} has characters that cannot be shown on a card, so nothing was asked.`);
+    if (t.length > max) throw new ToolError(`${what} is too long to show on a card in full, so nothing was asked.`);
+    return t;
+  }
+  // plain: true marks a row whose words are a plain sentence for the person (not a name, a path or a list); only the boolean true is ever set
+  const rowOf = (label, value, multiline = false, plain = false) => ({ label: fit(label, 40, 'A label'), value: fit(value, 2000, label, multiline), ...(plain === true ? { plain: true } : {}) });
+  /** The room's generation and a kept room's, read fresh for a card; a stand-in without it says none. Never shown. */
+  async function gensOf(R, id) {
+    if (typeof R.gens !== 'function') return { gen: null, keptGen: null };
+    const g = (await R.gens(id)) || {};
+    const one = (v) => (typeof v === 'string' && genOk(v) ? v : null);
+    return { gen: one(g.gen), keptGen: one(g.keptGen) };
+  }
+  const netText = (list) => (list.length ? list.join('\n') : 'No network');
+  // Addresses on a card are always host:port, written the way the room stores them (lib/rooms.js normalizeAllow: port 443 when none is given,
+  // no duplicates, sorted), so the card says what will really be saved and a list that is compared later is compared in the same form.
+  const hostPort = (h) => (/:[0-9]+$/.test(h) ? h : `${h}:443`);
+  const asStored = (list) => [...new Set(list.map(hostPort))].sort();
+  const shortNet = (list) => { if (!list.length) return 'No network'; const j = list.join(', '); return j.length <= 240 && !CTRL_ALL.test(j) ? j : `${list.length} address${list.length === 1 ? '' : 'es'}`; };
+  /** True when shortNet(list) holds the whole list (so a row repeating it adds nothing); false when it says only a count. */
+  const netShownFully = (list) => !list.length || shortNet(list) === list.join(', ');
+  function card(c) {
+    if (c.rows.length > 7) throw new ToolError('The card would have too many rows, so nothing was asked.');
+    const out = {
+      args: c.args, question: fit(c.question, 200, 'The question'), what: fit(c.what, 160, 'The name'), before: fit(c.before, 240, 'The current state'), after: fit(c.after, 240, 'The new state'),
+      meaning: fit(c.meaning, 300, 'The explanation'), yesLabel: fit(c.yesLabel, 60, 'The button'), noLabel: fit(c.noLabel || 'Cancel', 60, 'The button'), danger: c.danger === true,
+      rows: c.rows, state: c.state, expect: c.expect, undo: c.undo || null,
+    };
+    if (!c.undo) out.undoText = fit(c.undoText, 200, 'The undo text');
+    if (c.undoBlock) out.undoBlock = fit(c.undoBlock, 200, 'The undo warning');   // when this action is run as an Undo, the hub refuses with these words
+    return out;
+  }
+  async function roomRow(R, id) {
+    const r = (await R.list()).find((x) => x.id === id);
+    if (!r) throw new ToolError(`There is no room "${id}".`);
+    return r;
+  }
+  // SHA-256 and size of a share file, read as a stream through a descriptor opened without following a link (at most 4 GB)
+  async function hashShareFile(file) {
+    let fd;
+    try { fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK); } catch { throw new ToolError('That file cannot be read (it is a link or not allowed).'); }
+    try {
+      const st = fs.fstatSync(fd);
+      if (!st.isFile()) throw new ToolError('That is not a regular file.');
+      if (st.size > MAX_INSTALL_BYTES) throw new ToolError('The file is larger than 4 GB.');
+    } catch (e) { try { fs.closeSync(fd); } catch { /* ignore */ } throw e; }
+    const h = crypto.createHash('sha256');
+    let n = 0;
+    const counter = new Transform({ transform(chunk, _e, cb) { n += chunk.length; if (n > MAX_INSTALL_BYTES) return cb(new ToolError('The file is larger than 4 GB.')); h.update(chunk); cb(null, chunk); } });
+    try { await streamPipeline(fs.createReadStream(null, { fd, autoClose: true }), counter, new Writable({ write(_c, _e, cb) { cb(); } })); }
+    catch (e) { if (e instanceof ToolError) throw e; throw new ToolError('The file could not be read.'); }
+    return { sha256: h.digest('hex'), size: n };
+  }
+  const sizeText = (n) => `${n < 1048576 ? `${Math.max(1, Math.ceil(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`} (${n} bytes)`;
+
+  async function preview(params) {
+    const name = params && params.name;
+    const a = params && params.args && typeof params.args === 'object' && !Array.isArray(params.args) ? params.args : {};
+    if (!CHAT_ACTIONS.includes(name)) throw new ToolError('Unknown action.');
+    const R = getRooms();
+    switch (name) {
+      case 'set_allow': {
+        const id = checkId(a.id);
+        const allow = asStored(checkAllow(a.allow));
+        const room = await roomRow(R, id);
+        const old = Array.isArray(room.allow) ? room.allow.map(String) : [];
+        const rname = fit(room.name, 60, 'The room name');
+        let undo = null;
+        try { undo = { name: 'set_allow', args: { id, allow: asStored(checkAllow(old)) } }; } catch { undo = null; }
+        const adds = allow.some((h) => !old.includes(h));
+        // up to 3 addresses are named in the question itself (when that still fits the question's limit)
+        const named = allow.length && allow.length <= 3 ? `Let the room "${rname}" reach only ${allow.join(', ')}?` : '';
+        const askNamed = named && named.length <= 200 && !CTRL_ALL.test(named);
+        // the Now / After rows only where before / after say just a count
+        const netRows = [];
+        if (!netShownFully(old)) netRows.push(rowOf('Now', netText(old), true));
+        if (!netShownFully(allow)) netRows.push(rowOf('After', netText(allow), true));
+        if (room.running === true && room.appRunning === true) netRows.push(rowOf('When', 'The program is running, so this applies the next time it is started.', false, true));
+        else if (room.running === true && room.appRunning !== false) netRows.push(rowOf('When', 'It could not be told whether the program is running; if it is, this applies the next time it is started.', false, true));
+        const { gen } = await gensOf(R, id);
+        return card({
+          args: { id, allow },
+          question: allow.length ? (askNamed ? named : `Let the room "${rname}" reach only these addresses?`) : `Cut the room "${rname}" off from the network?`,
+          what: `Network of the room "${rname}"`, before: shortNet(old), after: shortNet(allow),
+          meaning: allow.length ? 'The program in this room may reach only these addresses, for example so it can check its licence. It, and any agent using it, can send data to them.' : 'The program in this room will have no network at all, for example it can no longer check its licence online. Nothing it holds can be sent out.',
+          yesLabel: allow.length ? 'Allow these addresses' : 'Remove network access', noLabel: 'Cancel', danger: adds,
+          rows: [rowOf('Room', `${rname} (${id})`), ...netRows],
+          state: { room: id, allow: old, gen }, expect: { allow: old, gen }, undo, undoText: 'The earlier list could not be put back from the chat; set it again on the App rooms page.',
+        });
+      }
+      case 'add_room': {
+        const { id, name: rname, launch, size } = roomSpec(a);
+        const allow = asStored(checkAllow(a.allow));
+        if ((await R.list()).some((r) => r.id === id)) throw new ToolError(`A room with the id "${id}" exists already.`);
+        const kept = R.removedIds().includes(id);
+        const rows = [rowOf('Room name', rname), rowOf('Id', id), rowOf('Start command', launch), rowOf('Screen size', `${size.w} x ${size.h}`), rowOf('Network', netText(allow), true)];
+        if (kept) rows.push(rowOf('Kept files', 'A room with this id was removed earlier and its files were kept: the earlier files and program come back with it.', false, true));
+        const keptGen = kept ? (await gensOf(R, id)).keptGen : null;
+        return card({
+          args: { id, name: rname, launch, width: size.w, height: size.h, allow },
+          question: `Add a room named "${rname}"?`, what: `New room "${rname}"`, before: 'No such room', after: allow.length ? `A room that may reach: ${shortNet(allow)}` : 'A room with no network',
+          meaning: kept ? 'Makes the room again, with the files and program it had before, and starts it. For example a note-taking program comes back already installed.' : 'Makes a sealed room for one desktop program and starts it, for example a note-taking program that agents you choose may use.',
+          yesLabel: 'Add the room', noLabel: 'Cancel', danger: allow.length > 0, rows,
+          state: { exists: false, kept, keptGen }, expect: { exists: false, kept, keptGen }, undo: { name: 'remove_room', args: { id } }, undoText: '',
+        });
+      }
+      case 'remove_room': {
+        const id = checkId(a.id);
+        if (a.wipe !== undefined && a.wipe !== false) throw new ToolError('Deleting a room\'s files is done on the App rooms page.');
+        const r = await roomRow(R, id);
+        let g;
+        try { g = await R.get(id); } catch { throw new ToolError('The room could not be read, so nothing was asked.'); }
+        const rname = fit(g.name, 60, 'The room name');
+        const w = g.size && g.size.w, h = g.size && g.size.h;
+        const { gen } = await gensOf(R, id);
+        const room = { id, name: rname, launch: String(g.launch || ''), width: w, height: h, allow: Array.isArray(g.allow) ? g.allow.map(String) : [], gen };
+        const rows = [rowOf('Room', `${rname} (${id})`), rowOf('What stays', 'Its files and program are kept; adding a room with the same id brings them back.', false, true)];
+        let undoBlock = '';   // when this removal is the Undo of an add (the room was just added), a running program must not be cut off
+        let program = 'stopped';   // what the card says; the removal checks it again under the room's lock
+        if (r.running === true && r.appRunning === true) { program = 'running'; rows.push(rowOf('Unsaved work', 'The program is running, so unsaved work in it is lost.', false, true)); undoBlock = UNDO_RUNNING; }
+        else if (r.running === true && r.appRunning !== false) { program = 'unknown'; rows.push(rowOf('Unsaved work', 'It could not be told whether the program is running, so unsaved work in it may be lost.', false, true)); undoBlock = UNDO_UNKNOWN; }
+        let undo = null;
+        if (room.launch) { try { const sp = roomSpec({ id, name: rname, launch: room.launch, width: w, height: h }); undo = { name: 'add_room', args: { id, name: sp.name, launch: sp.launch, width: sp.size.w, height: sp.size.h, allow: checkAllow(room.allow) } }; } catch { undo = null; } }
+        return card({
+          args: { id },
+          question: `Remove the room "${rname}"?`, what: `Room "${rname}"`, before: 'On the list', after: 'Off the list, files kept',
+          meaning: 'Stops the room and takes it off the list; its files stay on this computer, so you can add the room back later.',
+          yesLabel: 'Remove the room', noLabel: 'Cancel', danger: true, rows,
+          state: { room }, expect: { room, program }, undo, undoText: 'The room could not be put back from the chat; add it again on the App rooms page.', undoBlock,
+        });
+      }
+      default: {   // install_app
+        const id = checkId(a.id);
+        const file = shareFile(a.file);
+        fit(file, 1000, 'The file path');   // hidden characters in the path are refused before the file is read or any card is made
+        const r = await roomRow(R, id);
+        if (r.running === true) {
+          if (r.appRunning === true) throw new ToolError('Stop the app in this room before installing another one.');
+          if (r.appRunning !== false) throw new ToolError('Could not tell whether the program is running; try again when it is stopped.');
+        }
+        const { gen } = await gensOf(R, id);
+        let installed = null;
+        try { const g = typeof R.get === 'function' ? await R.get(id) : null; if (g && g.installed && g.installed.name) installed = fit(g.installed.name, 200, 'The installed file name'); } catch { installed = null; }
+        const { sha256, size } = await hashShareFile(file);
+        const rname = fit(r.name, 60, 'The room name');
+        const rows = [rowOf('Room', `${rname} (${id})`), rowOf('File', file), rowOf('Size', sizeText(size)), rowOf('Fingerprint (SHA-256)', sha256)];
+        // "before" already says what is replaced, so there is no "Replaces" row; the same file again reads "Installed again"
+        const fileName = path.basename(file);
+        return card({
+          args: { id, file, sha256 },
+          question: `Install this file as the program of the room "${rname}"?`, what: `Program of the room "${rname}"`, before: installed ? `Installed: ${installed}` : 'No program installed', after: installed === fileName ? `Installed again: ${fileName}` : `Installed: ${fileName}`,
+          meaning: 'Unpacks this file as the program of the room, in place of any program there. For example a note-taking AppImage in the share folder becomes the program agents can use. Install only files you trust.',
+          yesLabel: 'Install it', noLabel: 'Cancel', danger: installed !== null, rows,
+          state: { room: id, installed, file, size, sha256 }, expect: { installed, sha256, gen }, undo: null, undoText: 'This cannot be undone from the chat; install the earlier program again to go back.',
+        });
       }
     }
   }
@@ -1234,6 +1494,11 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
           if (!(e instanceof ToolError)) log('action failed:', e && (e.code || e.message));
           return error(-32000, e instanceof ToolError ? e.message : clean((e && (e.message || e.code)) || 'Something went wrong.', 200));
         }
+      case 'hub/action_preview':
+        try { return reply(await preview(params)); } catch (e) {
+          if (!(e instanceof ToolError)) log('preview failed:', e && (e.code || e.message));
+          return error(-32000, e instanceof ToolError ? e.message : clean((e && (e.message || e.code)) || 'Something went wrong.', 200));
+        }
       default: return error(-32601, 'Method not found.');
     }
   }
@@ -1249,7 +1514,7 @@ function createAppRooms({ env = process.env, write = (line) => process.stdout.wr
   const viewerSocket = socketPathFrom(env);
   const startViewer = () => (viewerSocket ? viewer.listen(viewerSocket) : Promise.resolve());
 
-  return { handle, onLine, callTool, action, hub, gate, viewer, startViewer };
+  return { handle, onLine, callTool, action, preview, hub, gate, viewer, startViewer };
 }
 
 function main() {

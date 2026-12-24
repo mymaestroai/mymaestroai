@@ -10509,6 +10509,7 @@ async function openChat(name) {
   voiceStatusRefresh();   // the mic button shows only while the hub voice is on and ready
   researchLinePaint(); researchLineLoad(name);   // the deep research progress line
   changeStripLoad();   // what the lead changed in the last 24 h (only in the lead's chat)
+  changeStripFoldSync();   // at once: a question card already waiting (after a page reload, or another chat's boxes) is judged for this chat
   if (!same && $('files-sheet')?.open) filesRefresh(); // the Files sheet follows the open agent
   $('chat-icon').textContent = a?.icon || '🤖';
   $('chat-name').textContent = a?.display || name;
@@ -17175,6 +17176,7 @@ function showQuestion(data, onAnswered) {
       const dd = document.createElement('dd');
       if (!k) dd.className = 'qrow-note';
       else if (kind === 'detail') dd.className = 'qrow-detail';   // a change's own detail (a model's command...): shown in full
+      else if (kind === 'detail-plain') dd.className = 'qrow-detail qrow-plain';   // a detail row marked plain: the page's normal font and size
       dd.textContent = v;
       rows.appendChild(dd);
     }
@@ -17463,10 +17465,13 @@ function questionCardOnScreen(agent, requestId) {
   if (requestId) return questionBoxWaiting(questionBoxes.get(String(requestId)));
   return questionCardWaiting();
 }
-// A question box came, was answered or went: the suggestion card and the "for you" bar follow.
+// A question box came, was answered or went: the suggestion card and the "for you" bar follow, and the change strip steps aside
+// while a question card waits in the open chat (changeStripFoldSync) so the card keeps the space; the strip comes back when it is
+// answered, times out, is withdrawn, or the open chat has no waiting card.
 function questionCardFoldSync() {
   if (typeof teamSetupSlotPaint === 'function') teamSetupSlotPaint();
   if (typeof forYouPaint === 'function') forYouPaint();
+  if (typeof changeStripFoldSync === 'function') changeStripFoldSync();
 }
 
 // ── Action approvals: tool calls the agent's policy marks "ask" ─────────────
@@ -18756,13 +18761,25 @@ function researchLineApply(ev) {
 function researchLinePaint() { researchLineFill(document.getElementById('research-lines'), screen === 'chat' ? current : null); }
 // The change strip (lib/ui-settings-help.js stripLoad): one line per change the lead made in the last 24 h, with Undo, above the composer
 // of the lead's chat. State from GET /api/settings-journal?by=lead&since=; loaded when the chat opens and on settings_changed.
+// stripPaint rewrites the host's class, so after it lands changeStripFoldSync steps aside for a question card waiting in the chat.
 function changeStripLoad() {
   const H = window.hubSettingsHelp, host = document.getElementById('change-strip');
   if (!host) return;
   const lead = agents.find((x) => x && x.lead);
   if (!H || !lead || current !== lead.name) { host.textContent = ''; host.hidden = true; return; }
   let store = null; try { store = localStorage; } catch { store = null; }
-  H.stripLoad(host, { doc: document, fetch: (u, o) => fetch(u, o), storage: store }).catch(() => {});
+  H.stripLoad(host, { doc: document, fetch: (u, o) => fetch(u, o), storage: store }).then(() => changeStripFoldSync()).catch(() => {});
+}
+// While a question card waits in the chat on screen the strip steps aside (display none by a class on the strip), so the card keeps
+// the space: the lines and their Undo buttons stay in the page, nothing is emptied or dismissed; the class is off again when there
+// is no waiting card (answered, timed out, withdrawn, or a chat with no waiting card is open). questionCardFoldSync calls it when a
+// card comes, is answered or goes; openChat calls it too (a switch, and a card already waiting after a page reload); the strip's own
+// load ends here, after stripPaint has rewritten the class.
+function changeStripFoldSync() {
+  const host = document.getElementById('change-strip');
+  if (!host || !host.classList) return;
+  if (typeof questionCardWaiting === 'function' && questionCardWaiting()) host.classList.add('change-strip-hidden');
+  else host.classList.remove('change-strip-hidden');
 }
 async function researchLineLoad(agent) {
   if (!agent) return;
