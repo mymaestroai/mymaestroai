@@ -127,3 +127,10 @@ test('record: OPT-1124 sits after OPT-0490 and is in the baseline', () => {
   assert.deepEqual(r.anchors, [{ surface: 'desktop', selector: '#st-wf-sites' }]);
   assert.ok(JSON.parse(read('templates/feature-guide-baseline.json')).records.includes('OPT-1124'));
 });
+
+test('Private addresses shows the real default (nobody) while nothing is saved', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(src, /'st-wf-private', \[\['none', 'nobody \(default\)'\][^\n]*wfc\.allowPrivate \|\| 'none'\)/);
+  const { createWebFetch } = require('../lib/web-fetch');
+  assert.strictEqual(createWebFetch({ getSetting: () => undefined }).config().allowPrivate, 'none');
+});
