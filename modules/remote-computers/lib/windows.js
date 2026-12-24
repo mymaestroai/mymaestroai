@@ -134,13 +134,22 @@ public class MMIn {
   [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "GetClassNameW")] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
   [DllImport("user32.dll", ExactSpelling = true, EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint f, uint t, out IntPtr r);
+  [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, EntryPoint = "RealGetWindowClassW")] static extern uint RealGetWindowClass(IntPtr h, StringBuilder b, uint n);
   static string Cls(IntPtr h) { StringBuilder b = new StringBuilder(256); GetClassName(h, b, 256); return b.ToString(); }
   public static void NotDesktop(IntPtr fg) { if (fg == IntPtr.Zero) { throw new Exception("the desktop is in front, not a program window"); } string c = Cls(fg); if (c == "Progman" || c == "WorkerW") { throw new Exception("the desktop is in front, not a program window"); } }
   static IntPtr Focus(uint tid) { GTI g = new GTI(); g.cb = (uint)Marshal.SizeOf(typeof(GTI)); if (!GetGUIThreadInfo(tid, ref g)) { return IntPtr.Zero; } return g.hwndFocus; }
   static string Norm(string x) { return x.Replace(((char)13).ToString() + ((char)10).ToString(), ((char)10).ToString()).Replace((char)13, (char)10); }
   static string ReadAll(IntPtr h, string why) { IntPtr r = IntPtr.Zero; if (SendMessageTimeout(h, 0x000Eu, IntPtr.Zero, IntPtr.Zero, 0x22u, 5000u, out r) == IntPtr.Zero) { throw new Exception(why); } long len = r.ToInt64(); if (len > 1000000) { return null; } IntPtr b = Marshal.AllocHGlobal((int)((len + 1) * 2)); try { Marshal.WriteInt16(b, 0, (short)0); if (SendMessageTimeout(h, 0x000Du, new IntPtr(len + 1), b, 0x22u, 5000u, out r) == IntPtr.Zero) { throw new Exception(why); } return Marshal.PtrToStringUni(b); } finally { Marshal.FreeHGlobal(b); } }
-  static void Insert(IntPtr fg, IntPtr hkl, uint tid, IntPtr h, string s) { if ((GetWindowLong(h, -16) & 0x20) != 0) { throw new Exception("this is a password field"); } string requested = Norm(s); string n = requested.Replace((char)10, (char)13); if (n.Length == 0) { return; } string before = ReadAll(h, "the program is not answering; nothing was typed"); int a = 0; int b = 0; IntPtr pa = IntPtr.Zero; IntPtr pb = IntPtr.Zero; try { pa = Marshal.AllocHGlobal(4); pb = Marshal.AllocHGlobal(4); Marshal.WriteInt32(pa, 0, 0); Marshal.WriteInt32(pb, 0, 0); IntPtr rs = IntPtr.Zero; if (SendMessageTimeout(h, 0x00B0u, pa, pb, 0x22u, 5000u, out rs) == IntPtr.Zero) { throw new Exception("the program is not answering; nothing was typed"); } a = Marshal.ReadInt32(pa, 0); b = Marshal.ReadInt32(pb, 0); } finally { if (pa != IntPtr.Zero) { Marshal.FreeHGlobal(pa); } if (pb != IntPtr.Zero) { Marshal.FreeHGlobal(pb); } } if (a > b) { int w = a; a = b; b = w; } string nb = before == null ? null : Norm(before); bool usable = nb != null && a >= 0 && b <= nb.Length; Guard(fg, hkl, false); if (Focus(tid) != h) { throw new Exception("the window in front changed while typing"); } IntPtr p = Marshal.StringToHGlobalUni(n); IntPtr r = IntPtr.Zero; bool sent = false; try { sent = SendMessageTimeout(h, 0x00C2u, new IntPtr(1), p, 0x22u, 5000u, out r) != IntPtr.Zero; } finally { Marshal.FreeHGlobal(p); } if (!sent) { throw new Exception("the program did not answer; read the field before typing again"); } string after = ReadAll(h, "the program did not answer; read the field before typing again"); if (!usable || after == null) { throw new Exception("the text was sent but could not be checked; read the field before typing again"); } string expected = nb.Substring(0, a) + requested + nb.Substring(b); if (!String.Equals(Norm(after), expected, StringComparison.Ordinal)) { throw new Exception("the program did not take the text as written; read the field before typing again"); } }
-  public static void TypeText(string s) { IntPtr fg = GetForegroundWindow(); NotDesktop(fg); uint pid = 0; uint tid = GetWindowThreadProcessId(fg, out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { Guard(fg, hkl, false); IntPtr foc = Focus(tid); if (foc != IntPtr.Zero && Cls(foc).StartsWith("RichEditD2DPT", StringComparison.OrdinalIgnoreCase)) { Insert(fg, hkl, tid, foc, s); return; } for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
+  static bool Rich(IntPtr h) { return Cls(h).IndexOf("RICHEDIT", StringComparison.OrdinalIgnoreCase) >= 0; }
+  public static bool IsText(IntPtr h) { if (Rich(h)) { return true; } StringBuilder b = new StringBuilder(256); RealGetWindowClass(h, b, 256u); if (String.Equals(b.ToString(), "Edit", StringComparison.OrdinalIgnoreCase)) { return true; } string c = Cls(h); string[] ks = new string[] { "Edit", "TEdit", "TMemo", "ThunderRT6TextBox", "ThunderTextBox" }; for (int i = 0; i < ks.Length; i++) { if (String.Equals(c, ks[i], StringComparison.OrdinalIgnoreCase)) { return true; } } return c.IndexOf(".EDIT.", StringComparison.OrdinalIgnoreCase) >= 0; }
+  static bool Has(IntPtr h, IntPtr fg) { if (fg == IntPtr.Zero || GetForegroundWindow() != fg) { return false; } IntPtr root = GetAncestor(h, 2u); if (root == IntPtr.Zero || root != GetAncestor(fg, 2u)) { return false; } uint p = 0; uint q = 0; return Focus(GetWindowThreadProcessId(fg, out p)) == h || Focus(GetWindowThreadProcessId(h, out q)) == h; }
+  static void Sel(IntPtr h, out int a, out int b) { IntPtr pa = IntPtr.Zero; IntPtr pb = IntPtr.Zero; try { pa = Marshal.AllocHGlobal(4); pb = Marshal.AllocHGlobal(4); Marshal.WriteInt32(pa, 0, 0); Marshal.WriteInt32(pb, 0, 0); IntPtr rs = IntPtr.Zero; if (SendMessageTimeout(h, 0x00B0u, pa, pb, 0x22u, 5000u, out rs) == IntPtr.Zero) { throw new Exception("the program is not answering; nothing was typed"); } a = Marshal.ReadInt32(pa, 0); b = Marshal.ReadInt32(pb, 0); } finally { if (pa != IntPtr.Zero) { Marshal.FreeHGlobal(pa); } if (pb != IntPtr.Zero) { Marshal.FreeHGlobal(pb); } } if (a > b) { int w = a; a = b; b = w; } }
+  static bool All(IntPtr h) { string t = ReadAll(h, "the program is not answering; nothing was typed"); if (t == null) { return false; } if (t.Length == 0) { return true; } int a; int b; Sel(h, out a, out b); return a == 0 && b >= (Rich(h) ? Norm(t).Length : t.Length); }
+  static void Last(IntPtr fg, IntPtr hkl, IntPtr h) { try { Guard(fg, hkl, false); } catch (Exception e) { if (e.Message == "a modifier key is held down") { throw; } throw new Exception("the keyboard focus i" + "s no longer in the field that was checked"); } if (!Has(h, fg)) { throw new Exception("the keyboard focus i" + "s no longer in the field that was checked"); } }
+  public static void TypeInto(string s, IntPtr h, bool whole) { IntPtr fg = GetForegroundWindow(); NotDesktop(fg); for (int i = 0; i < s.Length; i++) { if (s[i] < 32) { throw new Exception("only one line of plain text can be typed into a field; nothing was typed"); } } if (!IsText(h)) { throw new Exception("this field only take" + "s key presses, which could land in another field, so the helper does not type into it; nothing was typed"); } if (!Has(h, fg)) { throw new Exception("the keyboard focus i" + "s no longer in the field that was checked"); } if (!IsWindowEnabled(h)) { throw new Exception("this field cannot be" + " edited; nothing was typed"); } bool rich = Rich(h); if (!rich) { int st = GetWindowLong(h, -16); if ((st & 0x0800) != 0) { throw new Exception("this field cannot be" + " edited; nothing was typed"); } if ((st & 0x2000) != 0) { for (int i = 0; i < s.Length; i++) { if (s[i] < '0' || s[i] > '9') { throw new Exception("this field takes dig" + "its only; nothing was typed"); } } } } if (whole) { System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew(); while (!All(h)) { if (w.ElapsedMilliseconds >= 1000) { throw new Exception("this field can only " + "be filled as a whole and its text is not all selected; nothing was typed"); } Thread.Sleep(50); } } uint pid = 0; uint tid = GetWindowThreadProcessId(fg, out pid); Insert(fg, GetKeyboardLayout(tid), tid, h, s, rich, true); }
+  static void Insert(IntPtr fg, IntPtr hkl, uint tid, IntPtr h, string s, bool rich, bool bound) { if ((GetWindowLong(h, -16) & 0x20) != 0) { throw new Exception("this is a password field"); } string requested = Norm(s); string n = requested.Replace((char)10, (char)13); if (n.Length == 0) { return; } string before = ReadAll(h, "the program is not answering; nothing was typed"); int a; int b; Sel(h, out a, out b); string nb = before == null ? null : rich ? Norm(before) : before; bool usable = nb != null && a >= 0 && b <= nb.Length; if (bound) { Last(fg, hkl, h); } else { Guard(fg, hkl, false); } if (!bound && Focus(tid) != h) { throw new Exception("the window in front changed while typing"); } IntPtr p = Marshal.StringToHGlobalUni(n); IntPtr r = IntPtr.Zero; bool sent = false; try { sent = SendMessageTimeout(h, 0x00C2u, new IntPtr(1), p, 0x22u, 5000u, out r) != IntPtr.Zero; } finally { Marshal.FreeHGlobal(p); } if (!sent) { throw new Exception("the program did not answer; read the field before typing again"); } string after = ReadAll(h, "the program did not answer; read the field before typing again"); if (!usable || after == null) { throw new Exception("the text was sent but could not be checked; read the field before typing again"); } string expected = nb.Substring(0, a) + requested + nb.Substring(b); if (!rich) { expected = Norm(expected); } if (!String.Equals(Norm(after), expected, StringComparison.Ordinal)) { throw new Exception("the program did not take the text as written; read the field before typing again"); } }
+  public static void TypeText(string s) { IntPtr fg = GetForegroundWindow(); NotDesktop(fg); uint pid = 0; uint tid = GetWindowThreadProcessId(fg, out pid); IntPtr hkl = GetKeyboardLayout(tid); bool shiftDown = false; try { Guard(fg, hkl, false); IntPtr foc = Focus(tid); if (foc != IntPtr.Zero && Cls(foc).StartsWith("RichEditD2DPT", StringComparison.OrdinalIgnoreCase)) { Insert(fg, hkl, tid, foc, s, true, false); return; } for (int i = 0; i < s.Length; i++) { Guard(fg, hkl, shiftDown); char c = s[i]; if (c == (char)13) { continue; } if (c == (char)10) { Key(13, 0); Key(13, 2); } else if (c == (char)9) { Key(9, 0); Key(9, 2); } else { bool done = false; short v = VkKeyScanEx(c, hkl); if (v != -1) { uint vk = (uint)(v & 255); uint st = (uint)((v >> 8) & 255); if ((st & 254) == 0 && (MapVirtualKeyEx(vk, 2, hkl) & 0x80000000u) == 0) { bool shift = (st & 1) != 0; bool ok = true; if ((GetKeyState(0x14) & 1) != 0) { if (vk >= 0x41 && vk <= 0x5A) { shift = !shift; } else { ok = false; } } if (ok) { ushort scan = (ushort)MapVirtualKeyEx(vk, 0, hkl); if (shift) { Key(16, 0); shiftDown = true; } Real((ushort)vk, scan, false); Real((ushort)vk, scan, true); if (shift) { Key(16, 2); shiftDown = false; } done = true; } } } if (!done) { Uni(c, false); Uni(c, true); Spin(40); } } Spin(10); } } finally { if (shiftDown) { Key(16, 2); } } }
   public static void Pause(int ms) { Thread.Sleep(ms); }
 }
 `;
@@ -271,23 +280,70 @@ const ROOT_OF = '$mmrootof = { param($e) try { $mmrw = [System.Windows.Automatio
 // The statements go right before the input; they throw TYPE_FOCUS unless the keyboard focus is still that field. Any failure to tell counts as moved.
 const FOCUS_ID = /^-?\d+(?:\.-?\d+)*$/, FOCUS_WH = /^-?\d{1,20}$/;
 const TYPE_FOCUS = 'the keyboard focus is no longer in the field that was checked';
+// Refusals of the delivery into the verified field (nothing was sent).
+const TYPE_NOADDRESS = 'this field only takes key presses, which could land in another field, so the helper does not type into it; nothing was typed';
+const TYPE_WHOLE = 'this field can only be filled as a whole and its text is not all selected; nothing was typed';
+const TYPE_READONLY = 'this field cannot be edited; nothing was typed';
+const TYPE_DIGITS = 'this field takes digits only; nothing was typed';
+// [the sentence, what a batch step says to the agent, the advice alone] for every refusal after which the typing record is put back.
+const refusal = (sentence, advice) => [sentence, `${sentence[0].toUpperCase()}${sentence.slice(1)}. ${advice}`, advice];
+const REREAD = 'Click the field, read it with hands_elements, then type.';
+const TYPE_NOTHING = [
+  [TYPE_FOCUS, `The keyboard focus is no longer in the field that was checked, so nothing was typed. ${REREAD}`, REREAD],
+  refusal(TYPE_NOADDRESS, 'Finish with hands_done stuck, so the calling agent can type it itself.'),
+  refusal(TYPE_WHOLE, 'Select its text with hands_key ctrl+a, read it with hands_elements, then type the full value.'),
+  refusal(TYPE_READONLY, 'Use a field that can be edited, or finish with hands_done stuck.'),
+  refusal(TYPE_DIGITS, 'Type digits only, or finish with hands_done stuck.'),
+];
+// A PowerShell expression for a sentence, in two parts: an error that quotes the sent line must not read as that sentence.
+const say = (sentence) => `('${sentence.slice(0, 20).replace(/'/g, "''")}' + '${sentence.slice(20).replace(/'/g, "''")}')`;
 function focusGuard(focus) {
   if (focus === undefined || focus === null) return [];
   const { id, wh } = focus;
   if (typeof id !== 'string' || id.length > 200 || !FOCUS_ID.test(id)) throw new WindowsError('The field to type into is not one that can be checked.');
   if (wh !== undefined && wh !== null && (typeof wh !== 'string' || !FOCUS_WH.test(wh))) throw new WindowsError('The window to type into is not one that can be checked.');
-  const window = wh ? `; if ($mmfk -and ([string](& $mmrootof $mmfe)) -cne '${wh}') { $mmfk = $false }` : '';
+  const window = wh ? `; if (([string](& $mmrootof $mmc)) -cne '${wh}') { return $false }` : '';
   return [
     'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
     ROOT_OF,
-    `$mmfk = $false; try { $mmfe = [System.Windows.Automation.AutomationElement]::FocusedElement; $mmfi = (($mmfe.GetRuntimeId()) -join '.'); if (-not ($mmfi -cne '${id}')) { $mmfk = $true }${window} } catch { $mmfk = $false }`,
-    `if (-not $mmfk) { throw ('${TYPE_FOCUS.slice(0, 20)}' + '${TYPE_FOCUS.slice(20)}') }`,   // in two parts: an error of the typing itself may quote this line, and must not read as this refusal
+    // The one place the focused element is read: $true, with the element left in $mmh.e, only when it is the checked field.
+    `$mmsame = { param($mmh) try { $mmc = [System.Windows.Automation.AutomationElement]::FocusedElement; $mmfi = (($mmc.GetRuntimeId()) -join '.'); if ($mmfi -cne '${id}') { return $false }${window}; $mmh.e = $mmc; return $true } catch { return $false } }`,
+    '$mmfh = @{}; $mmfk = & $mmsame $mmfh; $mmfe = $mmfh.e',
+    `if (-not $mmfk) { throw ${say(TYPE_FOCUS)} }`,
+  ];
+}
+
+// The typing when a field was checked (after focusGuard, which leaves it in $mmfe): never global key presses. A text window gets the text by message;
+// any other Edit, ComboBox or Spinner gets it as its whole value through UI Automation; everything else is refused. whole: ctrl+a was sent just before.
+function boundType(whole) {
+  const types = ['Edit', 'ComboBox', 'Spinner'].map((t) => `$mmct -ne [System.Windows.Automation.ControlType]::${t}`).join(' -and ');
+  const byValue = [
+    `$mmct = $mmfe.Current.ControlType; if ($mmvp -eq $null -or (${types})) { throw ${say(TYPE_NOADDRESS)} }`,
+    '$mmnl = { param($x) ([string]$x).Replace(([string][char]13 + [char]10), [string][char]10).Replace([char]13, [char]10) }',
+    '$mmcv = [string]$mmvp.Current.Value; $mmall = ($mmcv.Length -eq 0); $mmpw = [System.Diagnostics.Stopwatch]::StartNew()',
+    'while (-not $mmall) { try { $mmtp = $null; if ($mmfe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmtp)) { $mmsl = @($mmtp.GetSelection()); if ($mmsl.Count -eq 1 -and (& $mmnl ($mmsl[0].GetText(-1))) -ceq (& $mmnl $mmcv)) { $mmall = $true } } } catch { $mmall = $false }; if ($mmall -or $mmpw.ElapsedMilliseconds -ge 1000) { break }; [MMIn]::Pause(50) }',
+    `if (-not $mmall) { throw ${say(TYPE_WHOLE)} }`,
+    `if (-not (& $mmsame @{})) { throw ${say(TYPE_FOCUS)} }`,
+    '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())',
+    `try { $mmvp.SetValue($mmt) } catch { throw ${say(TYPE_NOANSWER)} }`,
+    '$mmpw = [System.Diagnostics.Stopwatch]::StartNew()',
+    'while ($true) { $mmok = $false; try { $mmok = ([string]$mmvp.Current.Value) -ceq $mmt } catch { $mmok = $false }; if ($mmok -or $mmpw.ElapsedMilliseconds -ge 1500) { break }; [MMIn]::Pause(50) }',
+    `if (-not $mmok) { throw ${say(TYPE_NOTAKEN)} }`,
+  ];
+  return [
+    `if ($mmfe.Current.IsPassword) { throw ${say(TYPE_PASSWORD)} }`,
+    `if (-not $mmfe.Current.IsEnabled) { throw ${say(TYPE_READONLY)} }`,
+    '$mmvp = $null; [void]$mmfe.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmvp)',
+    `if ($mmvp -ne $null -and $mmvp.Current.IsReadOnly) { throw ${say(TYPE_READONLY)} }`,
+    '$mmth = 0; try { $mmtw = [System.Windows.Automation.TreeWalker]::RawViewWalker; $mmtn = $mmfe; for ($mmti = 0; $mmti -le 60 -and $mmtn -ne $null; $mmti++) { $mmth = $mmtn.Current.NativeWindowHandle; if ($mmth -ne 0) { break }; $mmtn = $mmtw.GetParent($mmtn) } } catch { $mmth = 0 }',
+    `if ($mmth -ne 0 -and [MMIn]::IsText([IntPtr]$mmth)) { [MMIn]::TypeInto($mmt, [IntPtr]$mmth, $${whole === true}) } else { ${byValue.join('; ')} }`,
   ];
 }
 
 function typeScript({ text, focus } = {}) {
   const [set, send] = typeBody(text);
-  return script(here(INPUT_CS), set, ...focusGuard(focus), send);
+  const guard = focusGuard(focus);
+  return script(here(INPUT_CS), set, ...guard, ...(guard.length ? boundType(false) : [send]));
 }
 // What TypeText throws when it stops (the script then ends without MMOK, the error text is in the output). The single type tool names the reason; the batch
 // reports it as the step's failure message.
@@ -301,8 +357,13 @@ function typeStopped(output) {
   const s = String(output == null ? '' : output);
   if (s.includes(TYPE_HELD)) return TYPE_HELD;
   if (s.includes(TYPE_MOVED)) return TYPE_MOVED;
-  for (const w of [TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOTREADY, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_FOCUS]) if (s.includes(w)) return w;
+  for (const w of [TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOTREADY, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, ...TYPE_NOTHING.map(([w]) => w)]) if (s.includes(w)) return w;
   return null;
+}
+// The TYPE_NOTHING row the output names, or null; a sentence that means the text may have gone in wins (typeStopped looks for those first).
+function nothingTyped(output) {
+  const why = typeStopped(output);
+  return TYPE_NOTHING.find(([sentence]) => sentence === why) || null;
 }
 function typeBody(text) {
   if (typeof text !== 'string' || !text) throw new WindowsError('There is no text to type.');
@@ -432,6 +493,7 @@ const MMT_DONE = "Write-Output ('MMT done ' + $mmsw.ElapsedMilliseconds)";
 // steps: as checkBatch, with every x and y already in SCREEN pixels of a screen of screenWidth x screenHeight (needed when a click or a positioned scroll is there).
 // expectedPrimary: Windows' name of the main screen when the picture was confirmed through the monitor list (checked before the first move and again as the first statement of every click and positioned scroll, since waits can run long).
 // focus (the hands helper only): the focus guard runs inside every key and type step, right before its input.
+const selectsAll = (s) => s.do === 'key' && parseKeys(s.keys).map(([vk]) => vk).join() === '17,65';   // ctrl+a
 function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_JITTER, rnd = Math.random, expectedPrimary, focus } = {}) {
   checkBatch(steps);
   const guard = focusGuard(focus);
@@ -444,7 +506,7 @@ function batchScript({ steps, screenWidth, screenHeight, jitter: radius = CLICK_
     let body;
     try {
       if (s.do === 'click') body = [...(pcheck ? [pcheck] : []), ...clickBody({ x: s.x, y: s.y, screenWidth, screenHeight, button: s.button === undefined ? 'left' : s.button, double: s.double === undefined ? false : s.double, jitter: j, rnd })];   // the main screen is checked again inside the step: waits before it may have let the owner swap it
-      else if (s.do === 'type') { const [set, send] = typeBody(s.text); body = [set, ...guard, send]; }
+      else if (s.do === 'type') { const [set, send] = typeBody(s.text); body = [set, ...guard, ...(guard.length ? boundType(steps.slice(0, i).some(selectsAll)) : [send])]; }
       else if (s.do === 'key') body = [...guard, ...keyBody(s.keys)];
       else if (s.do === 'scroll') body = [...(pcheck && s.x !== undefined ? [pcheck] : []), ...scrollBody({ x: s.x, y: s.y, screenWidth, screenHeight, amount: s.amount, jitter: s.x === undefined ? 0 : j, rnd })];
       else body = [`[MMIn]::Pause(${s.ms})`];
@@ -512,5 +574,5 @@ function parseMonitors(stdout) {
 // (PowerShell reading stdin may put its "PS C:\...> " prompt in front of it).
 const sawOk = (output) => /(?:^|\n)(?:PS [^\n>]*> ?)?MMOK\r?(?:\n|$)/.test(String(output == null ? '' : output));
 
-module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_NOTREADY, TYPE_FOCUS, ROOT_OF, FOCUS_ID, FOCUS_WH, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
+module.exports = { psLiteral, plainLine, runLine, RUN_AS_SYSTEM_MARKER_PREFIX, runAsSystemMarker, psUserGuard, cmdUserGuard, NONCE_RE, blockedByAntivirus, threatNameLine, parseThreatName, clickScript, typeScript, typeStopped, TYPE_HELD, TYPE_MOVED, TYPE_DESKTOP, TYPE_PASSWORD, TYPE_NOANSWER, TYPE_NOTAKEN, TYPE_UNCHECKED, TYPE_NOTREADY, TYPE_FOCUS, TYPE_NOADDRESS, TYPE_WHOLE, TYPE_READONLY, TYPE_DIGITS, TYPE_NOTHING, nothingTyped, ROOT_OF, FOCUS_ID, FOCUS_WH, keyScript, scrollScript, monitorsScript, parseMonitors, parseKeys, sawOk, WindowsError, SCREEN_CHANGED, PRIMARY_CHANGED, validPrimaryName, MAX_LINE, MAX_TYPE_CHARS, OK_LINE, KEYS, CLICK_JITTER, here, INPUT_CS, AWARE, LOAD_FORMS, head, primaryCheck };
 Object.assign(module.exports, { batchScript, checkBatch, parseBatch, batchNeed, BATCH_NEED, MAX_BATCH_STEPS, MAX_STEP_WAIT_MS, MAX_BATCH_WAIT_MS });   // the batch tool (see batchScript)

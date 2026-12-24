@@ -414,7 +414,7 @@ test('windows: the longest text the type tool takes (2000 characters) and the lo
     assert.ok(line.length < 60000, `${name}: ${line.length}`);
     assert.doesNotMatch(line, /[\r\n]/);
   }
-  assert.ok(typed.length < 12000, `type of 2000 characters is ${typed.length} characters on the line`);
+  assert.ok(typed.length < 16000, `type of 2000 characters is ${typed.length} characters on the line`);
   assert.ok(run.length < 10000, `run of 8000 characters is ${run.length} characters on the line`);
   assert.ok(typedWide.length < 40000, `2000 wide characters: ${typedWide.length}`);
 });
@@ -2619,9 +2619,10 @@ test('windows: the focus guard of typeScript is the last thing before the typing
   assert.doesNotMatch(plain, /FocusedElement|mmrootof/);
   assert.strictEqual(win.typeScript({ text: 'ab', focus: null }), plain);
   const s = win.plainLine(win.typeScript({ text: 'ab', focus: { id: '42.-7.1', wh: '65552' } }));
-  assert.ok(s.includes(`$mmt = 'ab'; Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; ${win.ROOT_OF}; $mmfk = $false; try {`));
-  assert.ok(s.includes("$mmfi -cne '42.-7.1'") && s.includes("([string](& $mmrootof $mmfe)) -cne '65552'"));
-  assert.ok(s.includes(`} catch { $mmfk = $false }; if (-not $mmfk) { throw ('${win.TYPE_FOCUS.slice(0, 20)}' + '${win.TYPE_FOCUS.slice(20)}') }; [MMIn]::TypeText($mmt); `), 'the guard is right before the typing');
+  assert.ok(s.includes(`$mmt = 'ab'; Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; ${win.ROOT_OF}; $mmsame = { param($mmh) try {`));
+  assert.ok(s.includes("$mmfi -cne '42.-7.1'") && s.includes("([string](& $mmrootof $mmc)) -cne '65552'"));
+  assert.ok(s.includes(`$mmh.e = $mmc; return $true } catch { return $false } }; $mmfh = @{}; $mmfk = & $mmsame $mmfh; $mmfe = $mmfh.e; if (-not $mmfk) { throw ('${win.TYPE_FOCUS.slice(0, 20)}' + '${win.TYPE_FOCUS.slice(20)}') }; if ($mmfe.Current.IsPassword)`), 'the guard is right before the delivery, and fails closed');
+  assert.doesNotMatch(s.slice(s.indexOf('$mmsame = ')), /TypeText/);
   for (const wh of [undefined, null]) assert.doesNotMatch(win.typeScript({ text: 'ab', focus: { id: '1', wh } }), /& \$mmrootof/);
   for (const id of ['', "1'; calc; '", '$(calc)', '1 2', '1.', 'a', 5, null, undefined, '1\n', '1.'.repeat(100) + '1']) assert.throws(() => win.typeScript({ text: 'ab', focus: { id } }), win.WindowsError, String(id));
   for (const wh of ['', "1'", '$(x)', '1 2', '1.2', 5, '1'.repeat(21)]) assert.throws(() => win.typeScript({ text: 'ab', focus: { id: '1', wh } }), win.WindowsError, String(wh));

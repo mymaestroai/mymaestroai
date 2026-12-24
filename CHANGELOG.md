@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **The fast helper on remote computers cannot type into the wrong field when the focus jumps.** Its text now goes straight into the field it checked, even if a window pops up or a form moves on to the next field by itself. Where a field only accepts key presses, the helper stops and says so, and your agent can type there itself.
+
 - **Token swaps wait for their approval to arrive.** A swap could fail right after its approval because the network computer that checks it had not seen the approval yet, and it had to be tried again. Your Maestro now waits until the approval shows, for up to 15 seconds, before it sends the swap. If it never shows, the swap is not sent and the approval is taken back. Deposits to Hyperliquid and automatic loan repayments wait the same way.
 - **A quick second swap no longer trips over the first one.** Right after a swap, the network could still show an approval that was already used up, so a swap tried again at once could fail and cost a fee. For a minute after its own transactions, your Maestro now approves the exact amount again instead of trusting what the network shows. Taking an approval back also works when the network computer it asks is behind.
 - **The fast helper on remote computers finishes ordinary jobs in fewer steps.** Typing now checks itself, a clicked field can be typed into at once (only while that same field in that same window has the keyboard focus), and an action that is refused before anything reaches the computer no longer uses up a step (up to 10 per job). Lists of a window's buttons and fields also show double quotes as they really are.

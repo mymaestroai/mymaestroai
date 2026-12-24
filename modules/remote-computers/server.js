@@ -620,7 +620,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (win.blockedByAntivirus(out)) throw await avBlocked(pc, what, deadline);
     if ((tool === 'type' || tool === 'key') && !batch && !win.sawOk(out)) {
       const why = win.typeStopped(out);
-      if (why === win.TYPE_FOCUS && tool === 'type') throw Object.assign(new ToolError(`Nothing was typed on ${pc.name}: ${why}. Click the field, read it with hands_elements, then type.`), { nothingTyped: true });
+      const no = tool === 'type' ? win.nothingTyped(out) : null;
+      if (no) throw Object.assign(new ToolError(`Nothing was typed on ${pc.name}: ${no[0].replace(/; nothing was typed$/, '')}. ${no[2]}`), { nothingTyped: true });
       if (why === win.TYPE_DESKTOP || why === win.TYPE_PASSWORD || why === win.TYPE_NOTREADY) throw new ToolError(`Nothing was ${tool === 'key' ? 'pressed' : 'typed'} on ${pc.name}: ${why}.${why === win.TYPE_DESKTOP ? ' Click the window you want first.' : ''}`);
       if (why === win.TYPE_NOANSWER || why === win.TYPE_NOTAKEN || why === win.TYPE_UNCHECKED) throw new ToolError(`Typing on ${pc.name} stopped: ${why}. The text may already be in the field; read the field first and do not type it again until you know what is there.`);
       if (why && tool === 'type') throw new ToolError(`Typing on ${pc.name} stopped: ${why}. Some of the text may already be typed; look at the screen before you go on.`);
@@ -1034,7 +1035,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     [win.TYPE_UNCHECKED, 'The text was sent but could not be checked. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
     [win.TYPE_NOANSWER, 'The program did not answer. The text may already be in the field; read the field first and do not type it again until you know what is there.'],
     [win.TYPE_NOTAKEN, 'The program did not take the text as written. The text may be in the field in part; read the field first and do not type it again until you know what is there.'],
-    [win.TYPE_FOCUS, 'The keyboard focus is no longer in the field that was checked, so nothing was typed. Click the field, read it with hands_elements, then type.']];
+    ...win.TYPE_NOTHING];
   const stepWhy = (m) => { const hit = STEP_WHY.find(([part]) => String(m).includes(part)); return hit ? hit[1] : 'The computer reported an error for it.'; };
   const stepRange = (from, to) => (from > to ? '' : from === to ? `Step ${from}` : `Steps ${from} to ${to}`);
   // `focus`: as for toolType, only the hands helper's own code passes it.
@@ -1098,7 +1099,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       log(`batch on ${pc.name} for ${who} stopped at step ${f} of ${n}`);
       const before = f === 1 ? 'No step ran before it.' : `${stepRange(1, f - 1)} ran.`;
       const after = f === n ? '' : ` ${stepRange(f + 1, n)} did not run.`;
-      const held = String(said.message).includes(win.TYPE_FOCUS);   // the focus guard stopped the step before its input
+      const held = win.nothingTyped(said.message) !== null;   // the typing was refused before anything was sent
       result = { ok: false, stepsDone: f - 1, failedStep: f, error: why, message: `Step ${f} failed and the batch stopped there: ${why}${held ? '' : ' It may have run in part.'} ${before}${after}`, ...(held ? { nothingTyped: true } : {}) };
     }
     if (!wantShot) return result;

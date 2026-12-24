@@ -10,6 +10,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { createGate, GateError } = require('../modules/remote-computers/lib/gate');
 const H = require('../modules/remote-computers/lib/hands');
+const win = require('../modules/remote-computers/lib/windows');
 const { MeshError } = require('../modules/remote-computers/lib/meshclient');
 const { createRemote, TOOLS } = require('../modules/remote-computers/server');
 
@@ -1702,5 +1703,83 @@ test('read-back: a popup after the typing with the same id in another window is 
   assert.match(t.text(back), /keyboard focus is in another field/);
   assert.strictEqual(fix.isError, true);
   assert.match(t.text(fix), /^That is not the field that needs fixing/);
+  assert.strictEqual(t.runs().length, 1);
+});
+
+// ── the refusals of a typing bound to the checked field ──
+const REFUSALS = [['noaddress', win.TYPE_NOADDRESS, /Finish with hands_done stuck/], ['whole', win.TYPE_WHOLE, /hands_key ctrl\+a, read it with hands_elements/], ['readonly', win.TYPE_READONLY, /can be edited/], ['digits', win.TYPE_DIGITS, /Type digits only/]];
+for (const [label, sentence, advice] of REFUSALS) {
+  for (const name of ['hands_type', 'hands_batch']) {
+    test(`typing refused (${label}, ${name}): says nothing was typed with the advice, records nothing and needs a read`, async () => {
+      const t = setup();
+      let held = false, bad, again, back, done, k = 0;
+      t.handlers.runcommands = async (fields) => {
+        const cmds = String(fields.cmds), batch = /'STEPS DONE ' \+/.test(cmds);
+        if (cmds.includes('MMUIAS')) return { result: answer(t.screen.els, `W${k++}`, t.screen.focus) };
+        t.frame.n++;
+        if (held) return { result: batch ? `STEP 1 FAILED: Exception calling "TypeInto": "${sentence}"\r\nMMOK\r\n` : `${sentence}\r\nAt line:1 char:1\r\n` };
+        return { result: batch ? 'STEPS DONE 1\r\nMMOK\r\n' : 'MMOK\r\n' };
+      };
+      const type = (call, text) => call(name, name === 'hands_type' ? { text } : { steps: [{ do: 'type', text }] });
+      t.script = async (call) => {
+        t.screen.focus = F('Paris');
+        await call('hands_elements');
+        await type(call, 'Paris');
+        await call('hands_click', { element: 'Name' });
+        held = true;
+        bad = await type(call, '42');
+        held = false;
+        again = await type(call, '42');
+        back = await call('hands_elements');
+        done = await call('hands_done', { status: 'done', summary: 'ok' });
+      };
+      const r = await t.do({ goal: 'Set the name to "Paris".' });
+      assert.strictEqual(bad.isError, true);
+      assert.match(t.text(bad), /nothing was typed/i);
+      assert.match(t.text(bad), advice);
+      assert.doesNotMatch(t.text(bad), /may have run|may already/);
+      refusedAll(t, [again]);
+      assert.doesNotMatch(t.text(back), /confirmed|must be fixed|another field/);
+      assert.notStrictEqual(done.isError, true);
+      assert.strictEqual(r.status, 'done', r.summary);
+    });
+  }
+}
+
+test('typing: a program that did not take the value keeps the record pending', async () => {
+  const t = setup();
+  let bad, done, k = 0;
+  t.handlers.runcommands = async (fields) => {
+    if (String(fields.cmds).includes('MMUIAS')) return { result: answer(t.screen.els, `W${k++}`, t.screen.focus) };
+    t.frame.n++;
+    return { result: `${win.TYPE_NOTAKEN}\r\nAt line:1 char:1\r\n` };
+  };
+  t.script = async (call) => {
+    t.screen.focus = F('');
+    await call('hands_elements');
+    bad = await call('hands_type', { text: 'Paris' });
+    done = await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do({ goal: 'Type "Paris".' });
+  assert.match(t.text(bad), /may already be in the field/);
+  assert.strictEqual(r.status, 'unverified', t.text(done));
+  assert.match(r.summary, /not (read back|confirmed)/);
+});
+
+test('typing: when the program moves on to the next field, nothing is confirmed and nothing more is sent to that field', async () => {
+  const t = setup();
+  let typed, more, done;
+  t.script = async (call) => {
+    t.screen.focus = F('');
+    await call('hands_elements');
+    t.screen.onSend = () => { t.screen.focus = F('', '9.9', 'City'); t.screen.onSend = null; };
+    typed = await call('hands_type', { text: '1234' });
+    more = await call('hands_type', { text: '5678' });
+    done = await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do({ goal: 'Type "1234".' });
+  assert.doesNotMatch(t.text(typed), /confirmed/);
+  assert.strictEqual(more.isError, true, t.text(more));
+  assert.strictEqual(r.status, 'unverified', t.text(done));
   assert.strictEqual(t.runs().length, 1);
 });

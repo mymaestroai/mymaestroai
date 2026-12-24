@@ -693,10 +693,11 @@ test('windows: TypeText inserts into RichEditD2DPT by message, never keys after 
   assert.doesNotMatch(ins, /IndexOf|Contains\(|Flat\(/, 'no contains-style success check');
   assert.ok(!cs.includes('Flat('), 'Flat is gone');
   assert.doesNotMatch(ins, /\bKey\(|\bUni\(|\bReal\(|SendInput/, 'no key call in Insert');
-  assert.ok(ins.indexOf('0x00B0u') > 0 && ins.indexOf('0x00B0u') < ins.indexOf('Guard(fg, hkl, false)') && ins.indexOf('Guard(fg, hkl, false)') < ins.indexOf('0x00C2u'), 'selection read before the send');
-  assert.ok(ins.indexOf('ReadAll(h, "the program is not answering; nothing was typed")') < ins.indexOf('0x00B0u'), 'text read before the selection');
+  const sel = /static void Sel\(IntPtr h, out int a, out int b\) \{(.*?)\}\s*static bool All/.exec(cs)[1];
+  assert.ok(sel.includes('0x00B0u') && ins.indexOf('Sel(h, out a, out b)') > 0 && ins.indexOf('Sel(h, out a, out b)') < ins.indexOf('Guard(fg, hkl, false)') && ins.indexOf('Guard(fg, hkl, false)') < ins.indexOf('0x00C2u'), 'selection read before the send');
+  assert.ok(ins.indexOf('ReadAll(h, "the program is not answering; nothing was typed")') < ins.indexOf('Sel(h, out a, out b)'), 'text read before the selection');
   assert.ok(/Focus\(tid\) != h\) \{[^}]*\} IntPtr p = Marshal\.StringToHGlobalUni\(n\); IntPtr r = IntPtr\.Zero; bool sent = false; try \{ sent = SendMessageTimeout\(h, 0x00C2u/.test(ins), 'nothing between the focus check and the send');
-  assert.ok(ins.includes('Marshal.ReadInt32(pa, 0)') && ins.includes('Marshal.ReadInt32(pb, 0)') && ins.includes('AllocHGlobal(4)') && /finally \{ if \(pa != IntPtr\.Zero\)/.test(ins));
+  assert.ok(sel.includes('Marshal.ReadInt32(pa, 0)') && sel.includes('Marshal.ReadInt32(pb, 0)') && sel.includes('AllocHGlobal(4)') && /finally \{ if \(pa != IntPtr\.Zero\)/.test(sel));
   assert.ok(ins.includes('a >= 0 && b <= nb.Length') && ins.includes('"the text was sent but could not be checked; read the field before typing again"'));
   assert.ok(ins.indexOf('could not be checked') > ins.indexOf('0x00C2u'), 'unchecked is thrown after the send');
   assert.ok(ins.includes('"the program is not answering; nothing was typed"') && ins.indexOf('nothing was typed') < ins.indexOf('0x00C2u'));
@@ -763,8 +764,154 @@ test('batch script: with focus every key and type step checks it inside its own 
   const blocks = blocksOf(plain(win.batchScript({ steps, ...S, focus: { id: '7.1', wh: '1001' } })));
   const guard = `if (-not $mmfk) { throw ('${win.TYPE_FOCUS.slice(0, 20)}' + '${win.TYPE_FOCUS.slice(20)}') }; `;
   assert.ok(blocks[0].includes(`${guard}[MMIn]::Key(17, 0)`), 'before ctrl+a');
-  assert.ok(blocks[1].includes(`${guard}[MMIn]::TypeText($mmt)`), 'right before the typing');
+  assert.ok(blocks[1].includes(`${guard}if ($mmfe.Current.IsPassword)`), 'right before the delivery into the checked field');
+  assert.doesNotMatch(blocks[1], /TypeText|\[MMIn\]::(Key|Uni)\(/);
   for (const b of blocks.slice(0, 2)) assert.ok(b.includes("$mmfi -cne '7.1'") && b.includes("-cne '1001'"));
   assert.doesNotMatch(blocks[2], /mmfk|FocusedElement/);
   assert.doesNotMatch(win.batchScript({ steps, ...S }), /mmfk|FocusedElement|mmrootof/);
+});
+
+// ── typing bound to the checked field: with `focus` the text never travels as global key presses ──
+const FOCUS = { id: '7.1', wh: '1001' };
+const NEW_REFUSALS = [win.TYPE_NOADDRESS, win.TYPE_WHOLE, win.TYPE_READONLY, win.TYPE_DIGITS];
+const csBody = (name) => {
+  const cs = win.INPUT_CS;
+  const at = cs.search(new RegExp(`static [A-Za-z]+ ${name}\\(`));
+  assert.ok(at >= 0, name);
+  let i = cs.indexOf('{', at), depth = 0;
+  for (const from = i; i < cs.length; i++) {
+    if (cs[i] === '{') depth++;
+    else if (cs[i] === '}' && --depth === 0) return cs.slice(from, i + 1);
+  }
+  return assert.fail(`no end of ${name}`);
+};
+// The PowerShell of a line without the C# literal and without its own literals, then the brackets and quotes that remain.
+const psBalance = (line) => {
+  const open = [], pair = { ')': '(', ']': '[', '}': '{' };
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'" || c === '"') {
+      let end = i + 1;
+      for (; end < line.length; end++) { if (line[end] !== c) continue; if (c === "'" && line[end + 1] === c) { end++; continue; } break; }
+      assert.ok(end < line.length, `unterminated ${c} at ${i}`);
+      i = end;
+    } else if ('([{'.includes(c)) open.push(c);
+    else if (pair[c]) assert.strictEqual(open.pop(), pair[c], `"${c}" at ${i}: ${line.slice(Math.max(0, i - 80), i + 1)}`);
+  }
+  assert.deepStrictEqual(open, []);
+};
+const guardedType = () => win.plainLine(win.typeScript({ text: 'ab', focus: FOCUS }));
+const guardedBlock = () => blocksOf(plain(win.batchScript({ steps: [{ do: 'type', text: 'ab' }], ...S, focus: FOCUS })))[0];
+
+test('guarded typing: no TypeText and no key call; the target comes from the checked element; one place reads the focused element', () => {
+  const script = guardedType();
+  for (const part of [script.slice(script.indexOf('$mmt = ')), guardedBlock()]) {
+    assert.doesNotMatch(part, /TypeText|\[MMIn\]::(Key|Uni|Real)\(|SendInput|SendKeys|SendWait/);
+    assert.strictEqual(part.split('::FocusedElement').length - 1, 1);
+    assert.ok(part.indexOf('::FocusedElement') > part.indexOf('$mmsame = { ') && part.indexOf('::FocusedElement') < part.indexOf('$mmfh = @{}'));
+    assert.ok(part.includes('$mmtn = $mmfe; for ($mmti = 0; $mmti -le 60'), 'the handle is found from $mmfe');
+    assert.ok(part.includes('[MMIn]::TypeInto($mmt, [IntPtr]$mmth, $false)'));
+    assert.doesNotMatch(part, /`|\biex\b|::Document/);
+    assert.ok(part.includes('$mmct -ne [System.Windows.Automation.ControlType]::Edit -and $mmct -ne [System.Windows.Automation.ControlType]::ComboBox -and $mmct -ne [System.Windows.Automation.ControlType]::Spinner'));
+  }
+  psBalance(script);
+  psBalance(win.batchScript({ steps: [{ do: 'key', keys: 'ctrl+a' }, { do: 'type', text: "a'b\n☃" }], ...S, focus: FOCUS }));
+  assert.throws(() => psBalance("$a = { (1 }"));
+});
+
+test('guarded typing: guard, then password and read-only, then delivery; checked again before SetValue; read back after', () => {
+  const s = guardedType();
+  const order = ['if (-not $mmfk) { throw', '$mmfe.Current.IsPassword', '$mmfe.Current.IsEnabled', '$mmvp.Current.IsReadOnly', '$mmth = 0', '[MMIn]::TypeInto(', '$mmct = $mmfe.Current.ControlType', '.GetSelection()', 'if (-not $mmall)', 'if (-not (& $mmsame @{}))', '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())', 'try { $mmvp.SetValue($mmt) } catch { throw', '([string]$mmvp.Current.Value) -ceq $mmt', 'if (-not $mmok) { throw'];
+  let last = -1;
+  for (const part of order) { const at = s.indexOf(part); assert.ok(at > last, part); last = at; }
+  assert.strictEqual(s.split('SetValue(').length - 1, 1);
+});
+
+test('guarded typing: ctrl+a earlier in the same batch makes the type step a whole one; nothing else does', () => {
+  const flag = (steps) => [...win.batchScript({ steps, ...S, focus: FOCUS }).matchAll(/\[MMIn\]::TypeInto\(\$mmt, \[IntPtr\]\$mmth, \$(true|false)\)/g)].map((m) => m[1]);
+  const type = { do: 'type', text: 'ab' }, all = { do: 'key', keys: 'ctrl+a' }, wait = { do: 'wait', ms: 5 };
+  assert.deepStrictEqual(flag([all, type]), ['true']);
+  assert.deepStrictEqual(flag([{ do: 'key', keys: 'Control+A' }, wait, wait, type]), ['true']);
+  assert.deepStrictEqual(flag([type]), ['false']);
+  assert.deepStrictEqual(flag([type, all]), ['false']);
+  assert.deepStrictEqual(flag([{ do: 'key', keys: 'a' }, { do: 'key', keys: 'ctrl+shift+a' }, type]), ['false']);
+});
+
+test('guarded typing: no refusal sentence is whole in a script; a sentence that means the text went in wins', () => {
+  for (const s of [guardedType(), win.batchScript({ steps: [{ do: 'key', keys: 'ctrl+a' }, { do: 'type', text: 'ab' }], ...S, focus: FOCUS })]) {
+    for (const w of [win.TYPE_FOCUS, ...NEW_REFUSALS]) assert.ok(!s.includes(w), w);
+    assert.strictEqual(win.nothingTyped(s), null);
+  }
+  assert.deepStrictEqual(win.TYPE_NOTHING.map(([w]) => w), [win.TYPE_FOCUS, ...NEW_REFUSALS]);
+  for (const [w, agent, advice] of win.TYPE_NOTHING) {
+    assert.strictEqual(win.typeStopped(`Exception calling "TypeInto": "${w}"`), w);
+    assert.strictEqual(win.nothingTyped(`${w}\r\nAt line:1`)[1], agent);
+    assert.ok(agent.includes('nothing was typed') && agent.endsWith(advice), agent);
+    for (const sent of [win.TYPE_NOANSWER, win.TYPE_NOTAKEN, win.TYPE_UNCHECKED]) {
+      assert.strictEqual(win.typeStopped(`${w}\r\n${sent}`), sent);
+      assert.strictEqual(win.nothingTyped(`${w}\r\n${sent}`), null);
+    }
+  }
+});
+
+test('guarded typing: the C# delivery makes no key call, checks the field last before the send and messages only that window', () => {
+  for (const name of ['TypeInto', 'Insert', 'IsText', 'Has', 'Rich', 'All', 'Sel', 'Last', 'Guard', 'ReadAll']) assert.doesNotMatch(csBody(name), /\b(Key|Uni|Real|Send)\(|SendInput/, name);
+  const ins = csBody('Insert'), last = csBody('Last'), into = csBody('TypeInto');
+  assert.ok(ins.includes('if (bound) { Last(fg, hkl, h); } else { Guard(fg, hkl, false); } if (!bound && Focus(tid) != h) { throw new Exception("the window in front changed while typing"); } IntPtr p = Marshal.StringToHGlobalUni(n);'));
+  assert.ok(/if \(!Has\(h, fg\)\) \{ throw new Exception\("the keyboard focus i" \+ "[^"]*"\); \} \}$/.test(last), 'Has is the last check');
+  assert.ok(last.includes('if (e.Message == "a modifier key is held down") { throw; } throw new Exception("the keyboard focus i" + '));
+  assert.doesNotMatch(last, /window in front changed/);
+  for (const m of into.concat(ins).matchAll(/(?:SendMessageTimeout|ReadAll|Sel|All|Insert)\(([^,]*, )?/g)) assert.doesNotMatch(m[0], /foc\b/);
+  for (const m of ins.matchAll(/SendMessageTimeout\((\w+)/g)) assert.strictEqual(m[1], 'h');
+  assert.ok(into.includes('Insert(fg, GetKeyboardLayout(tid), tid, h, s, rich, true);'));
+  assert.ok(win.INPUT_CS.includes('Insert(fg, hkl, tid, foc, s, true, false);'));
+  const order = ['NotDesktop(fg)', 's[i] < 32', '!IsText(h)', '!Has(h, fg)', '!IsWindowEnabled(h)', '0x0800', '0x2000', 'while (!All(h))', 'Insert(fg'];
+  let at = -1;
+  for (const part of order) { assert.ok(into.indexOf(part) > at, part); at = into.indexOf(part); }
+  assert.ok(into.includes('w.ElapsedMilliseconds >= 1000') && into.includes('Thread.Sleep(50)'));
+  assert.ok(csBody('Has').includes('GetForegroundWindow() != fg') && csBody('Has').includes('GetAncestor(h, 2u)'));
+  assert.ok(csBody('IsText').includes('new string[] { "Edit", "TEdit", "TMemo", "ThunderRT6TextBox", "ThunderTextBox" }') && csBody('IsText').includes('".EDIT."'));
+  assert.doesNotMatch(csBody('IsText'), /SendMessage/);
+});
+
+test('guarded typing: a plain Edit is counted on the raw text (CR LF is two), a rich edit on the normalised one', () => {
+  const ins = csBody('Insert');
+  assert.ok(ins.includes('string nb = before == null ? null : rich ? Norm(before) : before;'));
+  assert.ok(ins.includes('string expected = nb.Substring(0, a) + requested + nb.Substring(b); if (!rich) { expected = Norm(expected); }'));
+  const norm = (x) => x.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const expected = (before, a, b, text, rich) => { const base = rich ? norm(before) : before; const out = base.slice(0, a) + text + base.slice(b); return rich ? out : norm(out); };
+  assert.strictEqual(expected('ab\r\ncd', 4, 6, 'X', false), 'ab\nX');
+  assert.strictEqual(expected('ab\rcd', 3, 5, 'X', true), 'ab\nX');
+});
+
+test('C# helper: imports are unique, no whitespace literal or comment, balanced, nothing newer than C# 5', () => {
+  const cs = win.INPUT_CS.replace(/\s+/g, ' ');
+  const names = [...cs.matchAll(/static extern [\w.]+ (\w+)\(/g)].map((m) => m[1]);
+  assert.strictEqual(new Set(names).size, names.length);
+  assert.strictEqual(names.length, cs.split('[DllImport(').length - 1);
+  assert.doesNotMatch(cs, /=>|\?\.|\$"|nameof|out var|\/\/|" *"|' '|\\/);
+  assert.doesNotMatch(cs.replace(/static (extern )?[\w.]+ \w+\([^)]*\)/g, ''), /out (int|uint|IntPtr) \w+/, 'no variable declared inside a call');
+  for (const m of cs.matchAll(/"([^"]*)"/g)) assert.doesNotMatch(m[1], /\s{2}/);
+  for (const [a, b] of [['{', '}'], ['(', ')'], ['[', ']']]) assert.strictEqual(cs.split(a).length, cs.split(b).length, a);
+});
+
+test('typing without focus is the plain script, and an agent cannot set a target or the whole flag', async () => {
+  const here = win.here(win.INPUT_CS);
+  assert.strictEqual(win.typeScript({ text: 'ab' }), `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; ${here}; $mmt = 'ab'; [MMIn]::TypeText($mmt); Write-Output 'MMOK'`);
+  const batch = win.batchScript({ steps: [{ do: 'key', keys: 'ctrl+a' }, { do: 'type', text: 'ab' }], ...S });
+  assert.strictEqual(blocksOf(batch)[1].split(' } catch {')[0], "$mmt = 'ab'; [MMIn]::TypeText($mmt)");
+  assert.doesNotMatch(batch.replace(here, ''), /TypeInto|mmfe|SetValue/);
+  const t = setup(); t.handlers.runcommands = async (f) => (/STEPS DONE/.test(f.cmds) ? allDone(f) : { result: 'MMOK\r\n' });
+  await t.call('type', { ...AGENT, computer: 'demo-pc', text: 'x', whole: true, target: 5, focus: FOCUS });
+  await t.call('batch', { ...AGENT, computer: 'demo-pc', screenshot: false, whole: true, focus: FOCUS, steps: [{ do: 'type', text: 'x' }] });
+  for (const c of t.runs()) assert.doesNotMatch(c.fields.cmds.replace(here, ''), /TypeInto|FocusedElement/);
+  for (const extra of [{ whole: true }, { target: 5 }, { focus: FOCUS }]) assert.throws(() => win.checkBatch([{ do: 'type', text: 'x', ...extra }]), /has no field/);
+});
+
+test('tools: the refusals of a bound typing read as nothing typed; one that came after the send does not', async () => {
+  const mk = (result) => { const t = setup(); t.handlers.runcommands = async () => ({ result }); return t; };
+  const e = async (result) => (await mk(result).call('type', { ...AGENT, computer: 'demo-pc', text: 'x' })).error;
+  for (const [w, , advice] of win.TYPE_NOTHING) assert.strictEqual(await e(`"${w}"\r\n`), `Nothing was typed on demo-pc: ${w.replace('; nothing was typed', '')}. ${advice}`);
+  assert.strictEqual(await e(`${win.TYPE_FOCUS}\r\n`), `Nothing was typed on demo-pc: ${win.TYPE_FOCUS}. Click the field, read it with hands_elements, then type.`);
+  assert.match(await e(`${win.TYPE_WHOLE}\r\n${win.TYPE_NOTAKEN}\r\n`), /^Typing on demo-pc stopped: .*may already be in the field/);
 });
