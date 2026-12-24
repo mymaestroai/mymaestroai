@@ -7,8 +7,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const daily = require('/tmp/lockbox-prep/lib/lockbox/daily.js');
-const report = require('/tmp/lockbox-prep/scripts/lockbox-report.js');
+const daily = require('../lib/lockbox/daily.js');
+const report = require('../scripts/lockbox-report.js');
 
 const SCRIPT = '/tmp/lockbox-prep/scripts/lockbox-report.js';
 const TODAY = new Date(2026, 10, 15, 12); // local time in tests only

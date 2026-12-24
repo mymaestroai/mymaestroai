@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const daily = require('/tmp/lockbox-prep/lib/lockbox/daily.js');
+const daily = require('../lib/lockbox/daily.js');
 
 const TODAY = new Date(2026, 10, 15, 12);
 const TODAY_NAME = daily.dayOf(TODAY);
