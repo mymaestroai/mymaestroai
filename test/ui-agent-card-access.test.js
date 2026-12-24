@@ -1018,3 +1018,17 @@ test('client sign-in: the same row on the phone card (nothing in mobile.js or ap
     if (/ui-agent-card\.js/.test(html)) assert.match(html, /ui-agent-card-access\.js/, f + ' loads the access rows with the card');
   }
 });
+
+test('client sign-in: both pages style the two switches apart (16px between, 6px to the word, a 24px+ tap area, wrapping)', () => {
+  for (const [f, minH] of [['index.html', 24], ['mobile.html', 44]]) {
+    const html = fs.readFileSync(path.join(root, f), 'utf8');
+    const group = /\.ac-clients \{([^}]*)\}/.exec(html);
+    const item = /\.ac-client \{([^}]*)\}/.exec(html);
+    assert.ok(group && item, f + ' has rules for ac-clients and ac-client');
+    assert.match(group[1], /display:\s*flex/, f);
+    assert.match(group[1], /flex-wrap:\s*wrap/, f + ' wraps when narrow');
+    assert.match(group[1], /gap:\s*\d+px 16px/, f + ' 16px between the two');
+    assert.match(item[1], /gap:\s*6px/, f + ' 6px between box and word');
+    assert.ok(Number(/min-height:\s*(\d+)px/.exec(item[1])[1]) >= Math.max(24, minH), f + ' tap height');
+  }
+});

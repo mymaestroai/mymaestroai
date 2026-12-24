@@ -134,11 +134,13 @@ describe('lockbox-run clients', { skip }, () => {
     assert.strictEqual(r.status, 0, r.stderr);
   });
 
-  it('5. cc-socks: a write under /run/user/<n>/cc-socks is not logged when the profile has an env; all else is', () => {
+  it('5. cc-socks: the folder and <digits>.sock in it are counted (client-runtime) but not logged when the profile has an env; all else is a write-outside', () => {
     const root = tmp();
     const lines = [
       open('/run/user/1000/cc-socks', 'O_WRONLY|O_CREAT'),
-      open('/run/user/1000/cc-socks/abc.sock', 'O_WRONLY|O_CREAT'),
+      open('/run/user/1000/cc-socks/123.sock', 'O_WRONLY|O_CREAT'),
+      open('/run/user/1000/cc-socks/123.sock', 'O_WRONLY|O_CREAT'),   // the same place again: counted once
+      open('/run/user/1000/cc-socks/abc.sock', 'O_WRONLY|O_CREAT'),   // not <digits>.sock
       '1 mkdir("/run/user/1000/cc-socks/dir", 0700) = 0',
       open('/run/user/1000/cc-socks/deep/er.sock', 'O_WRONLY|O_CREAT'),
       open('/run/user/1000/other', 'O_WRONLY|O_CREAT'),
@@ -150,14 +152,34 @@ describe('lockbox-run clients', { skip }, () => {
     const got = withEnv.entries.map(e => e.rule + ' ' + e.path).sort();
     assert.deepStrictEqual(got, [
       'unix-socket /run/user/1000/cc-socks/s',
+      'write-outside /run/user/1000/cc-socks/abc.sock',
+      'write-outside /run/user/1000/cc-socks/dir',
       'write-outside /run/user/1000/cc-socksy',
       'write-outside /run/user/1000/cc-socks/deep/er.sock',
       'write-outside /run/user/1000/other',
       'write-outside /run/user/x/cc-socks/a',
     ].sort());
+    assert.strictEqual(withEnv.more, 0, 'a quiet place never fills the log');
+    assert.deepStrictEqual(withEnv.tally.filter(t => t[0] === 'client-runtime'), [['client-runtime', '/run/user', 2]]);
     const noEnv = py({ prof: base(root, { env: null }), lines }, JUDGE);
-    assert.strictEqual(noEnv.entries.filter(e => e.path.startsWith('/run/user/1000/cc-socks') && e.rule === 'write-outside').length, 5,
+    assert.strictEqual(noEnv.entries.filter(e => e.path.startsWith('/run/user/1000/cc-socks') && e.rule === 'write-outside').length, 6,
       'without an env profile the folder is judged as before');
+    assert.ok(!noEnv.tally.some(t => t[0] === 'client-runtime'));
+  });
+
+  it('5b. a command that only touches cc-socks still gets its daily count, and no watch log line', () => {
+    const root = tmp();
+    const daily = path.join(root, 'daily');
+    const prof = base(root, { env: { keep: ['PATH'], set: {} }, log: { path: path.join(root, 'logs', 'w.jsonl'), max: 5, daily } });
+    py({ prof, lines: [open('/run/user/1000/cc-socks/9.sock', 'O_WRONLY|O_CREAT')] }, `
+prof = m.validate(inp["prof"]); j = m.Judge(prof, "/")
+for l in inp["lines"]: j.feed(l)
+assert not j.entries and not j.more
+m.write_log(prof, list(j.entries), j.more, j)
+print(json.dumps(1))`);
+    const rows = fs.readFileSync(path.join(daily, localDay(0) + '.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepStrictEqual(rows, [{ a: 'sam', r: 'client-runtime', p: '/run/user', n: 1 }]);
+    assert.ok(!fs.existsSync(path.join(root, 'logs', 'w.jsonl')), 'no watch log written');
   });
 
   it('6. a read hole inside a write root is refused; the root itself stays readable (Judge)', () => {
@@ -191,6 +213,52 @@ describe('lockbox-run clients', { skip }, () => {
     assert.notStrictEqual(r.status, 0);
     assert.match(r.stderr, /Permission denied/);
     assert.strictEqual(fs.readFileSync(path.join(H2, 'y'), 'utf8'), 'hidden\n');
+  });
+
+  it('7b. a hole for a folder that does not exist yet closes it when it appears while the command runs (enforce)', async () => {
+    // Ruleset.grant lays a root out around its holes for the children that exist at start, so a folder made later is only
+    // closed when its place is a hole in the profile from the start. The profile names <agent dir>/clients though it is not there.
+    const run = (withHole) => new Promise((resolve, reject) => {
+      const root = tmp();
+      const A = path.join(root, 'agent');
+      fs.mkdirSync(path.join(A, 'tmp'), { recursive: true });
+      fs.mkdirSync(path.join(A, 'npm'));
+      const clientsDir = path.join(A, 'clients');
+      const prof = base(root, { mode: 'enforce', writes: [A], writeHoles: withHole ? [clientsDir] : [], readHoles: withHole ? [clientsDir] : [] });
+      const script = `: > "${A}/tmp/started"; n=0; while [ ! -e "${A}/tmp/go" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+cat "${clientsDir}/claude/x" > "${A}/tmp/read.out" 2>/dev/null; echo "read=$?" >> "${A}/tmp/result"
+echo changed > "${clientsDir}/claude/x" 2>/dev/null; echo "write=$?" >> "${A}/tmp/result"
+echo fine > "${A}/tmp/ok"; echo "tmp=$?" >> "${A}/tmp/result"`;
+      const b64 = Buffer.from(JSON.stringify(prof)).toString('base64');
+      const child = cp.spawn(PY, ['-I', '-S', HELPER, '--profile-b64', b64, '--', 'bash', '-c', script], { stdio: 'ignore' });
+      child.on('error', reject);
+      child.on('exit', () => {
+        try {
+          const result = fs.readFileSync(path.join(A, 'tmp', 'result'), 'utf8');
+          resolve({ result, secret: fs.readFileSync(path.join(clientsDir, 'claude', 'x'), 'utf8'), readOut: fs.readFileSync(path.join(A, 'tmp', 'read.out'), 'utf8'), ok: fs.existsSync(path.join(A, 'tmp', 'ok')) });
+        } catch (e) { reject(e); }
+      });
+      const t0 = Date.now();
+      const wait = setInterval(() => {
+        if (fs.existsSync(path.join(A, 'tmp', 'started'))) {
+          clearInterval(wait);
+          assert.ok(!fs.existsSync(clientsDir), 'the folder was not there when the command started');
+          fs.mkdirSync(path.join(clientsDir, 'claude'), { recursive: true });
+          fs.writeFileSync(path.join(clientsDir, 'claude', 'x'), 'secret\n');
+          fs.writeFileSync(path.join(A, 'tmp', 'go'), '');
+        } else if (Date.now() - t0 > 20000) { clearInterval(wait); child.kill(); reject(new Error('the command never started')); }
+      }, 50);
+    });
+    const open = await run(false);
+    assert.match(open.result, /read=0/, 'control: without the hole a folder made later is readable');
+    assert.match(open.result, /write=0/, 'control: and writable');
+    const closed = await run(true);
+    assert.match(closed.result, /read=[1-9]/, 'with the hole it is refused for reading');
+    assert.match(closed.result, /write=[1-9]/, 'and for writing');
+    assert.ok(!closed.readOut.includes('secret'));
+    assert.strictEqual(closed.secret, 'secret\n', 'the file is untouched');
+    assert.match(closed.result, /tmp=0/);
+    assert.ok(closed.ok, 'the agent can still write in its tmp folder');
   });
 
   it('8. watch agrees (real strace run)', { skip: TRACED }, () => {

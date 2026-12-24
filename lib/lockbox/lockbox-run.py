@@ -507,7 +507,7 @@ def norm(p):
     p = os.path.normpath(p)
     return "/" + p.lstrip("/") if p.startswith("//") else p
 
-CC_SOCKS_RE = re.compile(r"^/run/user/[0-9]+/cc-socks(/[^/]+)?$")
+CC_SOCKS_RE = re.compile(r"^/run/user/[0-9]+/cc-socks(/[0-9]+\.sock)?$")
 
 class Judge:
     """Parses strace output line by line and records what the box would have refused."""
@@ -580,7 +580,7 @@ class Judge:
             return "/" + parts[0] + "/" + parts[1]
         return "/" + parts[0]
 
-    def add(self, rule, op, path):
+    def add(self, rule, op, path, quiet=False):
         key = (rule, op, path)
         with self.lock:
             if key in self.seen:
@@ -588,8 +588,10 @@ class Judge:
             if len(self.seen) < 200000:
                 self.seen.add(key)
             # counted also past log.max: the daily counts are what the log is too short to hold
-            tk = (rule, self.area_of(path))
+            tk = (rule, "/run/user" if quiet else self.area_of(path))
             self.tally[tk] = self.tally.get(tk, 0) + 1
+            if quiet:
+                return
             if len(self.entries) < self.max:
                 self.entries.append({"op": op, "path": path, "rule": rule})
             else:
@@ -684,9 +686,11 @@ class Judge:
             return
         if is_write:
             # In watch the command gets XDG_RUNTIME_DIR from the agent's environment, so a client puts its sockets in
-            # /run/user/<uid>/cc-socks. Enforce never passes that variable on (the client uses its own temp folder),
-            # so there is nothing to refuse and nothing to log.
+            # /run/user/<uid>/cc-socks (the folder, or <digits>.sock directly in it). Enforce never passes that variable
+            # on, so a client there is not refused for this. A program could use the path on purpose, so the place is
+            # still counted in the daily counts (rule client-runtime), but it is not added to the watch log lines.
             if self.p["env"] is not None and CC_SOCKS_RE.match(path):
+                self.add("client-runtime", name, path, quiet=True)
                 return
             if self.write_refused(path):
                 self.add("write-outside", name, path)
@@ -775,9 +779,9 @@ def write_daily(prof, entries, judge):
         pass
 
 def write_log(prof, entries, more, judge=None):
+    write_daily(prof, entries, judge)   # also when there is nothing to log: quiet places are counted
     if not entries and not more:
         return
-    write_daily(prof, entries, judge)
     base = {"agent": prof["agent"], "tool": prof["tool"], "mode": "watch", "cmd": prof["label"]}
     if more:
         entries = entries + [{"op": "more", "path": "", "rule": "more", "count": more}]

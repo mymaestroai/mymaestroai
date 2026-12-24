@@ -452,11 +452,13 @@ test('decide: a temporary worker gets no clientEnv, nothing is written or remove
   const d = lb.decide({ agent, tool: 'Bash', command: 'x', getSetting: () => 'enforce', probe: okProbe, temporary: true, home: h.home, env: {}, now: NOW,
     policy: { ...adm, rules: { ...adm.rules, admin: 'allow' }, roots: [path.join(w.hubRoot, 'workspaces', 'agent-a')] }, hubHome: w.hubHome, hubRoot: w.hubRoot, workspaces: w.workspaces });
   assert.ok(d.profile.readHoles.includes(dirs.root) && d.profile.writeHoles.includes(dirs.root));
-  // a temporary worker with no clients folder yet: no hole to name
+  // a temporary worker with no clients folder yet: the hole is named all the same (a folder made later while a long command runs stays closed)
   const w2 = world();
   const d2 = run(w2, h, { name: 'agent-a', lockboxClients: ['claude'] }, { temporary: true });
-  assert.ok(!d2.profile.writeHoles.includes(clients.dirsOf(lb.agentDirs('agent-a', { hubHome: w2.hubHome }).dir).root));
-  assert.ok(!fs.existsSync(path.join(w2.hubHome, 'lockbox', 'agent-a', 'clients')));
+  const root2 = clients.dirsOf(lb.agentDirs('agent-a', { hubHome: w2.hubHome }).dir).root;
+  assert.ok(d2.profile.writeHoles.includes(root2) && d2.profile.readHoles.includes(root2), 'hole even before the folder exists');
+  assert.ok(!fs.existsSync(root2), 'and nothing was made');
+  assert.ok(fs.existsSync(path.join(w2.hubHome, 'lockbox', 'agent-a', 'tmp')) && fs.existsSync(path.join(w2.hubHome, 'lockbox', 'agent-a', 'npm')), 'the temp folders are made before the profile');
   // a normal (not temporary) decision has no such hole
   const n = run(w, h, agent);
   assert.ok(!n.profile.writeHoles.includes(dirs.root));
@@ -484,20 +486,46 @@ test('buildProfile: log.daily and log.areas', () => {
     ['hub code', w.hubRoot], ['share', path.join(w.hubHome, 'share')], ['~/.cache', '/home/sam/.cache'], ['~/.config', '/home/sam/.config'], ['home', '/home/sam']]);
 });
 
-test('decide: when the client folders cannot be prepared (a planted link), the command still runs as an ungranted agent and the log says so', () => {
+test('decide: when the client folders cannot be prepared (a planted link), the command still runs in its mode with the client paths set and the log says so', () => {
   for (const m of ['enforce', 'watch']) {
     const h = fakeHome(); const w = world(); const o = outside();
     const agentDir = lb.agentDirs('agent-a', { hubHome: w.hubHome }).dir;
     fs.mkdirSync(agentDir, { recursive: true });
     fs.symlinkSync(o, path.join(agentDir, 'clients'));
-    const d = run(w, h, { name: 'agent-a', lockboxClients: ['claude'] }, { getSetting: () => m });
-    assert.ok(d.profile, m + ': still boxed');
-    assert.strictEqual(d.profile.clientEnv, null);
+    const d = run(w, h, { name: 'agent-a', lockboxClients: ['claude', 'codex'] }, { getSetting: () => m });
+    assert.strictEqual(d.mode, m, 'the command still runs in its mode');
+    const dd = clients.dirsOf(agentDir);
+    assert.deepStrictEqual(d.profile.clientEnv, { CLAUDE_CONFIG_DIR: dd.claude, CODEX_HOME: dd.codex }, m + ': both paths stay');
     const e = logOf(w).find(x => x.rule === 'clients-unavailable');
     assert.ok(e, m + ': logged');
     assert.ok(!/made-up/.test(JSON.stringify(e)), 'no contents in the reason');
     assert.ok(e.path.length > 0 && e.path.length <= 120);
     unchanged(o);
+  }
+});
+
+test('envFor: pure; only the granted clients, in CLIENTS order, pointing into the agent folder', () => {
+  assert.deepStrictEqual(clients.envFor('/x/y', ['codex', 'claude']), { CLAUDE_CONFIG_DIR: '/x/y/clients/claude', CODEX_HOME: '/x/y/clients/codex' });
+  assert.deepStrictEqual(clients.envFor('/x/y', ['codex']), { CODEX_HOME: '/x/y/clients/codex' });
+  assert.deepStrictEqual(clients.envFor('/x/y', []), {});
+  assert.deepStrictEqual(clients.envFor('/x/y', undefined), {});
+});
+
+test('decide: when prepare() fails for another reason (disk full through an injected fs), the client paths are still set, in both modes', () => {
+  for (const m of ['enforce', 'watch']) {
+    const h = fakeHome(); const w = world();
+    const full = { ...fs, constants: fs.constants, mkdirSync(p, ...a) {
+      if (/\/clients(\/|$)/.test(String(p)) && !/lockbox\/agent-a\/(tmp|npm)$/.test(String(p))) { const e = new Error('no space'); e.code = 'ENOSPC'; throw e; }
+      return fs.mkdirSync(p, ...a);
+    } };
+    const d = run(w, h, { name: 'agent-a', lockboxClients: ['claude', 'codex'] }, { getSetting: () => m, fs: full });
+    const dd = clients.dirsOf(lb.agentDirs('agent-a', { hubHome: w.hubHome }).dir);
+    assert.strictEqual(d.mode, m);
+    assert.ok(d.profile, m + ': the command is still boxed');
+    assert.deepStrictEqual(d.profile.clientEnv, { CLAUDE_CONFIG_DIR: dd.claude, CODEX_HOME: dd.codex }, m);
+    const e = logOf(w).find(x => x.rule === 'clients-unavailable');
+    assert.ok(e && /ENOSPC/.test(e.path), m + ': logged with the reason');
+    assert.ok(!fs.existsSync(dd.root), 'nothing was made');
   }
 });
 
