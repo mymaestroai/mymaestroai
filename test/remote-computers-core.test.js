@@ -103,7 +103,7 @@ test('the manifest, setup and check load through the hub loader', () => {
   const mf = m.manifest;
   assert.strictEqual(mf.id, 'remote-computers');
   assert.strictEqual(mf.name, 'Remote computers');
-  assert.deepStrictEqual(mf.server, { type: 'mcp-stdio', script: 'server.js', background: true, callTimeoutSec: 300, callerIdentity: true });
+  assert.deepStrictEqual(mf.server, { type: 'mcp-stdio', script: 'server.js', background: true, callTimeoutSec: 300, callerIdentity: true, callerFiles: true });
   assert.deepStrictEqual(mf.runtime, { lockfile: 'runtime', timeoutSec: 900 });
   assert.strictEqual(mf.approvals, true);
   assert.ok(!('media' in mf), 'screenshots are not shared in a common folder: agents get them inline');
