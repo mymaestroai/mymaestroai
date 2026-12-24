@@ -14,7 +14,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { execFile, spawn } = require('child_process');
 const { pipeline } = require('stream/promises');
-const { Transform } = require('stream');
+const { Transform, Writable } = require('stream');
 
 const IMAGE_REPO = 'mm-room-box';
 const DEFAULT_REPO_DIR = path.resolve(__dirname, '../../..');
@@ -362,6 +362,35 @@ function createRooms({
     tail.then(() => { if (locks.get(id) === tail) locks.delete(id); });
     return p;
   }
+  // A precondition is an optional async function the caller (the chat's confirmed change) gives to create / update / remove / install. It runs INSIDE the
+  // room's lock, immediately before the first change, and is handed what is true right now: { room (the room as view(), or null when there is none),
+  // kept (a removed room's files are kept under this id), program() (-> 'running' | 'stopped' | 'unknown', read fresh when called) }.
+  // It returns false (or throws its own plain refusal) when what the person confirmed no longer holds; false becomes CHANGED. Nothing is changed then.
+  const CHANGED = 'It changed while you were answering, so nothing was done.';
+  // gen: a fresh random generation id (32 hex) written by every create(); rooms made before this have none (null, never rewritten for it).
+  // It is not the machine-id. It only lets a confirmed change tell "this room" from a room of the same id and settings made later.
+  const GEN_RE = /^[0-9a-f]{32}$/;
+  const genOf = (j) => (j && typeof j.gen === 'string' && GEN_RE.test(j.gen) ? j.gen : null);
+  /** The gen kept in room.removed.json (null when there is none, it has none or it cannot be read). */
+  function keptGenOf(id) {
+    let fd = null;
+    try {
+      fd = fs.openSync(P(id).removedJson, O.O_RDONLY | O.O_NOFOLLOW | O.O_NONBLOCK);
+      const st = fs.fstatSync(fd);
+      if (!st.isFile() || !ownedByUs(st) || st.size > 64 * 1024) return null;
+      return genOf(JSON.parse(fs.readFileSync(fd, 'utf8')));
+    } catch { return null; } finally { if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } } }
+  }
+  async function checkPrecondition(id, precondition) {
+    if (precondition === undefined || precondition === null) return;
+    if (typeof precondition !== 'function') throw new Error('rooms: a precondition must be a function');
+    let room = null, gen = null;
+    try { const raw = readRoom(id); room = view(raw); gen = genOf(raw); } catch (e) { if (!e || e.code !== 'ENOROOM') throw e; }
+    const kept = room === null && pathExists(P(id).removedJson);
+    const keptGen = kept ? keptGenOf(id) : null;
+    const ok = await precondition({ room, gen, kept, keptGen, program: () => programState(id) });
+    if (ok === false) throw fail(CHANGED, 'ECHANGED');
+  }
 
   // ── folders: no link anywhere from <hubHome>/app-rooms down, ours, resolving to itself ──
   const ownedByUs = (st) => procUid === null || st.uid === procUid;
@@ -436,6 +465,8 @@ function createRooms({
     try { fs.writeSync(fd, JSON.stringify(room, null, 2) + '\n'); } finally { fs.closeSync(fd); }
     fs.renameSync(tmp, p.json);
   }
+  /** The result of create / update carries the room's gen as a property that is not listed (not in JSON, not in a comparison), for the module's undo state only. */
+  const withGen = (v, raw) => Object.defineProperty(v, 'gen', { value: genOf(raw), enumerable: false });
   const view = (r) => ({ id: r.id, name: r.name, launch: r.launch, size: { ...r.size }, allow: [...r.allow], cpus: r.cpus, memoryMb: r.memoryMb, hostname: r.identity.hostname, mac: r.identity.mac, installed: r.installed || null });
 
   // ── the image ──
@@ -738,6 +769,7 @@ function createRooms({
       const t = tag();
       const f = normalizeFields(spec);
       if (!f.name) throw fail('The room needs a name.', 'EBAD');
+      await checkPrecondition(id, spec.precondition);   // fresh, under the lock, before the room's folder is made
       const p = P(id);
       // fresh: the id must be new to this computer. Checked here, under the per-room lock and before the folder is made, so a removed room's kept files are never brought back.
       if (spec.fresh === true && pathExists(p.dir)) throw fail(pathExists(p.json) ? 'A room with this id already exists.' : 'That id belongs to a removed room whose files are kept; choose another id.', 'EEXISTS');
@@ -748,7 +780,7 @@ function createRooms({
       if (pathExists(p.removedJson)) {
         let fd = null;
         try {
-          fd = fs.openSync(p.removedJson, O.O_RDONLY | O.O_NOFOLLOW);
+          fd = fs.openSync(p.removedJson, O.O_RDONLY | O.O_NOFOLLOW | O.O_NONBLOCK);
           const st = fs.fstatSync(fd);
           if (!st.isFile() || !ownedByUs(st) || st.size > 64 * 1024) throw new Error(LINK_ERR);
           old = JSON.parse(fs.readFileSync(fd, 'utf8'));
@@ -772,17 +804,24 @@ function createRooms({
       }
       if (old) {
         if (machineId !== old.identity.machineId) throw new Error('The room identity file does not match the kept room file; the room cannot be brought back.');
-        const room = { ...old, ...f, id, identity: { machineId, mac: old.identity.mac, hostname: old.identity.hostname } };
+        const room = { ...old, ...f, id, gen: randomHex(16), identity: { machineId, mac: old.identity.mac, hostname: old.identity.hostname } };
         writeRoom(id, room);
         fs.unlinkSync(p.removedJson);
-        return view(readRoom(id));
+        return withGen(view(readRoom(id)), room);
       }
       const d = crypto.createHash('sha256').update(t + ':' + id).digest();
       const mac = '02:' + [...d.subarray(0, 5)].map((b) => b.toString(16).padStart(2, '0')).join(':');
-      const room = { id, ...f, identity: { machineId, mac, hostname: 'room-' + id }, created: now() };
+      const room = { id, ...f, gen: randomHex(16), identity: { machineId, mac, hostname: 'room-' + id }, created: now() };
       writeRoom(id, room);
-      return view(room);
+      return withGen(view(room), room);
     });
+  }
+  /** The generation of a room and of a kept (removed) one, read fresh: { gen, keptGen }; null where there is none. For the module's confirmed changes only; never shown. */
+  async function gens(id) {
+    checkId(id);
+    let gen = null;
+    try { gen = genOf(readRoom(id)); } catch (e) { if (!e || e.code !== 'ENOROOM') throw e; }
+    return { gen, keptGen: gen === null && pathExists(P(id).removedJson) ? keptGenOf(id) : null };
   }
   /** Ids of rooms taken off the list whose folder and room.removed.json are kept (create with the same id brings them back). */
   function removedIds() {
@@ -793,13 +832,15 @@ function createRooms({
   /** True when anything is at this id's room folder (a live room, a kept removed room or a leftover): the id is not fresh. */
   function folderExists(id) { return pathExists(P(checkId(id)).dir); }
   async function getRoom(id) { return view(readRoom(id)); }
-  function update(id, patch = {}) {
+  /** update(id, patch, { precondition }): the precondition (see checkPrecondition) is checked under the lock right before the room file is written. */
+  function update(id, patch = {}, { precondition } = {}) {
     return withLock(id, async () => {
       const room = readRoom(id);
       const f = normalizeFields(patch, { partial: true });
+      await checkPrecondition(id, precondition);
       const next = { ...room, ...f };
       writeRoom(id, next);
-      return view(next);
+      return withGen(view(next), next);
     });
   }
   async function containerRunning() {
@@ -822,42 +863,59 @@ function createRooms({
   }
 
   // ── running ──
-  function ensureRunning(id) {
-    return withLock(id, async () => {
-      checkId(id);
-      assertLocalDocker();
-      if (uid === 0) throw new Error('rooms: a room never runs as root');
-      const room = readRoom(id);
-      try { await ensureSwept(); } catch (e) { log('[app-rooms] sweep: ' + String((e && e.message) || e).slice(0, 200)); }
-      const img = await ensureImage({ reason: 'room ' + id });
-      if (!img.ok) throw new Error('The room image is not available: ' + img.why);
-      const n = names(id);
-      const netId = await ensureNet(id, n.net, true);
-      await ensureProxy(room, netId);
-      let imageStale = false;
-      const c = await inspectObj('container', n.ctr);
-      if (c) {
-        const L = (c.Config && c.Config.Labels) || {};
-        if (L['mm.room'] !== '1' || L['mm.install'] !== tag() || L['mm.roomid'] !== id) throw new Error(`rooms: the container "${n.ctr}" already exists but is not this install's room; it was not used. Remove it and try again.`);
-        const running = !!(c.State && c.State.Running);
-        const stale = L['mm.roomhash'] !== imageHash() || !configMatches(c, room);
-        if (running && !stale) return { id, running: true, created: false, imageStale: false };
-        // a stale container is only replaced when the program is positively NOT running; when that cannot be told (null) the container stays
-        if (running && stale && (await appRunning(id)) !== false) return { id, running: true, created: false, imageStale: true };
-        // not running, or stale with no app running: replaced (the identity and the folders stay)
-        if (!(await removeObj('container', n.ctr, id))) throw new Error('rooms: could not replace the room container; try again shortly');
-      }
-      const p = verifyRoom(id);   // synchronous: nothing awaited between the check and the docker call below
-      const run1 = R(runArgs(room, p), { timeout: 120000 });
-      must(await run1, 'start the room');
-      return { id, running: true, created: true, imageStale };
-    });
+  /** The room's program right now: 'running', 'stopped' (positively: no container of ours is up, or the program says it is not running) or
+   *  'unknown' (Docker or roomctl could not say, or the container is not this install's). Read fresh each time; never takes the lock itself. */
+  async function programState(id) {
+    let c;
+    try { c = await inspectObj('container', names(id).ctr); } catch { return 'unknown'; }
+    if (!c) return 'stopped';
+    const L = (c.Config && c.Config.Labels) || {};
+    if (L['mm.room'] !== '1' || L['mm.install'] !== tag() || L['mm.roomid'] !== id) return 'unknown';
+    if (!(c.State && c.State.Running)) return 'stopped';
+    const ar = await appRunning(id);
+    return ar === true ? 'running' : ar === false ? 'stopped' : 'unknown';
   }
-  async function startApp(id) {
+  // Lock order: a room has ONE lock (withLock(id)), taken by create, update, remove, install, ensureRunning and startApp. The lock is not re-entrant, so
+  // nothing that holds it may call another function that takes it: startApp holds it for its whole run and calls the unlocked body of ensureRunning.
+  function ensureRunning(id) { return withLock(id, () => ensureRunningLocked(id)); }
+  async function ensureRunningLocked(id) {
+    checkId(id);
+    assertLocalDocker();
+    if (uid === 0) throw new Error('rooms: a room never runs as root');
     const room = readRoom(id);
-    if (!room.launch) throw fail('This room has no launch command; install an app or set one first.', 'EBAD');
-    await ensureRunning(id);
-    return jsonResult(await exec(id, ['app-start']), 'app-start');
+    try { await ensureSwept(); } catch (e) { log('[app-rooms] sweep: ' + String((e && e.message) || e).slice(0, 200)); }
+    const img = await ensureImage({ reason: 'room ' + id });
+    if (!img.ok) throw new Error('The room image is not available: ' + img.why);
+    const n = names(id);
+    const netId = await ensureNet(id, n.net, true);
+    await ensureProxy(room, netId);
+    let imageStale = false;
+    const c = await inspectObj('container', n.ctr);
+    if (c) {
+      const L = (c.Config && c.Config.Labels) || {};
+      if (L['mm.room'] !== '1' || L['mm.install'] !== tag() || L['mm.roomid'] !== id) throw new Error(`rooms: the container "${n.ctr}" already exists but is not this install's room; it was not used. Remove it and try again.`);
+      const running = !!(c.State && c.State.Running);
+      const stale = L['mm.roomhash'] !== imageHash() || !configMatches(c, room);
+      if (running && !stale) return { id, running: true, created: false, imageStale: false };
+      // a stale container is only replaced when the program is positively NOT running; when that cannot be told (null) the container stays
+      if (running && stale && (await appRunning(id)) !== false) return { id, running: true, created: false, imageStale: true };
+      // not running, or stale with no app running: replaced (the identity and the folders stay)
+      if (!(await removeObj('container', n.ctr, id))) throw new Error('rooms: could not replace the room container; try again shortly');
+    }
+    const p = verifyRoom(id);   // synchronous: nothing awaited between the check and the docker call below
+    const run1 = R(runArgs(room, p), { timeout: 120000 });
+    must(await run1, 'start the room');
+    return { id, running: true, created: true, imageStale };
+  }
+  /** Brings the room up and starts its program, all under the room's lock: a removal or an install that checked "stopped" under the same lock
+   *  cannot have a start slip in between its check and its change. */
+  function startApp(id) {
+    return withLock(id, async () => {
+      const room = readRoom(id);
+      if (!room.launch) throw fail('This room has no launch command; install an app or set one first.', 'EBAD');
+      await ensureRunningLocked(id);
+      return jsonResult(await exec(id, ['app-start']), 'app-start');
+    });
   }
   async function stopApp(id) {
     checkId(id); readRoom(id);
@@ -1053,9 +1111,19 @@ function createRooms({
     if (type === 'deb') return `dpkg-deb -x '/src/${name}' /room/app`;
     return `cd /room/app && '/src/${name}' --appimage-extract >/dev/null`;
   }
-  function install(id, { file } = {}) {
+  /** SHA-256 (hex) of an open file, read as a stream through its fd; the fd is closed. A file that grows past `cap` while it is read is refused. */
+  async function hashFd(fd, cap) {
+    const h = crypto.createHash('sha256');
+    let n = 0;
+    const counter = new Transform({ transform(chunk, _e, cb) { n += chunk.length; if (n > cap) return cb(new Error('The file is larger than 4 GB.')); h.update(chunk); cb(null, chunk); } });
+    await pipeline(fs.createReadStream(null, { fd, autoClose: true }), counter, new Writable({ write(_c, _e, cb) { cb(); } }));
+    return h.digest('hex');
+  }
+  function install(id, { file, sha256, precondition } = {}) {
     return withLock(id, async () => {
       const room = readRoom(id);
+      if (sha256 !== undefined && (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(sha256))) throw new Error('The fingerprint must be 64 lower-case hex digits.');
+      await checkPrecondition(id, precondition);   // fresh, under the lock, before anything is opened, staged or changed
       if (!procFd) throw new Error(NO_PROC_MSG);
       assertLocalDocker();
       if (uid === 0) throw new Error('rooms: a room never runs as root');
@@ -1098,6 +1166,11 @@ function createRooms({
         staged = true;
         const sfd = srcFd; srcFd = -1;   // the copy's stream closes it
         await copyFd(sfd, dst, maxInstall, 'The file is larger than 4 GB.');
+        if (sha256 !== undefined) {   // the confirmed fingerprint is checked on the PRIVATE copy, before any container sees it
+          const hfd = openFilePinned(stageDir, dst.name, { beforeOpen, cap: maxInstall, tooBig: 'The file is larger than 4 GB.' });
+          const got = await hashFd(hfd, maxInstall);
+          if (got !== sha256) { try { forceRemoveTree(p.appNew); } catch { /* ignore */ } throw new Error('The file is not the one that was confirmed, so nothing was installed.'); }
+        }
         stageDir.close(); stageDir = null;
         checkResolves(p.stage);
         const r = await R(installBase(id, imageTag(), p.stage, p.appNew, installScript(type, dst.name)), { timeout: 20 * 60 * 1000, maxBuffer: 4 * 1024 * 1024 });
@@ -1127,9 +1200,10 @@ function createRooms({
   function pathExists(p) { try { fs.lstatSync(p); return true; } catch { return false; } }
 
   // ── remove ──
-  function remove(id, { wipe = false } = {}) {
+  function remove(id, { wipe = false, precondition } = {}) {
     return withLock(id, async () => {
       checkId(id);
+      await checkPrecondition(id, precondition);   // fresh, under the lock, before the first lookup or removal
       const n = names(id);
       // Every lookup comes first: when Docker cannot say whether an object exists (a missing context, no daemon, a timeout) nothing has been removed,
       // the room record stays (the room stays listed so the owner can retry) and nothing is wiped.
@@ -1166,7 +1240,7 @@ function createRooms({
   }
 
   return {
-    list, removedIds, folderExists, create, update, remove, install, ensureRunning, startApp, stopApp, status, shot, input, elements, hit, put, outList, bridge,
+    list, removedIds, folderExists, gens, create, update, remove, install, ensureRunning, startApp, stopApp, programState, status, shot, input, elements, hit, put, outList, bridge,
     /** get(id) -> the room; get(id, name, destDirAbs) -> copies out/<name> into destDirAbs. */
     get: (id, name, destDirAbs, opt) => (name === undefined && destDirAbs === undefined ? getRoom(id) : get_(id, name, destDirAbs, opt)), getFile: get_, sweep, ensureSwept, ensureImage,
     // exact argv, for tests and for the module's own checks

@@ -1012,6 +1012,7 @@
     "OPT-1124"
   ],
   "tools": [
+    "addon_setup",
     "append_memory",
     "approval_advice",
     "ask_back",

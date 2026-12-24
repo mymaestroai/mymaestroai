@@ -35,6 +35,7 @@ const TOOLS = () => {
     { name: 'change_setting', params: L('settings-tool').PARAMETERS, description: L('settings-tool').TOOL.description, enum: ['yes', 'no'] },
     { name: 'local_model', params: L('local-model-tool').PARAMETERS, description: L('local-model-tool').TOOL.description, enum: ['yes', 'no'] },
     { name: 'disk_space', params: L('disk-space-tool').TOOL.parameters, description: L('disk-space-tool').TOOL.description, enum: ['yes', 'no'] },
+    { name: 'addon_setup', params: L('addon-setup-tool').TOOL.parameters, description: L('addon-setup-tool').TOOL.description, enum: ['yes', 'no'] },
     { name: 'net_share', params: L('net/share-tool').TOOL.parameters, description: L('net/share-tool').TOOL.description, enum: ['yes', 'no'] },
     { name: 'connector_access', params: L('connector-access').TOOL.parameters, description: L('connector-access').TOOL.description, enum: ['yes', 'no'] },
     { name: 'model_offer', params: L('model-offer-switch').TOOL.parameters, description: L('model-offer-switch').TOOL.description, enum: ['yes', 'no'] },
@@ -96,6 +97,7 @@ test('the Claude client path: the zod shape of every card tool carries both argu
   R(L('settings-tool').zodShape(z), 'change_setting');
   R(L('local-model-tool').zodShape(z), 'local_model');
   R(L('disk-space-tool').zodShape(z), 'disk_space');
+  R(L('addon-setup-tool').zodShape(z), 'addon_setup');
   R(sdk.__teamPlan.netShareZodShape(z, L('net/share-tool').TOOL), 'net_share');
   R(L('agent-mail/tools').toolSpecs(() => ({})).find((s) => s.name === 'mail_send').zod(z), 'mail_send');
   // the hub's own tool list for the lead in an owner turn: the hand-written shapes of sdk-chat

@@ -370,6 +370,17 @@ test('cleanChange keeps up to 10 string detail rows, cuts label to 40 and value 
   assert.equal(S.cleanChange({ name: 'N' }).details, undefined);
 });
 
+test('cleanChange keeps plain on a detail row only when it is boolean true', () => {
+  const c = S.cleanChange({ name: 'N', details: [
+    { label: 'p', value: 'v', plain: true },
+    { label: 's', value: 'v', plain: 'true' }, { label: 'n', value: 'v', plain: 1 }, { label: 'f', value: 'v', plain: false },
+    { label: 'o', value: 'v', plain: {} }, { label: 'u', value: 'v', plain: null },
+  ] });
+  assert.equal(c.details.length, 6);
+  assert.deepEqual(c.details[0], { label: 'p', value: 'v', plain: true });
+  for (const d of c.details.slice(1)) assert.ok(!('plain' in d), JSON.stringify(d));
+});
+
 test('an entry whose command (or other row) is longer than the card shows is refused before any card', async () => {
   const before = lmEntries();
   const longCmd = `${EXE} --serve --port \${PORT} ${'--flag value '.repeat(200)}`;

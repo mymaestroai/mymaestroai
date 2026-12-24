@@ -36,6 +36,7 @@ function fakeRooms(extra = {}) {
     removed_: [],
     removedIds() { return f.removed_.slice(); },
     folderExists(id) { return f.list_.some((r) => r.id === id) || f.removed_.includes(id); },
+    async get(id) { const r = f.list_.find((x) => x.id === id); if (!r) throw new Error('no room'); return { ...r, launch: '/room/app/run', installed: null }; },
     async create(o) { f.calls.push(['create', o]); },
     async remove(id, o) { f.calls.push(['remove', id, o]); },
     async install(id, o) { f.calls.push(['install', id, o]); },
@@ -66,6 +67,15 @@ test('module.json is valid and every tool has a class', () => {
   assert.strictEqual(manifest.approvals, true);
   assert.deepStrictEqual(manifest.levels.choices, ['look', 'act', 'drive']);
   assert.deepStrictEqual(manifest.ui.actions, S.ACTIONS);
+  assert.deepStrictEqual(manifest.ui.chat, ['add_room', 'remove_room', 'install_app', 'set_allow']);
+  for (const n of manifest.ui.chat) assert.ok(manifest.ui.actions.includes(n));
+  // chatHelp: one sentence of up to 200 characters for each chat action, naming its args exactly as the action reads them
+  assert.deepStrictEqual(Object.keys(manifest.ui.chatHelp).sort(), [...manifest.ui.chat].sort());
+  for (const [n, h] of Object.entries(manifest.ui.chatHelp)) assert.ok(typeof h === 'string' && h.length > 0 && h.length <= 200, `${n}: ${h.length}`);
+  assert.strictEqual(manifest.ui.chatHelp.set_allow, 'args {id, allow}: allow is the full new list of host or host:port entries; an empty list means no network.');
+  assert.strictEqual(manifest.ui.chatHelp.install_app, 'args {id, file}: file is the full path of an .AppImage or .deb inside the share folder; stop the room\'s program first.');
+  assert.match(manifest.ui.chatHelp.add_room, /^args \{id, name, launch, width, height, allow\}: /);
+  assert.match(manifest.ui.chatHelp.remove_room, /^args \{id\}: /);
   const names = S.TOOLS.map((t) => t.name).sort();
   assert.deepStrictEqual(Object.keys(manifest.tools).sort(), names);
   for (const t of ['room_list', 'room_look', 'room_status', 'room_get']) assert.strictEqual(manifest.tools[t], 'read');
@@ -1415,4 +1425,769 @@ test('room_do: a room whose program is not running is refused before any card or
   assert.ok(!ur.error, ur.error);
   assert.strictEqual(ur.status, 'stuck');
   assert.ok(u.hubReqs.some((x) => x.method === 'hub/agent_turn'), 'the model was asked');
+});
+
+// ── hub/action_preview: the cards for the chat (add_room, remove_room, install_app, set_allow) ──
+const crypto = require('node:crypto');
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+// A rooms stand-in that keeps state like the real library: a removed room keeps its identity and program, and create with the same id brings them back.
+// `calls` holds only what CHANGES something; reads (list, get, removedIds) are counted in `reads`.
+function liveRooms({ officeRun = { running: false, appRunning: false } } = {}) {
+  const f = { calls: [], reads: 0, rooms: new Map(), kept: new Map(), n: 0 };
+  const hex32 = (n) => String(n).padStart(32, '0').replace(/[^0-9a-f]/g, 'a');   // a generation id: 32 hex
+  f.hex32 = hex32; f.genN = 0;
+  f.rooms.set('office', { id: 'office', name: 'Office', launch: '/room/app/run', size: { w: 800, h: 500 }, allow: ['example.com'], installed: { name: 'Old.AppImage', type: 'appimage', at: 1 }, identity: 'ident-office', gen: hex32(1), ...officeRun });
+  f.rooms.set('bare', { id: 'bare', name: 'Bare', launch: '/room/app/run', size: { w: 1600, h: 1000 }, allow: [], installed: null, identity: 'ident-bare', gen: hex32(2), running: false, appRunning: false });
+  const pub = (r) => ({ id: r.id, name: r.name, running: r.running, appRunning: r.appRunning, size: { ...r.size }, allow: [...r.allow] });
+  const full = (r) => ({ ...pub(r), launch: r.launch, installed: r.installed, identity: r.identity });
+  // like the real library: a precondition is run right before the change, with what is true then (the room, whether files are kept, the program's state)
+  f.programOf = (r) => (!r || !r.running ? 'stopped' : r.appRunning === true ? 'running' : r.appRunning === false ? 'stopped' : 'unknown');
+  f.pre = async (id, precondition) => {
+    if (typeof precondition !== 'function') return;
+    const r = f.rooms.get(id);
+    const k = !r && f.kept.has(id);
+    const ok = await precondition({ room: r ? full(r) : null, gen: r ? (r.gen || null) : null, kept: k, keptGen: k ? (f.kept.get(id).gen || null) : null, program: async () => f.programOf(f.rooms.get(id)) });
+    if (ok === false) throw new Error('It changed while you were answering, so nothing was done.');
+  };
+  Object.assign(f, {
+    async list() { f.reads++; return [...f.rooms.values()].map(pub); },
+    async get(id) { f.reads++; const r = f.rooms.get(id); if (!r) throw new Error('no room'); return full(r); },
+    removedIds() { f.reads++; return [...f.kept.keys()]; },
+    folderExists(id) { return f.rooms.has(id) || f.kept.has(id); },
+    // like the real library: the generation of the room and of a kept one, read fresh
+    async gens(id) { const r = f.rooms.get(id); return { gen: r ? (r.gen || null) : null, keptGen: !r && f.kept.has(id) ? (f.kept.get(id).gen || null) : null }; },
+    async create(o) {
+      await f.pre(o.id, o.precondition);
+      f.calls.push(['create', o]);
+      const old = f.kept.get(o.id); f.kept.delete(o.id);
+      const gen = hex32(`b${++f.genN}`);   // every create writes a fresh generation, also one that brings a kept folder back
+      f.rooms.set(o.id, { id: o.id, name: o.name, launch: o.launch, size: { ...o.size }, allow: [...o.allow], installed: old ? old.installed : null, identity: old ? old.identity : `ident-new-${++f.n}`, gen, running: false, appRunning: false });
+      return Object.defineProperty(full(f.rooms.get(o.id)), 'gen', { value: gen, enumerable: false });
+    },
+    async remove(id, o) { await f.pre(id, o && o.precondition); f.calls.push(['remove', id, o]); f.kept.set(id, f.rooms.get(id)); f.rooms.delete(id); return { removed: true }; },
+    async update(id, patch, o) { await f.pre(id, o && o.precondition); f.calls.push(['update', id, patch]); Object.assign(f.rooms.get(id), patch); return pub(f.rooms.get(id)); },
+    async install(id, o) { await f.pre(id, o && o.precondition); f.calls.push(['install', id, o]); f.rooms.get(id).installed = { name: path.basename(o.file), type: 'appimage', at: 2 }; },
+    async ensureRunning(id) { f.calls.push(['ensureRunning', id]); },
+    async status(id) { f.calls.push(['status', id]); return { running: false }; },
+  });
+  return f;
+}
+function previewRig(opts = {}) {
+  const home = tmp(), share = path.join(home, 'share');
+  fs.mkdirSync(path.join(share, 'dir'), { recursive: true });
+  fs.writeFileSync(path.join(share, 'dir', 'app.AppImage'), 'program one');
+  fs.writeFileSync(path.join(share, 'notes.txt'), 'x');
+  const outside = tmp(); fs.writeFileSync(path.join(outside, 'evil.AppImage'), 'x');
+  fs.symlinkSync(path.join(outside, 'evil.AppImage'), path.join(share, 'ln.AppImage'));
+  fs.symlinkSync(outside, path.join(share, 'dlink'));
+  const rooms = liveRooms(opts);
+  const m = make({ rooms, env: { MODULE_HUB_HOME: home } });
+  const user = { id: '1', name: 'Owner' };
+  const rpc = async (method, name, args) => m.app.handle({ jsonrpc: '2.0', id: 1, method, params: { name, args, user } });
+  const pv = async (name, args) => { const r = await rpc('hub/action_preview', name, args); if (r.error) throw Object.assign(new Error(r.error.message), { rpc: r.error }); return r.result; };
+  const pvErr = async (name, args) => { const r = await rpc('hub/action_preview', name, args); assert.ok(r.error, `${name} ${JSON.stringify(args)} should be refused`); return r.error.message; };
+  const act = async (name, args) => rpc('hub/action', name, args);
+  const snapshot = () => JSON.stringify({ rooms: [...rooms.rooms], kept: [...rooms.kept], files: fs.readdirSync(path.join(share, 'dir')) });
+  return { home, share, rooms, m, pv, pvErr, act, snapshot, app1: path.join(share, 'dir', 'app.AppImage') };
+}
+const wait20 = () => new Promise((r) => setTimeout(r, 30));
+const SHAPE_KEYS = ['args', 'before', 'after', 'danger', 'expect', 'meaning', 'noLabel', 'question', 'rows', 'state', 'undo', 'what', 'yesLabel'];
+function checkShape(c) {
+  for (const k of SHAPE_KEYS) assert.ok(k in c, `missing ${k}`);
+  assert.ok(c.question && c.what.length <= 160 && c.before.length <= 240 && c.after.length <= 240 && c.meaning.length <= 300 && c.yesLabel.length <= 60 && c.noLabel.length <= 60);
+  assert.strictEqual(typeof c.danger, 'boolean');
+  assert.ok(c.rows.length >= 1 && c.rows.length <= 7);
+  for (const r of c.rows) { assert.deepStrictEqual(Object.keys(r).sort(), r.plain === undefined ? ['label', 'value'] : ['label', 'plain', 'value']); assert.ok(r.plain === undefined || r.plain === true); assert.ok(r.label.length <= 40 && r.value.length <= 2000); }
+  assert.ok(c.undo === null ? typeof c.undoText === 'string' && c.undoText : (typeof c.undo.name === 'string' && c.undo.args && typeof c.undo.args === 'object'));
+  JSON.stringify(c.state);
+}
+
+test('preview set_allow: exact shape, old list in Now, undo gives the old list back', async () => {
+  const t = previewRig();
+  const c = await t.pv('set_allow', { id: 'office', allow: ['Api.Example.org:443', 'api.example.org:443', 'b.example.com'] });
+  checkShape(c);
+  assert.deepStrictEqual(c.args, { id: 'office', allow: ['api.example.org:443', 'b.example.com:443'] }, 'host:port, as the room stores it');
+  assert.strictEqual(c.question, 'Let the room "Office" reach only api.example.org:443, b.example.com:443?', 'up to 3 addresses are named in the question');
+  assert.strictEqual(c.meaning, 'The program in this room may reach only these addresses, for example so it can check its licence. It, and any agent using it, can send data to them.');
+  assert.deepStrictEqual(c.rows, [{ label: 'Room', value: 'Office (office)' }], 'before and after already hold the whole list: no Now / After rows');
+  assert.strictEqual(c.after, 'api.example.org:443, b.example.com:443');
+  const G1 = t.rooms.hex32(1);
+  assert.deepStrictEqual(c.state, { room: 'office', allow: ['example.com'], gen: G1 });
+  assert.deepStrictEqual(c.expect, { allow: ['example.com'], gen: G1 });
+  assert.deepStrictEqual(c.undo, { name: 'set_allow', args: { id: 'office', allow: ['example.com:443'] } }, 'the undo list is written host:port, like every list on a card');
+  assert.ok(!JSON.stringify(c.rows).includes(G1) && !JSON.stringify([c.question, c.what, c.before, c.after, c.meaning]).includes(G1), 'gen is never shown on the card');
+  // a room made before gen existed: null
+  t.rooms.rooms.get('bare').gen = undefined;
+  assert.strictEqual((await t.pv('set_allow', { id: 'bare', allow: ['a.com'] })).expect.gen, null);
+  t.rooms.rooms.get('bare').gen = t.rooms.hex32(2);
+  // the program is running (or not known): the new list applies the next time it is started
+  const runP = previewRig({ officeRun: { running: true, appRunning: true } });
+  const rc = await runP.pv('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.deepStrictEqual(rc.rows[rc.rows.length - 1], { label: 'When', value: 'The program is running, so this applies the next time it is started.', plain: true });
+  checkShape(rc);
+  const unkP = previewRig({ officeRun: { running: true, appRunning: null } });
+  const uc = await unkP.pv('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.deepStrictEqual(uc.rows[uc.rows.length - 1], { label: 'When', value: 'It could not be told whether the program is running; if it is, this applies the next time it is started.', plain: true });
+  const stopP = previewRig({ officeRun: { running: true, appRunning: false } });
+  assert.ok(!(await stopP.pv('set_allow', { id: 'office', allow: ['a.com'] })).rows.some((r) => r.label === 'When'), 'a stopped program: no When row');
+  assert.ok(!c.rows.some((r) => r.label === 'When'));
+  assert.strictEqual(c.danger, true);
+  assert.strictEqual(c.before, 'example.com');
+  // no network: said so in both rows
+  const n = await t.pv('set_allow', { id: 'office', allow: [] });
+  assert.strictEqual(n.question, 'Cut the room "Office" off from the network?');
+  assert.deepStrictEqual(n.rows, [{ label: 'Room', value: 'Office (office)' }]);
+  assert.strictEqual(n.before, 'example.com'); assert.strictEqual(n.after, 'No network'); assert.strictEqual(n.danger, false);
+  const idle = await t.pv('set_allow', { id: 'bare', allow: ['a.com:8443'] });
+  assert.strictEqual(idle.question, 'Let the room "Bare" reach only a.com:8443?');
+  assert.strictEqual(idle.before, 'No network');
+  assert.strictEqual(idle.rows.length, 1);
+  assert.deepStrictEqual(idle.undo.args, { id: 'bare', allow: [] });
+  // more than 3 addresses: the question does not name them; when before / after still hold the whole list there are still no Now / After rows
+  const four = await t.pv('set_allow', { id: 'bare', allow: ['a.com', 'b.com', 'c.com', 'd.com'] });
+  assert.strictEqual(four.question, 'Let the room "Bare" reach only these addresses?');
+  assert.strictEqual(four.rows.length, 1);
+  // before / after that say only a count keep their rows (the list is too long to be written in them)
+  const longHosts = Array.from({ length: 10 }, (_, i) => `${'h'.repeat(30)}${i}.example.com`);
+  const many = await t.pv('set_allow', { id: 'bare', allow: longHosts });
+  assert.strictEqual(many.after, '10 addresses');
+  assert.deepStrictEqual(many.rows.map((r) => r.label), ['Room', 'After']);
+  assert.strictEqual(many.rows[1].value, longHosts.map((h) => `${h}:443`).join('\n'));
+  t.rooms.rooms.get('bare').allow = longHosts;
+  const back = await t.pv('set_allow', { id: 'bare', allow: ['a.com'] });
+  assert.strictEqual(back.before, '10 addresses');
+  assert.deepStrictEqual(back.rows.map((r) => r.label), ['Room', 'Now']);
+  t.rooms.rooms.get('bare').allow = [];
+  // the same checks as the action
+  assert.match(await t.pvErr('set_allow', { id: 'office', allow: ['x y'] }), /allow:/);
+  assert.match(await t.pvErr('set_allow', { id: 'Bad Id', allow: [] }), /id: use 2 to 31/);
+  assert.match(await t.pvErr('set_allow', { id: 'ghost', allow: [] }), /There is no room "ghost"/);
+  assert.match(await t.pvErr('set_allow', { id: 'office', allow: Array.from({ length: 11 }, (_, i) => `h${i}.com`) }), /at most 10/);
+  assert.match(await t.pvErr('nope', {}), /Unknown action/);
+  assert.match(await t.pvErr('start_app', { id: 'office' }), /Unknown action/);
+});
+
+test('preview add_room: exact shape; a kept folder is named in a row; undo is remove_room', async () => {
+  const t = previewRig();
+  const args = { id: 'new1', name: ' New  room ', launch: 'app/AppRun --x', width: 1280, height: 800, allow: ['Example.com'] };
+  const c = await t.pv('add_room', args);
+  checkShape(c);
+  assert.deepStrictEqual(c.args, { id: 'new1', name: 'New room', launch: 'app/AppRun --x', width: 1280, height: 800, allow: ['example.com:443'] });
+  assert.strictEqual(c.question, 'Add a room named "New room"?');
+  assert.deepStrictEqual(c.rows, [{ label: 'Room name', value: 'New room' }, { label: 'Id', value: 'new1' }, { label: 'Start command', value: 'app/AppRun --x' }, { label: 'Screen size', value: '1280 x 800' }, { label: 'Network', value: 'example.com:443' }]);
+  assert.strictEqual(c.after, 'A room that may reach: example.com:443');
+  assert.deepStrictEqual(c.state, { exists: false, kept: false, keptGen: null });
+  assert.deepStrictEqual(c.expect, { exists: false, kept: false, keptGen: null });
+  assert.strictEqual(c.meaning, 'Makes a sealed room for one desktop program and starts it, for example a note-taking program that agents you choose may use.');
+  assert.ok(!/Notes/.test(c.meaning), 'no invented room name in the example');
+  assert.deepStrictEqual(c.undo, { name: 'remove_room', args: { id: 'new1' } });
+  assert.strictEqual(c.danger, true);
+  const plain = await t.pv('add_room', { id: 'new2', name: 'P', launch: 'a' });
+  assert.deepStrictEqual(plain.rows.map((r) => [r.label, r.value]).slice(3), [['Screen size', '1600 x 1000'], ['Network', 'No network']]);
+  assert.strictEqual(plain.danger, false);
+  // a removed room's id: its files come back
+  t.rooms.kept.set('oldroom', { id: 'oldroom', gen: t.rooms.hex32(7) });
+  const k = await t.pv('add_room', { id: 'oldroom', name: 'Old', launch: 'a' });
+  assert.deepStrictEqual(k.state, { exists: false, kept: true, keptGen: t.rooms.hex32(7) });
+  assert.deepStrictEqual(k.expect, k.state);
+  assert.ok(!/Notes/.test(k.meaning));
+  const row = k.rows.find((r) => r.label === 'Kept files');
+  assert.ok(row && /earlier files and program come back/.test(row.value) && row.plain === true);
+  // a kept room made before gen existed: keptGen null
+  t.rooms.kept.set('olderroom', { id: 'olderroom' });
+  assert.strictEqual((await t.pv('add_room', { id: 'olderroom', name: 'Older', launch: 'a' })).state.keptGen, null);
+  checkShape(k);
+  // refusals are those of the action
+  assert.match(await t.pvErr('add_room', { id: 'office', name: 'n', launch: 'a' }), /exists already/);
+  for (const [a, re] of [[{ id: 'Bad Id', name: 'x', launch: 'a' }, /id: use 2 to 31/], [{ id: 'new1', name: '', launch: 'a' }, /name: give/], [{ id: 'new1', name: 'n', launch: 'a\nb' }, /launch:/], [{ id: 'new1', name: 'n', launch: 'a', width: 100 }, /width:/], [{ id: 'new1', name: 'n', launch: 'a', allow: ['bad host!'] }, /allow:/]]) assert.match(await t.pvErr('add_room', a), re);
+  // a start command too long for a row cannot be (the action allows 500); a name with control characters is cleaned by the same rule as the action
+  assert.strictEqual((await t.pv('add_room', { id: 'new3', name: 'a\u0007b', launch: 'a' })).args.name, 'a b');
+});
+
+test('preview remove_room: state keeps what add_room needs; running or unknown program says unsaved work is lost; wipe is refused', async () => {
+  const t = previewRig();
+  const c = await t.pv('remove_room', { id: 'office' });
+  checkShape(c);
+  assert.deepStrictEqual(c.args, { id: 'office' });
+  assert.strictEqual(c.question, 'Remove the room "Office"?');
+  assert.deepStrictEqual(c.rows.map((r) => r.label), ['Room', 'What stays']);
+  assert.match(c.rows[1].value, /files/);
+  assert.strictEqual(c.rows[1].plain, true);
+  assert.ok(!/Notes/.test(c.meaning), 'no invented room name in the example');
+  assert.deepStrictEqual(c.state, { room: { id: 'office', name: 'Office', launch: '/room/app/run', width: 800, height: 500, allow: ['example.com'], gen: t.rooms.hex32(1) } });
+  assert.deepStrictEqual(c.expect.room, c.state.room);
+  assert.deepStrictEqual(c.undo, { name: 'add_room', args: { id: 'office', name: 'Office', launch: '/room/app/run', width: 800, height: 500, allow: ['example.com'] } });
+  assert.strictEqual(c.danger, true);
+  for (const wipe of [true, 'yes', 1, null]) assert.strictEqual(await t.pvErr('remove_room', { id: 'office', wipe }), 'Deleting a room\'s files is done on the App rooms page.');
+  assert.strictEqual((await t.pv('remove_room', { id: 'office', wipe: false })).args.wipe, undefined);
+  const running = previewRig({ officeRun: { running: true, appRunning: true } });
+  const r1 = await running.pv('remove_room', { id: 'office' });
+  assert.deepStrictEqual(r1.rows[2], { label: 'Unsaved work', value: 'The program is running, so unsaved work in it is lost.', plain: true });
+  const unknown = previewRig({ officeRun: { running: true, appRunning: null } });
+  const r2 = await unknown.pv('remove_room', { id: 'office' });
+  assert.strictEqual(r2.rows[2].label, 'Unsaved work'); assert.match(r2.rows[2].value, /could not be told/); assert.strictEqual(r2.rows[2].plain, true);
+  const up = previewRig({ officeRun: { running: true, appRunning: false } });
+  assert.strictEqual((await up.pv('remove_room', { id: 'office' })).rows.length, 2);
+  assert.match(await t.pvErr('remove_room', { id: 'ghost' }), /There is no room/);
+  // a room without a start command cannot be put back by add_room: no undo, and it says so
+  t.rooms.rooms.get('bare').launch = '';
+  const nl = await t.pv('remove_room', { id: 'bare' });
+  assert.strictEqual(nl.undo, null); assert.ok(nl.undoText);
+});
+
+test('preview remove_room: undoBlock only when the program is running or unknown; the normal card still has its warning row', async () => {
+  const idle = previewRig();
+  const c0 = await idle.pv('remove_room', { id: 'office' });
+  assert.ok(!('undoBlock' in c0), 'a stopped program: no undoBlock');
+  const running = previewRig({ officeRun: { running: true, appRunning: true } });
+  const c1 = await running.pv('remove_room', { id: 'office' });
+  assert.strictEqual(c1.undoBlock, 'Its program is running, so unsaved work could be lost. Stop the program first.');
+  assert.deepStrictEqual(c1.rows[2], { label: 'Unsaved work', value: 'The program is running, so unsaved work in it is lost.', plain: true });
+  assert.ok(c1.undo && c1.undo.name === 'add_room', 'the card is a normal card with its undo');
+  const unknown = previewRig({ officeRun: { running: true, appRunning: null } });
+  const c2 = await unknown.pv('remove_room', { id: 'office' });
+  assert.strictEqual(c2.undoBlock, 'It could not be told whether its program is running, so nothing was removed. Try again when it is stopped.');
+  assert.strictEqual(c2.rows[2].label, 'Unsaved work');
+  // a room that is up but whose program is stopped: no block
+  const up = previewRig({ officeRun: { running: true, appRunning: false } });
+  assert.ok(!('undoBlock' in await up.pv('remove_room', { id: 'office' })));
+  for (const c of [c1, c2]) assert.ok(c.undoBlock.length <= 200);
+  // the preview changes nothing
+  const before = running.snapshot();
+  await running.pv('remove_room', { id: 'office' });
+  assert.strictEqual(running.snapshot(), before);
+});
+
+test('hidden and direction characters are refused before any card: a room name and a file path with U+202E or U+200B (never taken out)', async () => {
+  for (const ch of ['\u202e', '\u200b', '\u00ad', '\u2066', '\ufeff', '\u2028', '\u{e0041}']) {
+    const t = previewRig();
+    const before = t.snapshot();
+    // a room that already has such a name: every card that shows the name is refused
+    t.rooms.rooms.get('office').name = `Of${ch}fice`;
+    for (const [n, a] of [['set_allow', { id: 'office', allow: ['a.com'] }], ['remove_room', { id: 'office' }]]) assert.match(await t.pvErr(n, a), /has characters that cannot be shown on a card, so nothing was asked/, `${JSON.stringify(ch)} ${n}`);
+    // a new room with such a name
+    assert.match(await t.pvErr('add_room', { id: 'new1', name: `No${ch}tes`, launch: 'a' }), /hidden characters|cannot be shown/, JSON.stringify(ch));
+    // a launch command with it
+    assert.match(await t.pvErr('add_room', { id: 'new1', name: 'Notes', launch: `a${ch}b` }), /cannot be shown on a card/, JSON.stringify(ch));
+    // a share file whose name has it
+    const odd = path.join(t.share, 'dir', `app${ch}x.AppImage`);
+    fs.writeFileSync(odd, 'x');
+    t.rooms.rooms.get('office').name = 'Office';
+    assert.match(await t.pvErr('install_app', { id: 'office', file: odd }), /cannot be shown on a card/, JSON.stringify(ch));
+    fs.unlinkSync(odd);
+    // an allow entry never gets through the host check; nothing changed anywhere
+    assert.match(await t.pvErr('set_allow', { id: 'office', allow: [`a${ch}.com`] }), /allow:/, JSON.stringify(ch));
+    t.rooms.rooms.get('office').name = 'Office';
+    assert.strictEqual(t.snapshot(), before);
+    assert.strictEqual(t.rooms.calls.length, 0);
+  }
+  // accents and other scripts are fine
+  const t = previewRig();
+  t.rooms.rooms.get('office').name = 'Café Zoë 日本語 العربية';
+  const c = await t.pv('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.strictEqual(c.what, 'Network of the room "Café Zoë 日本語 العربية"');
+  const n = await t.pv('add_room', { id: 'new1', name: 'Éclair ñandú', launch: 'a' });
+  assert.strictEqual(n.args.name, 'Éclair ñandú');
+});
+
+// ── the action remove_room tells the truth about rooms.remove() ──
+async function removeRig(result, { wipe } = {}) {
+  const t = previewRig();
+  t.rooms.remove = async (id, o) => { t.rooms.calls.push(['remove', id, o]); return typeof result === 'function' ? result() : result; };
+  // a background job the page shows for the room (an install that is still working)
+  let release; const hold = new Promise((res) => { release = res; });
+  t.rooms.install = async (id, o) => { t.rooms.calls.push(['install', id, o]); await hold; };
+  assert.strictEqual((await t.act('install_app', { id: 'office', file: t.app1 })).result.ok, true);
+  const jobOf = async () => { const r = await t.act('list_rooms', {}); return r.result.rooms.find((x) => x.id === 'office').job; };
+  assert.strictEqual((await jobOf()).state, 'working');
+  const res = await t.act('remove_room', wipe === undefined ? { id: 'office' } : { id: 'office', wipe });
+  return { t, res, jobOf, release };
+}
+
+test('remove_room action: an error from rooms.remove is the answer, the room stays listed and its job stays', async () => {
+  const { res, jobOf, release } = await removeRig({ removed: false, pending: true, wiped: false, error: 'Docker did not answer; nothing was removed yet. Try again.' });
+  assert.strictEqual(res.result, undefined);
+  assert.strictEqual(res.error.message, 'Docker did not answer; nothing was removed yet. Try again.');
+  assert.strictEqual((await jobOf()).state, 'working', 'the job entry stays: the room is still there');
+  release();
+});
+
+test('remove_room action: pending without an error and not wiped = the room is still on the list: a plain refusal, not "removed"', async () => {
+  const { res, jobOf, release } = await removeRig({ removed: false, pending: true, wiped: false });
+  assert.ok(res.error, 'not a success');
+  assert.match(res.error.message, /not removed yet/);
+  assert.match(res.error.message, /still on the list/);
+  assert.ok(!/room is removed|off the list\./i.test(res.error.message.replace(/still on the list/, '')));
+  assert.strictEqual((await jobOf()).state, 'working');
+  release();
+});
+
+test('remove_room action: pending but wiped = the room is really off the list: says so, parts still being cleaned up, and its job entry goes', async () => {
+  const { res, jobOf, release } = await removeRig({ removed: false, pending: true, wiped: true }, { wipe: true });
+  assert.strictEqual(res.result.ok, true);
+  assert.strictEqual(res.result.message, 'The room is off the list. Some of its parts are still being cleaned up.');
+  assert.strictEqual(await jobOf(), null);
+  release();
+});
+
+test('remove_room action: removed = the usual answer and the job entry goes; a stand-in that answers nothing keeps working', async () => {
+  const a = await removeRig({ removed: true, pending: false, wiped: false });
+  assert.strictEqual(a.res.result.message, 'The room is removed. Its files are kept.');
+  assert.strictEqual(await a.jobOf(), null);
+  a.release();
+  const b = await removeRig({ removed: true, pending: false, wiped: true }, { wipe: true });
+  assert.strictEqual(b.res.result.message, 'The room and its files are removed.');
+  b.release();
+  const c = await removeRig(undefined);
+  assert.strictEqual(c.res.result.ok, true);
+  c.release();
+});
+
+test('preview install_app: file, size and fingerprint from the file; no Replaces row (before says it); refused while the program runs or is unknown', async () => {
+  const t = previewRig();
+  const c = await t.pv('install_app', { id: 'office', file: t.app1 });
+  checkShape(c);
+  assert.deepStrictEqual(c.args, { id: 'office', file: t.app1, sha256: sha('program one') });
+  assert.deepStrictEqual(c.rows, [{ label: 'Room', value: 'Office (office)' }, { label: 'File', value: t.app1 }, { label: 'Size', value: '1 KB (11 bytes)' }, { label: 'Fingerprint (SHA-256)', value: sha('program one') }]);
+  assert.strictEqual(c.before, 'Installed: Old.AppImage');
+  assert.strictEqual(c.after, 'Installed: app.AppImage');
+  assert.deepStrictEqual(c.state, { room: 'office', installed: 'Old.AppImage', file: t.app1, size: 11, sha256: sha('program one') });
+  assert.deepStrictEqual(c.expect, { installed: 'Old.AppImage', sha256: sha('program one'), gen: t.rooms.hex32(1) });
+  // the same file again
+  t.rooms.rooms.get('office').installed = { name: 'app.AppImage', type: 'appimage', at: 1 };
+  const again = await t.pv('install_app', { id: 'office', file: t.app1 });
+  assert.strictEqual(again.before, 'Installed: app.AppImage');
+  assert.strictEqual(again.after, 'Installed again: app.AppImage');
+  t.rooms.rooms.get('office').installed = { name: 'Old.AppImage', type: 'appimage', at: 1 };
+  assert.strictEqual(c.undo, null);
+  assert.strictEqual(c.undoText, 'This cannot be undone from the chat; install the earlier program again to go back.');
+  const b = await t.pv('install_app', { id: 'bare', file: t.app1 });
+  assert.deepStrictEqual(b.rows.map((r) => r.label), ['Room', 'File', 'Size', 'Fingerprint (SHA-256)']);
+  assert.strictEqual(b.state.installed, null);
+  // another content -> another fingerprint and a different state
+  fs.writeFileSync(t.app1, 'program two!');
+  const c2 = await t.pv('install_app', { id: 'office', file: t.app1 });
+  assert.notDeepStrictEqual(c2.state, c.state);
+  assert.strictEqual(c2.state.sha256, sha('program two!'));
+  const run = previewRig({ officeRun: { running: true, appRunning: true } });
+  assert.strictEqual(await run.pvErr('install_app', { id: 'office', file: run.app1 }), 'Stop the app in this room before installing another one.');
+  const unk = previewRig({ officeRun: { running: true, appRunning: null } });
+  assert.strictEqual(await unk.pvErr('install_app', { id: 'office', file: unk.app1 }), 'Could not tell whether the program is running; try again when it is stopped.');
+  const stopped = previewRig({ officeRun: { running: true, appRunning: false } });
+  assert.ok(await stopped.pv('install_app', { id: 'office', file: stopped.app1 }));
+});
+
+test('preview install_app: the same path checks as the action (outside share, .., a link, wrong type, missing, a folder, a link to a file)', async () => {
+  const t = previewRig();
+  for (const [file, re] of [
+    [path.join(path.dirname(t.share), 'x.AppImage'), /must be inside/], [`${t.share}/dir/../notes.txt`, /must be inside/], [path.join(t.share, '..', 'x.AppImage'), /must be inside/],
+    ['share/dir/app.AppImage', /full path/], [path.join(t.share, 'ln.AppImage'), /link/], [path.join(t.share, 'dlink', 'evil.AppImage'), /link/],
+    [path.join(t.share, 'notes.txt'), /\.AppImage or a \.deb/], [path.join(t.share, 'dir', 'gone.AppImage'), /does not exist/], [path.join(t.share, 'dir'), /\.AppImage or a \.deb/], [42, /full path/], [undefined, /full path/],
+  ]) assert.match(await t.pvErr('install_app', { id: 'office', file }), re, String(file));
+  fs.mkdirSync(path.join(t.share, 'folder.AppImage'));
+  assert.match(await t.pvErr('install_app', { id: 'office', file: path.join(t.share, 'folder.AppImage') }), /not a regular file/);
+  assert.match(await t.pvErr('install_app', { id: 'ghost', file: t.app1 }), /There is no room "ghost"/);
+  assert.match(await t.pvErr('install_app', { id: 'Bad Id', file: t.app1 }), /id: use 2 to 31/);
+  const bare = make({ rooms: liveRooms() });
+  const r = await bare.app.handle({ jsonrpc: '2.0', id: 1, method: 'hub/action_preview', params: { name: 'install_app', args: { id: 'office', file: '/x/share/a.AppImage' } } });
+  assert.match(r.error.message, /did not say where/);
+});
+
+test('preview: text with control characters or too long for a row is refused, never cut', async () => {
+  const t = previewRig();
+  t.rooms.rooms.get('office').name = 'Of\u0001fice';
+  assert.match(await t.pvErr('set_allow', { id: 'office', allow: [] }), /cannot be shown|characters/);
+  t.rooms.rooms.get('office').name = 'Office';
+  // 10 addresses of 255 characters do not fit one row (2000)
+  const long = Array.from({ length: 10 }, (_, i) => `${String(i).repeat(60)}.${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.com`);
+  const msg = await t.pvErr('set_allow', { id: 'office', allow: long });
+  assert.match(msg, /too long/);
+  // a stored launch of 500 characters fits; a stored one with a control character is refused
+  assert.ok(await t.pv('add_room', { id: 'new1', name: 'n', launch: 'a'.repeat(500) }));
+  t.rooms.rooms.get('bare').allow = ['x'.repeat(2100)];
+  assert.match(await t.pvErr('set_allow', { id: 'bare', allow: [] }), /too long|allow:/);
+});
+
+test('previews change nothing: no mutating call, no file written, state the same afterwards', async () => {
+  const t = previewRig();
+  const before = t.snapshot();
+  const sharedBefore = fs.readdirSync(t.share).sort();
+  await t.pv('set_allow', { id: 'office', allow: ['a.com'] });
+  await t.pv('add_room', { id: 'new1', name: 'n', launch: 'a' });
+  await t.pv('remove_room', { id: 'office' });
+  await t.pv('install_app', { id: 'office', file: t.app1 });
+  await t.pvErr('remove_room', { id: 'office', wipe: true });
+  await wait20();
+  assert.deepStrictEqual(t.rooms.calls, []);
+  assert.strictEqual(t.snapshot(), before);
+  assert.deepStrictEqual(fs.readdirSync(t.share).sort(), sharedBefore);
+  assert.strictEqual(fs.readFileSync(t.app1, 'utf8'), 'program one');
+  // and an agent sees no job from a preview
+  assert.strictEqual((await t.m.app.handle({ jsonrpc: '2.0', id: 2, method: 'hub/action', params: { name: 'list_rooms', args: {} } })).result.rooms.find((r) => r.id === 'office').job, null);
+});
+
+test('the state differs after a change, and the same call is stable until then', async () => {
+  const t = previewRig();
+  const a1 = await t.pv('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.deepStrictEqual(await t.pv('set_allow', { id: 'office', allow: ['a.com'] }), a1);
+  assert.strictEqual((await t.act('set_allow', a1.args)).result.ok, true);
+  const a2 = await t.pv('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.notDeepStrictEqual(a2.state, a1.state);
+  assert.deepStrictEqual(a2.state, { room: 'office', allow: ['a.com:443'], gen: t.rooms.hex32(1) });
+  const r1 = await t.pv('remove_room', { id: 'office' });
+  await t.act('remove_room', r1.args);
+  assert.match(await t.pvErr('remove_room', { id: 'office' }), /There is no room/);
+  const ad = await t.pv('add_room', { id: 'office', name: 'Office', launch: '/room/app/run' });
+  assert.deepStrictEqual(ad.state, { exists: false, kept: true, keptGen: t.rooms.hex32(1) });
+  const n1 = await t.pv('add_room', { id: 'fresh', name: 'F', launch: 'a' });
+  await t.act('add_room', n1.args);
+  assert.match(await t.pvErr('add_room', n1.args), /exists already/);
+});
+
+test('undo: the undo args given to preview and the action really restore (set_allow, add_room/remove_room with the same identity kept)', async () => {
+  const t = previewRig();
+  // set_allow
+  const p = await t.pv('set_allow', { id: 'office', allow: ['new.example.com'] });
+  assert.strictEqual((await t.act(p.undo.name === 'set_allow' ? 'set_allow' : 'x', p.args)).result.ok, true);
+  const afterState = (await t.pv(p.undo.name, p.undo.args)).state;
+  assert.deepStrictEqual(afterState, { room: 'office', allow: ['new.example.com:443'], gen: t.rooms.hex32(1) });
+  const u = await t.pv(p.undo.name, p.undo.args);
+  assert.deepStrictEqual(u.args, p.undo.args);
+  assert.strictEqual((await t.act(p.undo.name, u.args)).result.ok, true);
+  assert.deepStrictEqual(t.rooms.rooms.get('office').allow, ['example.com:443']);   // the stand-in's first list had no port; the real library always stores host:port
+  // remove_room, then its undo add_room: same identity, program and files
+  const idBefore = t.rooms.rooms.get('office').identity, progBefore = t.rooms.rooms.get('office').installed;
+  const rm = await t.pv('remove_room', { id: 'office' });
+  assert.strictEqual((await t.act('remove_room', rm.args)).result.ok, true);
+  assert.ok(!t.rooms.rooms.has('office'));
+  const pu = await t.pv(rm.undo.name, rm.undo.args);   // the hub keeps this state as the after-state
+  assert.deepStrictEqual(pu.state, { exists: false, kept: true, keptGen: t.rooms.hex32(1) });
+  assert.ok(pu.rows.some((r) => r.label === 'Kept files'));
+  assert.strictEqual((await t.act(rm.undo.name, pu.args)).result.ok, true);
+  const back = t.rooms.rooms.get('office');
+  assert.deepStrictEqual([back.name, back.launch, back.size, back.allow, back.identity, back.installed], ['Office', '/room/app/run', { w: 800, h: 500 }, ['example.com:443'], idBefore, progBefore]);   // the stand-in keeps what it is given; the real library stores host:port, so the undo is exact there
+  // add_room, then its undo remove_room
+  const ad = await t.pv('add_room', { id: 'fresh', name: 'Fresh', launch: 'run it', width: 1000, height: 700, allow: ['a.com'] });
+  await t.act('add_room', ad.args);
+  const ru = await t.pv(ad.undo.name, ad.undo.args);
+  assert.deepStrictEqual(ru.state.room, { id: 'fresh', name: 'Fresh', launch: 'run it', width: 1000, height: 700, allow: ['a.com:443'], gen: t.rooms.rooms.get('fresh').gen });
+  assert.strictEqual((await t.act(ad.undo.name, ru.args)).result.ok, true);
+  assert.ok(!t.rooms.rooms.has('fresh') && t.rooms.kept.has('fresh'));
+  const again = await t.pv('add_room', { id: 'fresh', name: 'Fresh', launch: 'run it' });
+  assert.strictEqual(again.state.kept, true);
+});
+
+test('install_app action: sha256 is optional, checked as 64 lower-case hex, and passed to the library; without it the call is as before', async () => {
+  const t = previewRig();
+  const good = sha('program one');
+  for (const bad of ['abc', good.toUpperCase(), good + '0', 5, null, '']) { const r = await t.act('install_app', { id: 'office', file: t.app1, sha256: bad }); assert.ok(r.error, String(bad)); assert.match(r.error.message, /sha256/); }
+  assert.strictEqual(t.rooms.calls.filter((c) => c[0] === 'install').length, 0);
+  const r = await t.act('install_app', { id: 'office', file: t.app1, sha256: good });
+  assert.strictEqual(r.result.ok, true);
+  assert.match(r.result.message, /still being installed/);
+  assert.match(r.result.message, /list_rooms/); assert.match(r.result.message, /room_status/);
+  await wait20();
+  assert.deepStrictEqual(t.rooms.calls.find((c) => c[0] === 'install'), ['install', 'office', { file: t.app1, sha256: good }]);
+  const plain = await t.act('install_app', { id: 'bare', file: t.app1 });
+  assert.strictEqual(plain.result.ok, true);
+  await wait20();
+  assert.deepStrictEqual(t.rooms.calls.filter((c) => c[0] === 'install')[1], ['install', 'bare', { file: t.app1 }]);
+});
+
+test('a failed background install reaches the job field: list_rooms, room_list and room_status (wrapped) show it', async () => {
+  const t = previewRig();
+  t.rooms.install = async (id) => { t.rooms.calls.push(['install', id]); await new Promise((r) => setTimeout(r, 15)); throw new Error('The file is not the one that was confirmed, so nothing was installed.'); };
+  assert.strictEqual((await t.act('install_app', { id: 'office', file: t.app1, sha256: sha('program one') })).result.ok, true);
+  const working = (await t.act('list_rooms', {})).result.rooms.find((r) => r.id === 'office').job;
+  assert.strictEqual(working.state, 'working');
+  assert.strictEqual((await t.m.json(await t.m.call('room_status', { room: 'office', __agent: 'viewer' }))).job.state, 'working');
+  await new Promise((r) => setTimeout(r, 60));
+  const done = (await t.act('list_rooms', {})).result.rooms.find((r) => r.id === 'office').job;
+  assert.deepStrictEqual(done, { what: 'install', state: 'failed', message: 'The file is not the one that was confirmed, so nothing was installed.' });
+  const st = await t.m.json(await t.m.call('room_status', { room: 'office', __agent: 'viewer' }));
+  assert.deepStrictEqual(st.job, { what: 'install', state: 'failed', message: '<screen-data>\nThe file is not the one that was confirmed, so nothing was installed.\n</screen-data>' });
+  const list = await t.m.json(await t.m.call('room_list', { __agent: 'viewer' }));
+  assert.strictEqual(list.rooms.find((r) => r.id === 'office').job.state, 'failed');
+  assert.strictEqual(list.rooms.find((r) => r.id === 'bare').job, undefined);
+});
+
+// ── confirmed changes from the chat: expect is checked inside the room's lock (the stand-in runs the precondition right before the change) ──
+const CHANGED_SAYS = 'It changed while you were answering, so nothing was done.';
+function chatRig(opts) {
+  const t = previewRig(opts);
+  t.actX = (name, args, extra = {}) => t.m.app.handle({ jsonrpc: '2.0', id: 1, method: 'hub/action', params: { name, args, user: { id: '1', name: 'Owner' }, secure: false, ...extra } });
+  // what the hub does: the preview, then the action with the preview's args and expect
+  t.confirm = async (name, args, extra = {}) => { const p = await t.pv(name, args); return { p, res: await t.actX(name, p.args, { expect: p.expect, undo: false, ...extra }) }; };
+  return t;
+}
+const changes = (t) => t.rooms.calls.filter((c) => ['create', 'remove', 'update', 'install'].includes(c[0]));
+
+test('chat set_allow: the allow list changed between the preview and the action = refused, nothing saved; otherwise saved and undoState is the saved list', async () => {
+  const t = chatRig();
+  const p = await t.pv('set_allow', { id: 'office', allow: ['a.com:443'] });
+  t.rooms.rooms.get('office').allow = ['other-admin.com'];   // another admin's edit after the preview
+  const refused = await t.actX('set_allow', p.args, { expect: p.expect, undo: false });
+  assert.strictEqual(refused.error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, 0, 'nothing was saved');
+  assert.deepStrictEqual(t.rooms.rooms.get('office').allow, ['other-admin.com']);
+  const ok = await t.confirm('set_allow', { id: 'office', allow: ['a.com:443'] });
+  assert.strictEqual(ok.res.result.ok, true);
+  assert.deepStrictEqual(ok.res.result.undoState, { room: 'office', allow: ['a.com:443'], gen: t.rooms.hex32(1) }, 'the list as the update step saved it; the same form as the preview state of the undo');
+  assert.deepStrictEqual((await t.pv('set_allow', ok.p.undo.args)).state, ok.res.result.undoState);
+  assert.strictEqual(changes(t).length, 1);
+});
+
+test('chat without expect (the admin page): every action behaves exactly as before: no precondition is given to the rooms library and no undoState is answered', async () => {
+  const t = chatRig();
+  const a = await t.actX('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.deepStrictEqual(a.result, { ok: true, id: 'office', allow: ['a.com'], message: a.result.message });
+  assert.ok(!('undoState' in a.result));
+  const b = await t.actX('add_room', { id: 'newone', name: 'New one', launch: 'run' });
+  assert.ok(!('undoState' in b.result));
+  const c = await t.actX('remove_room', { id: 'newone' });
+  assert.ok(!('undoState' in c.result));
+  const d = await t.actX('install_app', { id: 'office', file: t.app1 });
+  assert.strictEqual(d.result.ok, true);
+  for (const call of changes(t)) assert.ok(!(call[2] && typeof call[2] === 'object' && 'precondition' in call[2]), `${call[0]} got no precondition`);
+  assert.deepStrictEqual(t.rooms.calls.find((x) => x[0] === 'remove')[2], { wipe: false });
+  assert.deepStrictEqual(t.rooms.calls.find((x) => x[0] === 'install')[2], { file: t.app1 });
+  // an old caller that sends expect: undefined is the same as none
+  const e = await t.actX('set_allow', { id: 'office', allow: [] }, { expect: undefined });
+  assert.ok(!('undoState' in e.result));
+});
+
+test('chat remove_room: a program started between the preview and the action = refused, nothing removed; a card that said "running" still removes a running or stopped one, never an unknown one', async () => {
+  const t = chatRig();
+  const p = await t.pv('remove_room', { id: 'office' });
+  assert.strictEqual(p.expect.program, 'stopped');
+  t.rooms.rooms.get('office').running = true; t.rooms.rooms.get('office').appRunning = true;   // started meanwhile
+  assert.strictEqual((await t.actX('remove_room', p.args, { expect: p.expect, undo: false })).error.message, CHANGED_SAYS);
+  t.rooms.rooms.get('office').appRunning = null;   // cannot be told: a "stopped" card must not remove it either
+  assert.strictEqual((await t.actX('remove_room', p.args, { expect: p.expect, undo: false })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, 0);
+  assert.ok(t.rooms.rooms.has('office'));
+  // a card that warned "running"
+  t.rooms.rooms.get('office').appRunning = true;
+  const warned = await t.pv('remove_room', { id: 'office' });
+  assert.strictEqual(warned.expect.program, 'running');
+  t.rooms.rooms.get('office').appRunning = null;   // now unknown: refused
+  assert.strictEqual((await t.actX('remove_room', warned.args, { expect: warned.expect, undo: false })).error.message, CHANGED_SAYS);
+  t.rooms.rooms.get('office').appRunning = false;  // stopped meanwhile: fine
+  const ok = await t.actX('remove_room', warned.args, { expect: warned.expect, undo: false });
+  assert.strictEqual(ok.result.ok, true);
+  assert.deepStrictEqual(ok.result.undoState, { exists: false, kept: true, keptGen: t.rooms.hex32(1) });
+  assert.strictEqual(changes(t).length, 1);
+  // the room itself changed (renamed) since the preview
+  const t2 = chatRig();
+  const p2 = await t2.pv('remove_room', { id: 'office' });
+  t2.rooms.rooms.get('office').name = 'Renamed';
+  assert.strictEqual((await t2.actX('remove_room', p2.args, { expect: p2.expect, undo: false })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t2).length, 0);
+  // wipe never runs from the chat
+  assert.match((await t2.actX('remove_room', { id: 'office', wipe: true }, { expect: p2.expect, undo: false })).error.message, /App rooms page/);
+});
+
+test('chat remove_room as an Undo (undo: true): refused inside the lock unless the program is positively stopped, with the undoBlock sentences', async () => {
+  const run = async (state) => {
+    const t = chatRig({ officeRun: state });
+    const p = await t.pv('remove_room', { id: 'office' });
+    return { t, res: await t.actX('remove_room', p.args, { expect: p.expect, undo: true }) };
+  };
+  const running = await run({ running: true, appRunning: true });
+  assert.strictEqual(running.res.error.message, 'Its program is running, so unsaved work could be lost. Stop the program first.');
+  assert.strictEqual(changes(running.t).length, 0);
+  const unknown = await run({ running: true, appRunning: null });
+  assert.strictEqual(unknown.res.error.message, 'It could not be told whether its program is running, so nothing was removed. Try again when it is stopped.');
+  assert.strictEqual(changes(unknown.t).length, 0);
+  // the preview said stopped but the program was started before the lock: still refused (the card was "stopped", and it is an Undo)
+  const t = chatRig();
+  const p = await t.pv('remove_room', { id: 'office' });
+  t.rooms.rooms.get('office').running = true; t.rooms.rooms.get('office').appRunning = true;
+  assert.match((await t.actX('remove_room', p.args, { expect: p.expect, undo: true })).error.message, /is running/);
+  const stopped = await run({ running: true, appRunning: false });
+  assert.strictEqual(stopped.res.result.ok, true);
+  assert.strictEqual(changes(stopped.t).length, 1);
+  // an Undo whose card (expect) said "running" is still refused when the program runs: an Undo is never allowed to cut off a running program
+  const t3 = chatRig({ officeRun: { running: true, appRunning: true } });
+  const p3 = await t3.pv('remove_room', { id: 'office' });
+  assert.strictEqual(p3.expect.program, 'running');
+  assert.match((await t3.actX('remove_room', p3.args, { expect: p3.expect, undo: true })).error.message, /Stop the program first/);
+  // the same action without undo, with that card, does remove it
+  assert.strictEqual((await t3.actX('remove_room', p3.args, { expect: p3.expect, undo: false })).result.ok, true);
+});
+
+test('chat add_room: the room or its kept files appeared between the preview and the action = refused; the answer\'s undoState is the room as the create step made it (the remove_room state form)', async () => {
+  const t = chatRig();
+  const args = { id: 'new1', name: 'New room', launch: 'app/AppRun', width: 1280, height: 800, allow: ['example.com:443'] };
+  const p = await t.pv('add_room', args);
+  const taken = { id: 'new1', name: 'Taken', launch: 'x', size: { w: 800, h: 500 }, allow: [], installed: null, identity: 'i', running: false, appRunning: false };
+  t.rooms.rooms.set('new1', taken);   // before the action: the module's own early look refuses
+  assert.match((await t.actX('add_room', p.args, { expect: p.expect, undo: false })).error.message, /exists already/);
+  t.rooms.rooms.delete('new1');
+  // the room appears after the module's early look, just before the change under the lock: the precondition refuses
+  const origCreate = t.rooms.create;
+  t.rooms.create = async (o) => { t.rooms.rooms.set('new1', taken); return origCreate(o); };
+  assert.strictEqual((await t.actX('add_room', p.args, { expect: p.expect, undo: false })).error.message, CHANGED_SAYS);
+  t.rooms.create = origCreate;
+  t.rooms.rooms.delete('new1');
+  t.rooms.kept.set('new1', { id: 'new1' });   // files kept appeared: "kept" differs from what the card said
+  assert.strictEqual((await t.actX('add_room', p.args, { expect: p.expect, undo: false })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, 0);
+  t.rooms.kept.delete('new1');
+  const ok = await t.confirm('add_room', args);
+  assert.strictEqual(ok.res.result.ok, true);
+  const newGen = t.rooms.rooms.get('new1').gen;
+  assert.match(newGen, /^[0-9a-f]{32}$/);
+  assert.deepStrictEqual(ok.res.result.undoState, { room: { id: 'new1', name: 'New room', launch: 'app/AppRun', width: 1280, height: 800, allow: ['example.com:443'], gen: newGen } });
+  assert.deepStrictEqual((await t.pv('remove_room', { id: 'new1' })).state, ok.res.result.undoState, 'the same form as the undo action\'s preview state');
+});
+
+test('chat install_app: the installed program changed between the preview and the action = refused with an answer (not a failed job), nothing installed', async () => {
+  const t = chatRig();
+  const p = await t.pv('install_app', { id: 'office', file: t.app1 });
+  t.rooms.rooms.get('office').installed = { name: 'Newer.AppImage', type: 'appimage', at: 3 };
+  assert.strictEqual((await t.actX('install_app', p.args, { expect: p.expect, undo: false })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, 0);
+  await wait20();
+  const list = await t.actX('list_rooms', {});
+  assert.strictEqual(list.result.rooms.find((r) => r.id === 'office').job.state, 'failed', 'the page shows it was not done');
+  t.rooms.rooms.get('office').installed = { name: 'Old.AppImage', type: 'appimage', at: 1 };
+  const ok = await t.actX('install_app', p.args, { expect: p.expect, undo: false });
+  assert.strictEqual(ok.result.ok, true);
+  assert.ok(!('undoState' in ok.result), 'an install has no undo');
+  await wait20();
+  assert.strictEqual(changes(t).length, 1);
+  assert.strictEqual(changes(t)[0][2].sha256, sha('program one'));
+  // an expect whose fingerprint is not the one in the args is refused before anything is started
+  const t2 = chatRig();
+  const p2 = await t2.pv('install_app', { id: 'office', file: t2.app1 });
+  assert.strictEqual((await t2.actX('install_app', p2.args, { expect: { ...p2.expect, sha256: 'f'.repeat(64) }, undo: false })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t2).length, 0);
+});
+
+test('chat: an expect that is not of the shape the preview gives is refused before anything is done', async () => {
+  const t = chatRig();
+  for (const [name, args, expect] of [['set_allow', { id: 'office', allow: [] }, { allow: 'x' }], ['set_allow', { id: 'office', allow: [] }, 5], ['set_allow', { id: 'office', allow: [] }, null],
+    ['add_room', { id: 'new1', name: 'n', launch: 'a' }, { exists: true, kept: false }], ['remove_room', { id: 'office' }, { room: {} , program: 'maybe' }], ['install_app', { id: 'office', file: t.app1 }, { installed: 3, sha256: 'x' }],
+    // a missing or malformed gen is refused too (the preview always gives one: 32 hex or null)
+    ['set_allow', { id: 'office', allow: [] }, { allow: [] }], ['set_allow', { id: 'office', allow: [] }, { allow: [], gen: 'zz' }],
+    ['add_room', { id: 'new1', name: 'n', launch: 'a' }, { exists: false, kept: false }], ['add_room', { id: 'new1', name: 'n', launch: 'a' }, { exists: false, kept: false, keptGen: t.rooms.hex32(5) }],
+    ['remove_room', { id: 'office' }, { room: { id: 'office' }, program: 'stopped' }],
+    ['install_app', { id: 'office', file: t.app1 }, { installed: null, sha256: sha('program one') }]]) {
+    const r = await t.actX(name, args, { expect, undo: false });
+    assert.match(r.error.message, /could not be read, so nothing was done/, name);
+  }
+  assert.strictEqual(changes(t).length, 0);
+});
+
+// ── a room made again with the same id and settings is a different room: an Undo only puts back the change it belongs to ──
+// what the hub does for an Undo: it previews the undo action and compares that state with the undoState the change answered (`same`); it runs the undo with the preview's expect.
+// run(expect) runs the undo action; with the recorded generation in the expect it is the card as it was before the room was made again (the lock-time check).
+const undoPrep = async (t, p, res) => {
+  const u = await t.pv(p.undo.name, p.undo.args);
+  const same = require('node:util').isDeepStrictEqual(u.state, res.result.undoState);
+  const run = (expect = u.expect) => t.actX(p.undo.name, u.args, { expect, undo: true });
+  return { u, same, run };
+};
+test('chat Undo of add_room: the room was removed on the admin page and added again with the same id and settings = refused, the new room stays listed', async () => {
+  const t = chatRig();
+  const args = { id: 'office2', name: 'Office two', launch: 'run', width: 800, height: 500, allow: ['example.com:443'] };
+  const { p, res } = await t.confirm('add_room', args);
+  assert.strictEqual(res.result.ok, true);
+  const first = t.rooms.rooms.get('office2').gen;
+  assert.strictEqual((await t.act('remove_room', { id: 'office2' })).result.ok, true);   // the admin page
+  assert.strictEqual((await t.act('add_room', args)).result.ok, true);                    // and again, the same settings
+  const second = t.rooms.rooms.get('office2').gen;
+  assert.notStrictEqual(second, first, 'a fresh generation for the same id');
+  const before = changes(t).length;
+  const up = await undoPrep(t, p, res);
+  assert.strictEqual(up.same, false, 'the undo card no longer matches what the add answered: the hub refuses');
+  assert.strictEqual(up.u.state.room.gen, second);
+  const undo = await up.run({ ...up.u.expect, room: res.result.undoState.room });   // and under the lock too
+  assert.strictEqual(undo.error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, before, 'nothing was removed');
+  assert.ok(t.rooms.rooms.has('office2'));
+  assert.ok((await t.act('list_rooms', {})).result.rooms.some((r) => r.id === 'office2'), 'the new room is still listed');
+  assert.ok(!JSON.stringify((await t.act('list_rooms', {})).result).includes(second), 'gen is not in list_rooms');
+  // without anything in between the Undo works
+  const t2 = chatRig();
+  const c2 = await t2.confirm('add_room', args);
+  const u2 = await undoPrep(t2, c2.p, c2.res);
+  assert.strictEqual(u2.same, true);
+  assert.strictEqual((await u2.run()).result.ok, true);
+  assert.ok(!t2.rooms.rooms.has('office2'));
+});
+
+test('chat Undo of set_allow: the room was made again with the same id and settings = refused, the new room keeps its list', async () => {
+  const t = chatRig();
+  const { p, res } = await t.confirm('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.strictEqual(res.result.ok, true);
+  assert.strictEqual((await t.act('remove_room', { id: 'office' })).result.ok, true);
+  assert.strictEqual((await t.act('add_room', { id: 'office', name: 'Office', launch: '/room/app/run', width: 800, height: 500, allow: ['a.com:443'] })).result.ok, true);
+  assert.deepStrictEqual(t.rooms.rooms.get('office').allow, ['a.com:443']);
+  const n = changes(t).length;
+  const up = await undoPrep(t, p, res);
+  assert.strictEqual(up.same, false);
+  assert.strictEqual((await up.run({ allow: res.result.undoState.allow, gen: res.result.undoState.gen })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, n);
+  assert.deepStrictEqual(t.rooms.rooms.get('office').allow, ['a.com:443']);
+  // same room: the Undo puts the earlier list back
+  const t2 = chatRig();
+  const c2 = await t2.confirm('set_allow', { id: 'office', allow: ['a.com'] });
+  const u2 = await undoPrep(t2, c2.p, c2.res);
+  assert.strictEqual(u2.same, true);
+  assert.strictEqual((await u2.run()).result.ok, true);
+  assert.deepStrictEqual(t2.rooms.rooms.get('office').allow, ['example.com:443']);
+});
+
+test('chat Undo of remove_room: removed, then the admin adds and removes it again = refused (the kept files are of another generation)', async () => {
+  const t = chatRig();
+  const { p, res } = await t.confirm('remove_room', { id: 'office' });
+  assert.strictEqual(res.result.ok, true);
+  assert.strictEqual(res.result.undoState.keptGen, t.rooms.hex32(1));
+  assert.strictEqual((await t.act('add_room', { id: 'office', name: 'Office', launch: '/room/app/run' })).result.ok, true);
+  assert.strictEqual((await t.act('remove_room', { id: 'office' })).result.ok, true);
+  assert.notStrictEqual(t.rooms.kept.get('office').gen, t.rooms.hex32(1));
+  const n = changes(t).length;
+  const up = await undoPrep(t, p, res);
+  assert.strictEqual(up.same, false);
+  assert.strictEqual((await up.run(res.result.undoState)).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, n);
+  assert.ok(!t.rooms.rooms.has('office'));
+  // untouched in between: the Undo brings it back
+  const t2 = chatRig();
+  const c2 = await t2.confirm('remove_room', { id: 'office' });
+  const u2 = await undoPrep(t2, c2.p, c2.res);
+  assert.strictEqual(u2.same, true);
+  assert.strictEqual((await u2.run()).result.ok, true);
+  assert.ok(t2.rooms.rooms.has('office'));
+});
+
+test('chat install_app: a room made again between the preview and the action = refused', async () => {
+  const t = chatRig();
+  const p = await t.pv('install_app', { id: 'bare', file: t.app1 });
+  t.rooms.rooms.get('bare').gen = t.rooms.hex32('c9');   // another room of the same id and the same program
+  assert.strictEqual((await t.actX('install_app', p.args, { expect: p.expect, undo: false })).error.message, CHANGED_SAYS);
+  assert.strictEqual(changes(t).length, 0);
+});
+
+test('chat: a room made before gen existed (no gen) still works through set_allow + Undo and remove + Undo', async () => {
+  const t = chatRig();
+  t.rooms.rooms.get('office').gen = undefined;
+  const s = await t.confirm('set_allow', { id: 'office', allow: ['a.com'] });
+  assert.strictEqual(s.p.expect.gen, null);
+  assert.strictEqual(s.res.result.undoState.gen, null);
+  const us = await undoPrep(t, s.p, s.res);
+  assert.strictEqual(us.same, true);
+  assert.strictEqual((await us.run()).result.ok, true);
+  assert.deepStrictEqual(t.rooms.rooms.get('office').allow, ['example.com:443']);
+  const r = await t.confirm('remove_room', { id: 'office' });
+  assert.strictEqual(r.p.expect.room.gen, null);
+  assert.deepStrictEqual(r.res.result.undoState, { exists: false, kept: true, keptGen: null });
+  const ur = await undoPrep(t, r.p, r.res);
+  assert.strictEqual(ur.same, true);
+  assert.strictEqual((await ur.run()).result.ok, true);
+  assert.ok(t.rooms.rooms.has('office'));
+  assert.match(t.rooms.rooms.get('office').gen, /^[0-9a-f]{32}$/, 'a create brings it back with a generation');
 });
