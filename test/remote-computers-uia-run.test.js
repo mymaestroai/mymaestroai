@@ -67,6 +67,12 @@ add('Q', base({ real: [
     { type: 'Edit', name: 'Filter', value: '', x: 900, y: 150, w: 400, h: 30 }, { type: 'Button', name: 'Open', x: 1320, y: 150, w: 60, h: 30 },
     { type: 'Hyperlink', name: 'Second link', x: 900, y: 220, w: 200, h: 24 }] })] }));
 add('R', base(), { depth: 8, limit: 150 });
+const noEmpty = (sc) => { sim.find(sc.root, 'branchE').children = []; return sc; };
+const hidden = () => docNode({ name: 'Hidden page', value: 'https://example.org/hidden', tag: 'hiddenDoc', offscreen: true, groups: 2, controls: [{ type: 'Edit', name: 'Hidden field', value: 'hidden text', x: 200, y: 300, w: 400, h: 30 }] });
+add('S', noEmpty(base({ legacy: { childrenAfterMs: 600 } })));
+add('T', base({ real: [hidden(), docNode({ childrenAfterMs: 800 })] }));
+add('U', noEmpty(base({ real: [hidden()] })));
+add('V', noEmpty(base({ real: false })));
 
 // ---- the one container run --------------------------------------------------------------------------------------------------------------------------
 let memo = null;
@@ -260,4 +266,30 @@ t('R: depth 8, limit 150: no control appears twice', () => {
   basics(r);
   noDuplicates(r);
   once(r, 'Document', 'Woodworking - Wikipedia'); once(r, 'Edit', 'Search'); once(r, 'Hyperlink', 'History'); never(r, 'ListItem', 'History');
+});
+t('S: no Document at all for 600 ms, then the page: its controls are listed', () => {
+  const r = get('S');
+  basics(r);
+  for (const [ty, n] of PAGE_CONTROLS) once(r, ty, n);
+  noDuplicates(r);
+});
+t('T: a hidden Document in front of a visible one that fills late: the visible page is listed, nothing of the hidden one', () => {
+  const r = get('T');
+  basics(r);
+  for (const [ty, n] of PAGE_CONTROLS) once(r, ty, n);
+  ok(r, !/hidden/i.test(r.text), 'something of the hidden page is in the answer');
+  noDuplicates(r);
+});
+t('U: the only Document always says it is off the screen: its controls that are on the screen are listed', () => {
+  const r = get('U');
+  basics(r);
+  once(r, 'Edit', 'Hidden field');
+  noDuplicates(r);
+});
+t('V: a browser window of full size without any Document says that no page could be read', () => {
+  const r = get('V');
+  basics(r);
+  ok(r, r.lines.filter((l) => l === uia.PAGE_EMPTY).length === 1 && !r.text.includes(uia.PAGE_NOTE), 'PAGE_EMPTY must be there exactly once');
+  ok(r, r.parsed.ms.page <= 4600, `the page search took ${r.parsed.ms.page} ms`);
+  once(r, 'Edit', 'Address and search bar');
 });
