@@ -424,15 +424,15 @@ function keyScript({ keys, check } = {}) {
 const isActivate = (keys) => { try { const vks = parseKeys(keys).map(([vk]) => vk), last = vks.pop(); return (last === 0x0d || last === 0x20) && vks.every((vk) => vk === 0x10 || vk === 0x11); } catch { return false; } };
 // The hands helper's check before such a key: reads the control with the keyboard focus and, right after, presses the key only when that control is a text field,
 // a combo box, a document or the window itself, or has no name that can be read, or is the one the server has cleared (`confirmed` = { id, name }: the same
-// runtime id and exactly the same name). Otherwise nothing is pressed. Either way it prints MMKEYF <1 pressed, 0 held> <type> <runtime id> <name>, where the
+// runtime id and exactly the same name). Otherwise nothing is pressed. Either way it prints MMKEYF <1 pressed, 0 held, 2 held: the name is longer than MAX_KEY_NAME and is cut in this line, so it cannot be checked> <type> <runtime id> <name>, where the
 // name is its UTF-16 code units (so no text of the screen can look like a line of ours) and - stands for nothing. Read twice when it gives no name or only a
 // container: a program may describe its controls only after it was asked once.
-const KEY_PASS = "'Edit', 'ComboBox', 'Spinner', 'Document', 'Window'", MAX_KEY_NAME = 400;
+const KEY_PASS = "'Edit', 'ComboBox', 'Spinner', 'Document', 'Window'", MAX_KEY_NAME = 2000;
 function keyCheck(confirmed) {
   let same = '$false';
   if (confirmed) {
     const { id, name } = confirmed;
-    if (typeof id !== 'string' || id.length > 200 || (id && !FOCUS_ID.test(id)) || typeof name !== 'string' || !name || name.length > MAX_KEY_NAME) throw new WindowsError('The control to press is not one that can be checked.');
+    if (typeof id !== 'string' || id.length > 200 || !FOCUS_ID.test(id) || typeof name !== 'string' || !name || name.length > MAX_KEY_NAME) throw new WindowsError('The control to press is not one that can be checked.');
     same = `($mmki -ceq '${id}' -and [string]::Equals($mmkn, (-join [char[]]@(${Array.from({ length: name.length }, (_, i) => name.charCodeAt(i)).join(',')})), [System.StringComparison]::Ordinal))`;
   }
   return [
@@ -441,18 +441,18 @@ function keyCheck(confirmed) {
       + "$mmkt = ''; $mmkn = ''; $mmki = ''; $mmkf = $null; try { $mmkf = [System.Windows.Automation.AutomationElement]::FocusedElement } catch { $mmkf = $null }; "
       + "if ($mmkf -ne $null) { try { $mmkt = [string]$mmkf.Current.ControlType.ProgrammaticName -replace '^ControlType\\.', '' } catch { $mmkt = '' }; try { $mmkn = [string]$mmkf.Current.Name } catch { $mmkn = '' }; try { $mmki = (($mmkf.GetRuntimeId()) -join '.') } catch { $mmki = '' } }; "
       + "if (@('Edit', 'ComboBox', 'Spinner') -contains $mmkt -or ($mmkn.Trim() -and @('', 'Document', 'Window', 'Pane') -notcontains $mmkt)) { break } }",
-    `if ($mmkn.Length -gt ${MAX_KEY_NAME}) { $mmkn = $mmkn.Substring(0, ${MAX_KEY_NAME}) }`,
     `$mmkgo = (@(${KEY_PASS}) -contains $mmkt) -or -not $mmkn.Trim() -or ${same}`,
+    `$mmks = [int][bool]$mmkgo; if (-not $mmkgo -and $mmkn.Length -gt ${MAX_KEY_NAME}) { $mmks = 2 }; if ($mmkn.Length -gt ${MAX_KEY_NAME}) { $mmkn = $mmkn.Substring(0, ${MAX_KEY_NAME}) }`,
     "$mmkl = '-'; if ($mmkn.Length -gt 0) { $mmkl = (@($mmkn.ToCharArray() | ForEach-Object { [int]$_ }) -join ',') }; if (-not $mmkt) { $mmkt = '-' }; if (-not $mmki) { $mmki = '-' }",
-    "Write-Output ('MMKEYF ' + [int][bool]$mmkgo + ' ' + $mmkt + ' ' + $mmki + ' ' + $mmkl)",
+    "Write-Output ('MMKEYF ' + $mmks + ' ' + $mmkt + ' ' + $mmki + ' ' + $mmkl)",
   ];
 }
-// -> { pressed, type, id, name } or null when the output has no such line.
+// -> { pressed, type, id, name, long? } (long: held because the name is too long to check) or null when the output has no such line.
 function parseKeyCheck(output) {
-  const m = /(?:^|\n)(?:PS [^\n>]*> ?)?MMKEYF ([01]) ([A-Za-z]{1,40}|-) (-?\d+(?:\.-?\d+)*|-) (\d{1,5}(?:,\d{1,5})*|-)\r?(?=\n|$)/.exec(String(output == null ? '' : output));
+  const m = /(?:^|\n)(?:PS [^\n>]*> ?)?MMKEYF ([012]) ([A-Za-z]{1,40}|-) (-?\d+(?:\.-?\d+)*|-) (\d{1,5}(?:,\d{1,5})*|-)\r?(?=\n|$)/.exec(String(output == null ? '' : output));
   if (!m) return null;
   const or = (v) => (v === '-' ? '' : v);
-  return { pressed: m[1] === '1', type: or(m[2]), id: or(m[3]), name: m[4] === '-' ? '' : String.fromCharCode(...m[4].split(',').map(Number)) };
+  return { pressed: m[1] === '1', type: or(m[2]), id: or(m[3]), name: m[4] === '-' ? '' : String.fromCharCode(...m[4].split(',').map(Number)), ...(m[1] === '2' ? { long: true } : {}) };
 }
 function keyBody(keys) {
   const seq = parseKeys(keys);

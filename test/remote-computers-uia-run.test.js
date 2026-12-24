@@ -120,10 +120,12 @@ const idN = treeId(keyTree([focusNode('Button', ODD)]), 'foc');
 addKey('KN2', keyTree([focusNode('Button', ODD)]), { confirmed: { id: idN, name: ODD } });
 const LONG = Array.from({ length: 600 }, (_, i) => String.fromCharCode(97 + (i % 26))).join('');
 addKey('KO', keyTree([focusNode('Button', LONG)]));
-addKey('KO2', keyTree([focusNode('Button', LONG)]), { confirmed: { id: treeId(keyTree([focusNode('Button', LONG)]), 'foc'), name: LONG.slice(0, 400) } });
+addKey('KO2', keyTree([focusNode('Button', LONG)]), { confirmed: { id: treeId(keyTree([focusNode('Button', LONG)]), 'foc'), name: LONG } });
+const TOO_LONG = `${'Order summary '.repeat(150)}Pay now`;
+addKey('KO3', keyTree([focusNode('Button', TOO_LONG)]));
+addKey('KO4', keyTree([focusNode('Edit', TOO_LONG)]));
 addKey('KP', keyTree([focusNode('Button', BUY)]), { keys: 'shift+space' });
 addKey('KQ', keyTree([focusNode('Button', BUY, { ridThrows: true })]));
-addKey('KQ2', keyTree([focusNode('Button', BUY, { ridThrows: true })]), { confirmed: { id: '', name: BUY } });
 
 // ---- the one container run --------------------------------------------------------------------------------------------------------------------------
 let memo = null;
@@ -418,13 +420,18 @@ t('KN: a name with a quote, semicolon, $(x), a line break, an umlaut and an emoj
   kcheck('KN', { pressed: false, type: 'Button', nm: ODD });
   kcheck('KN2', { pressed: true, type: 'Button', nm: ODD });
 });
-t('KO: a name of 600 characters comes back as its first 400 (held); confirmed with those 400: pressed', () => {
-  kcheck('KO', { pressed: false, type: 'Button', nm: LONG.slice(0, 400) });
-  kcheck('KO2', { pressed: true, type: 'Button', nm: LONG.slice(0, 400) });
+t('KO: a name of 600 characters comes back whole (held); confirmed with it: pressed', () => {
+  kcheck('KO', { pressed: false, type: 'Button', nm: LONG });
+  kcheck('KO2', { pressed: true, type: 'Button', nm: LONG });
+});
+t('KO3: "Pay now" at the end of a name of more than 2000 characters: held and marked as too long to check; a text field with such a name gets the key', () => {
+  kcheck('KO3', { pressed: false, type: 'Button', nm: TOO_LONG.slice(0, 2000) });
+  assert.match(get('KO3').raw, /MMKEYF 2 Button /);
+  kcheck('KO4', { pressed: true, type: 'Edit', nm: TOO_LONG.slice(0, 2000) });
 });
 t('KP: shift+space on a Button "Buy now": held', () => { kcheck('KP', { pressed: false, type: 'Button', nm: 'Buy now', keys: [] }); });
-t('KQ: the runtime id can never be read: held, id empty; confirmed with an empty id and the name: pressed', () => {
+t('KQ: the runtime id can never be read: held, id empty; it can never be confirmed', () => {
   kcheck('KQ', { pressed: false, type: 'Button', nm: 'Buy now', id: '' });
-  kcheck('KQ2', { pressed: true, type: 'Button', nm: 'Buy now', id: '', keys: ['13:0', '13:2'] });
+  assert.throws(() => win.keyScript({ keys: 'enter', check: { confirmed: { id: '', name: 'Buy now' } } }), /cannot|not one that can be checked/);
 });
 t('the key scenarios\' ids are the ones the simulator gives (tree order)', () => { assert.strictEqual(kget('KD').check.id, ID3); });

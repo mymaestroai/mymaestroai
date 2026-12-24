@@ -1475,6 +1475,8 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       }
       const refusal = H.checkClick(seen.name, run.allow);
       if (refusal) throw held(refusal.replace(`"${seen.name}"`, () => `"${clean(seen.name, 120)}"`));
+      if (seen.long) throw held('The name of the selected control is too long to check, so the key was not pressed. Click a control with hands_click, or finish with hands_done stuck.');
+      if (!seen.id) throw held('Windows could not identify the selected control, so the key was not pressed. Click a control with hands_click, or finish with hands_done stuck.');
       confirmed = { id: seen.id, name: seen.name };
     }
     throw held(FOCUS_CHANGES);

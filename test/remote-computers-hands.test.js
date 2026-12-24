@@ -2375,6 +2375,20 @@ test('key check: a control that cannot be read and a control with no name are pr
   assert.strictEqual(b.t.pressed.length, 1);
 });
 
+test('key check: a name too long to check and a control without an id are refused, with nothing pressed and no step used', async () => {
+  const t = setup();
+  const answers = [`MMKEYF 2 Button 4.2 ${codes('Order summary')}\r\nMMOK\r\n`, `MMKEYF 0 Button - ${codes('Next')}\r\nMMOK\r\n`];
+  let sent = 0;
+  t.handlers.runcommands = async () => ({ result: answers[sent++] });
+  const out = [];
+  t.script = async (call) => { out.push(await call('hands_key', { keys: 'enter' }), await call('hands_key', { keys: 'space' })); await call('hands_done', { status: 'stuck', summary: 'no' }); };
+  const run = await t.do({});
+  assert.match(t.text(out[0]), /too long to check, so the key was not pressed/);
+  assert.match(t.text(out[1]), /could not identify the selected control, so the key was not pressed/);
+  assert.ok(out.every((r) => r.isError));
+  assert.strictEqual(run.steps.used, 0);
+});
+
 test('key check: a control whose name keeps changing is not pressed: three commands, every one refused', async () => {
   let n = 0;
   const { t, run } = await keyRun(() => ({ t: 'Button', id: `${n % 2}.9`, n: `Item ${++n}` }), ['enter', 'enter', 'enter']);
