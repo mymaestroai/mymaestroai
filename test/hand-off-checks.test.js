@@ -110,6 +110,34 @@ test('readAnswers: leading spaces and bullets stripped', () => {
   assert.deepEqual(readAnswers(1, ['    - 1. met: indented']).get(1), { met: true });
 });
 
+test('readAnswers: a dash mid-sentence is not a met tail (no answer)', () => {
+  assert.equal(readAnswers(1, ['1. Met with the supplier \u2014 delivery is late']).size, 0);
+  assert.equal(readAnswers(1, ['1. Met with the supplier \u2013 delivery is late']).size, 0);
+  assert.equal(readAnswers(1, ['1. Met the team - all agreed']).size, 0);
+});
+
+test('readAnswers: a dash right after met is a met tail', () => {
+  assert.deepEqual(readAnswers(1, ['1. met \u2014 tests pass']).get(1), { met: true });
+  assert.deepEqual(readAnswers(1, ['1. met\u2013 tests pass']).get(1), { met: true });
+  assert.deepEqual(readAnswers(1, ['1. **met** \u2014 tests pass']).get(1), { met: true });
+});
+
+test('readAnswers: met alone and wrapped in marks, with trailing spaces, is met', () => {
+  assert.deepEqual(readAnswers(1, ['**1. met**']).get(1), { met: true });
+  assert.deepEqual(readAnswers(1, ['1. met']).get(1), { met: true });
+  assert.deepEqual(readAnswers(1, ['1. met  ']).get(1), { met: true });
+});
+
+test('summary: supplier dash line over one condition gives met 0 and the no-answer wording', () => {
+  const out = summary(['builds clean'], ['1. Met with the supplier \u2014 delivery is late'], 'sam');
+  assert.equal(out.met, 0);
+  assert.equal(out.total, 1);
+  assert.equal(
+    out.line,
+    'Done means: the report doesn\'t answer the condition, so it doesn\'t count as met. Check it yourself or ask agent "sam".'
+  );
+});
+
 // ---- summary ----
 
 const items = ['builds clean', 'tests pass', 'docs updated', 'reviewed'];
