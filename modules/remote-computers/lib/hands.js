@@ -17,13 +17,13 @@ const whole = (source) => new RegExp(`(?<![A-Za-z0-9])(?:${source})(?![A-Za-z0-9
 const FORMS = {
   pay: String.raw`(?:re)?pay(?!\s+(?:periods?|rates?|dates?|slips?|stubs?|grades?|scales?|gap)(?![A-Za-z0-9]))`,
   purchase: String.raw`purchase(?!\s+(?:history|dates?|prices?|numbers?|details|orders?|info|information)(?![A-Za-z0-9]))`,
-  checkout: String.raw`(?:checkout|check-out)(?!\s+(?:dates?|times?|day)(?![A-Za-z0-9]))|check\s+out(?=\s*$|\s*[^\sA-Za-z0-9]|\s+(?:now|with|as|securely)(?![A-Za-z0-9]))`,
-  'place order': String.raw`(?:place|confirm|complete|finish)\s+(?:(?:your|my|the|this|an)\s+)?order|order\s+now`,
+  checkout: String.raw`(?:checkout|check-out)(?!\s+(?:dates?|times?|day)(?![A-Za-z0-9]))|check\s+out(?=\s*:?\s*$|\s*[^\sA-Za-z0-9:]|\s+(?:now|with|as|securely)(?![A-Za-z0-9]))`,
+  'place order': String.raw`(?:place|confirm|complete|finish)\s+(?:\S+\s+){0,3}(?:pre[-\s]?)?order|(?:pre[-\s]?)?order\s+(?:now|today)|pre[-\s]?order(?!\s+(?:history|dates?|details|status|numbers?)(?![A-Za-z0-9]))`,
   send: '(?:re)?send', submit: '(?:re)?submit', publish: '(?:re)?publish',
 };
-// post is mostly a noun (Post office, Post code, Next post, Blog posts). It is the action when it is the whole name, when it starts the name and goes on like
-// one (Post reply, Post to group), or when it ends the name after "and" or "&" (Save and post).
-const POST_RE = /^[^A-Za-z0-9]*(?:re)?post(?:[^A-Za-z0-9]*$|\s+(?:now|it|this|that|to|as|and|for|in|on|an?|the|my|your|all|publicly|privately|anonymously|reply|replies|comments?|message|update|answer|question|review|status|story|photos?|video|ad|listing|job|thread|something)(?![A-Za-z0-9]))|(?:(?<![A-Za-z0-9])and\s+|&\s*)post[^A-Za-z0-9]*$/i;
+// post is a verb and a noun. It is the action when it starts the name (Post, Post reply, Post Tweet, Post (Ctrl+Enter)) unless a noun phrase follows (Post office,
+// Post code, Post 12, Post-production), or when it ends the name after "and" or "&" (Save and post). Anywhere else it is a noun (Next post, Blog posts).
+const POST_RE = /^[^A-Za-z0-9]*(?:re)?post(?![A-Za-z0-9]|-[A-Za-z]|\s+(?:\d+|offices?|codes?|box|titles?|dates?|types?|ids?|numbers?|history|details|settings|options|views?|counts?|categor(?:y|ies)|authors?|formats?|mortem|season|by|from)(?![A-Za-z0-9]))|(?:(?<![A-Za-z0-9])and\s+|&\s*)post[^A-Za-z0-9]*$/i;
 const WORD_RES = IRREVERSIBLE.map((w) => [w, w === 'post' ? POST_RE : whole(FORMS[w] || w.replace(/ /g, '\\s+'))]);
 
 // -> the words of the list that appear (whole words, any capitals) in the text.
