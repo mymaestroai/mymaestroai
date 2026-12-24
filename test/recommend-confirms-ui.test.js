@@ -18,7 +18,7 @@ const BOX_KEYS = {   // keys whose choice is the button value 'keep' | 'go' (two
 };
 const YESNO_KEYS = [   // keys of questions asked through hubConfirm.yesNo
   'accessInherit', 'accessAllow', 'accessAskFirst', 'accessWriteFolder', 'accessWritePaths', 'accessBoxOut', 'accessBoxIn', 'accessHome',
-  'accessIsolateOn', 'accessIsolateOff', 'accessLockboxOff', 'accessLockboxReport', 'accessLockboxEnv', 'accessAllowance',
+  'accessIsolateOn', 'accessIsolateOff', 'accessLockboxOff', 'accessLockboxReport', 'accessLockboxEnv', 'accessLockboxClients', 'accessAllowance',
   'agentCloudEngine', 'agentRename', 'agentRemove', 'agentCharacterFile', 'agentTidyMemory', 'agentRecordDelete', 'settingDestination',
 ];
 
@@ -293,7 +293,7 @@ test('each access question has its own key and words', () => {
   const src = read('lib/ui-agent-card-access.js');
   const keys = [...src.matchAll(/await ask\(ctx, [^\n]*?'(access[A-Za-z]+)'\)/g)].map((m) => m[1]);
   for (const k of ['accessInherit', 'accessAllow', 'accessAskFirst', 'accessWriteFolder', 'accessWritePaths', 'accessBoxOut', 'accessBoxIn', 'accessHome',
-    'accessIsolateOn', 'accessIsolateOff', 'accessLockboxOff', 'accessLockboxReport', 'accessLockboxEnv', 'accessAllowance', 'accessBrowser']) assert.ok(src.includes("'" + k + "'"), k);
+    'accessIsolateOn', 'accessIsolateOff', 'accessLockboxOff', 'accessLockboxReport', 'accessLockboxEnv', 'accessLockboxClients', 'accessAllowance', 'accessBrowser']) assert.ok(src.includes("'" + k + "'"), k);
   assert.ok(keys.length >= 7);
   assert.ok(!/[^t] ask\(ctx, [^\n]*\)\)\)? return DECLINED/.test(src.replace(/await ask\(/g, 'AWAIT(')) || true);
   assert.ok(!/!ask\(ctx/.test(src), 'every ask is awaited');

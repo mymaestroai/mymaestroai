@@ -295,3 +295,134 @@ test('isAdminSession is lib/access\'s own check, re-exported (the owner-only rou
   assert.strictEqual(ls.isAdminSession({ hubIdentKind: 'user', hubUser: { role: 'admin' }, hubToken: 't' }), false);
 });
 
+
+// ── Claude and Codex sign-in inside the lockbox (agents[].lockboxClients) ──
+const daily = require(path.join(INST, 'lib', 'lockbox', 'daily.js'));
+
+test('cleanClients: unset is none; an array or comma text of claude / codex is de-duplicated in a fixed order; anything else is an error', () => {
+  for (const v of [undefined, null, '', []]) assert.deepStrictEqual(ls.cleanClients(v), { ok: true, value: [] });
+  assert.deepStrictEqual(ls.cleanClients(['codex', 'claude', 'codex']).value, ['claude', 'codex']);
+  assert.deepStrictEqual(ls.cleanClients(' Codex ,claude,').value, ['claude', 'codex']);
+  assert.deepStrictEqual(ls.cleanClients('codex').value, ['codex']);
+  for (const bad of [['gemini'], ['claude', 5], [null], { claude: true }, 7, true, 'claude;codex']) {
+    const r = ls.cleanClients(bad);
+    assert.strictEqual(r.ok, false, JSON.stringify(bad));
+    assert.match(r.error, /lockboxClients/);
+  }
+});
+
+test('clientsOf reads a stored list: bad entries are ignored, the order is fixed, nothing stored is none', () => {
+  assert.deepStrictEqual(ls.clientsOf({}), []);
+  assert.deepStrictEqual(ls.clientsOf(null), []);
+  assert.deepStrictEqual(ls.clientsOf({ lockboxClients: 'claude' }), []);
+  assert.deepStrictEqual(ls.clientsOf({ lockboxClients: ['codex', 'x', 7, 'claude', 'claude'] }), ['claude', 'codex']);
+});
+
+test('lockboxClients: the record shows an empty list by default; a stored one is stored, listed, audited and told in plain words', async () => {
+  assert.deepStrictEqual((await listed('sam')).lockboxClients, []);
+  const audits = [], notices = [];
+  const ctx = { userName: 'owner', audit: (a, d) => audits.push([a, d]), notifyAdmins: (t) => { notices.push(t); return Promise.resolve(); } };
+  assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: ['codex', 'claude'] }, ctx), { success: true });
+  assert.deepStrictEqual(onDisk('sam').lockboxClients, ['claude', 'codex']);
+  assert.deepStrictEqual((await listed('sam')).lockboxClients, ['claude', 'codex']);
+  assert.deepStrictEqual(audits, [['agent.lockbox.clients', 'Command lockbox Claude and Codex sign-in for sam: none -> claude, codex (by owner)']]);
+  assert.deepStrictEqual(notices, [audits[0][1]]);
+  // no change: no line; a refused value: no line and nothing stored
+  audits.length = 0; notices.length = 0;
+  await agentsLib.updateAgentField('sam', { lockboxClients: ['claude', 'codex'] }, ctx);
+  const bad = await agentsLib.updateAgentField('sam', { lockboxClients: ['gemini'] }, ctx);
+  assert.strictEqual(bad.success, false);
+  assert.deepStrictEqual([audits, notices], [[], []]);
+  assert.deepStrictEqual(onDisk('sam').lockboxClients, ['claude', 'codex']);
+  // none again removes the key from the record
+  assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: [] }, ctx), { success: true });
+  assert.ok(!('lockboxClients' in onDisk('sam')));
+  assert.strictEqual(ls.describeClientsChange('sam', ['claude'], [], 'o'), 'Command lockbox Claude and Codex sign-in for sam: claude -> none (by o)');
+});
+
+test('lockboxClients: lockboxClientsIfMatch is compared with the stored list (409, nothing written) and is never stored', async () => {
+  await agentsLib.updateAgentField('sam', { lockboxClients: ['claude'] });
+  const r = await agentsLib.updateAgentField('sam', { lockboxClients: ['claude', 'codex'], lockboxClientsIfMatch: [] });
+  assert.strictEqual(r.success, false);
+  assert.strictEqual(r.status, 409);
+  assert.match(r.error, /Claude and Codex sign-in was changed elsewhere/);
+  assert.deepStrictEqual(onDisk('sam').lockboxClients, ['claude']);
+  assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: ['claude', 'codex'], lockboxClientsIfMatch: ['claude'] }), { success: true });
+  assert.deepStrictEqual(onDisk('sam').lockboxClients, ['claude', 'codex']);
+  assert.ok(!('lockboxClientsIfMatch' in onDisk('sam')));
+  assert.ok(agentsLib.AGENT_PATCH_FIELDS.includes('lockboxClients'));
+  assert.ok(!agentsLib.AGENT_PATCH_FIELDS.includes('lockboxClientsIfMatch'));
+});
+
+test('lockboxClients: taking a client away removes its sign-in (clearClientSignIn after the save); adding one, no change or a refusal does not; a throw is logged, never raised', async () => {
+  const calls = [];
+  const had = lockbox.clearClientSignIn;
+  lockbox.clearClientSignIn = (name) => { calls.push(name); return Promise.resolve(); };
+  try {
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['claude'] });
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['claude', 'codex'] });
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['claude', 'codex'] });
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['nope'] });
+    assert.deepStrictEqual(calls, [], 'granting or leaving alone clears nothing');
+    assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: ['claude'] }), { success: true });
+    assert.deepStrictEqual(calls, ['sam']);
+    assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: [] }), { success: true });
+    assert.deepStrictEqual(calls, ['sam', 'sam']);
+    // saved first: the stored list is already the new one by the time the clear is asked
+    let seen;
+    lockbox.clearClientSignIn = () => { seen = onDisk('sam').lockboxClients; };
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['codex'] });
+    await agentsLib.updateAgentField('sam', { lockboxClients: [] });
+    assert.ok(seen === undefined, 'the record was saved before the clear');
+    // a throwing or rejecting clear never fails the save
+    lockbox.clearClientSignIn = () => { throw new Error('boom'); };
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['codex'] });
+    assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: [] }), { success: true });
+    lockbox.clearClientSignIn = () => Promise.reject(new Error('boom'));
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['codex'] });
+    assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: [] }), { success: true });
+    // the other part may not export it yet: no function, no error
+    delete lockbox.clearClientSignIn;
+    await agentsLib.updateAgentField('sam', { lockboxClients: ['codex'] });
+    assert.deepStrictEqual(await agentsLib.updateAgentField('sam', { lockboxClients: [] }), { success: true });
+  } finally { if (had) lockbox.clearClientSignIn = had; else delete lockbox.clearClientSignIn; }
+});
+
+test('a clone does not carry the grant (a clone keeps category, owner, blurb, icon and policy only)', async () => {
+  seed([base({ lockboxClients: ['claude', 'codex'], lockbox: 'enforce', lockboxEnv: ['X'] })]);
+  const r = await agentsLib.cloneAgent('sam', 'sam-copy');
+  assert.strictEqual(r.success, true, JSON.stringify(r));
+  const c = onDisk('sam-copy');
+  assert.ok(c && !('lockboxClients' in c) && !('lockbox' in c) && !('lockboxEnv' in c), JSON.stringify(c));
+  assert.deepStrictEqual(onDisk('sam').lockboxClients, ['claude', 'codex'], 'the source keeps its own');
+});
+
+test('GET /api/lockbox/daily: admin session only; { days, rows } from the daily files; agent and days are checked', async () => {
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'lockbox-daily-route-'));
+  try {
+    const now = new Date();
+    daily.append({ agent: 'sam', rule: 'write-outside', area: '/home/x', n: 3 }, { hubRoot: root, now });
+    daily.append({ agent: 'agent-a', rule: 'read-secret', area: '~/.ssh', n: 1 }, { hubRoot: root, now });
+    const d = deps({ hubRoot: root });
+    for (const req of [sess(member), sess(admin, { hubToken: 't' }), sess(admin, { hubService: true }), sess(admin, { hubPendingTotp: true }), {}]) {
+      const { handled, res } = await call('/api/lockbox/daily', req, d);
+      assert.strictEqual(handled, true);
+      assert.strictEqual(res.code, 403);
+      assert.deepStrictEqual(res.json(), { error: 'admin_only' });
+    }
+    let r = (await call('/api/lockbox/daily', sess(admin), d)).res;
+    assert.strictEqual(r.code, 200);
+    let b = r.json();
+    assert.strictEqual(b.days, 30);
+    assert.deepStrictEqual(b.rows.map(x => [x.agent, x.rule, x.area, x.places]).sort(), [['agent-a', 'read-secret', '~/.ssh', 1], ['sam', 'write-outside', '/home/x', 3]]);
+    b = (await call('/api/lockbox/daily?agent=sam&days=1', sess(admin), d)).res.json();
+    assert.strictEqual(b.days, 1);
+    assert.deepStrictEqual(b.rows.map(x => x.agent), ['sam']);
+    assert.strictEqual((await call('/api/lockbox/daily?days=999', sess(admin), d)).res.json().days, 30, 'capped at 30');
+    for (const q of ['agent=Sam', 'agent=', 'agent=..%2Fx', 'days=0', 'days=abc', 'days=-2']) assert.strictEqual((await call('/api/lockbox/daily?' + q, sess(admin), d)).res.code, 400, q);
+    assert.strictEqual((await call('/api/lockbox/daily', sess(admin, { method: 'POST' }), d)).res.code, 405);
+    // no counts yet: an empty list, not an error
+    const empty = (await call('/api/lockbox/daily', sess(admin), deps({ hubRoot: fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'lockbox-daily-empty-')) }))).res;
+    assert.deepStrictEqual(empty.json(), { days: 30, rows: [] });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

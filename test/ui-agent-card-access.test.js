@@ -92,7 +92,9 @@ function setup(over = {}) {
     if (ifMatch !== undefined) { body = { ...body }; delete body.policyIfMatch; }
     const envIfMatch = body && 'lockboxEnvIfMatch' in body ? body.lockboxEnvIfMatch : undefined;
     if (envIfMatch !== undefined) { body = { ...body }; delete body.lockboxEnvIfMatch; }
-    calls.push({ url, method, body, ifMatch, envIfMatch });
+    const clientsIfMatch = body && 'lockboxClientsIfMatch' in body ? body.lockboxClientsIfMatch : undefined;
+    if (clientsIfMatch !== undefined) { body = { ...body }; delete body.lockboxClientsIfMatch; }
+    calls.push({ url, method, body, ifMatch, envIfMatch, clientsIfMatch });
     for (const [pat, r] of Object.entries(state.failRoutes)) if (url.includes(pat) && (!r.method || r.method === method)) return resp(r.status, r.json);
     if (url === '/api/agents' && method === 'GET') return resp(200, JSON.parse(JSON.stringify(state.agents)));
     const pm = /^\/api\/agents\/([^/]+)$/.exec(url);
@@ -105,6 +107,9 @@ function setup(over = {}) {
       }
       if (envIfMatch !== undefined && 'lockboxEnv' in body && JSON.stringify([...envIfMatch].sort()) !== JSON.stringify([...(a.lockboxEnv || [])].sort())) {   // the server's compare-and-set for the kept variables
         return resp(409, { ok: false, error: "This agent's kept variables were changed elsewhere. The card now shows them again; make your change once more." });
+      }
+      if (clientsIfMatch !== undefined && 'lockboxClients' in body && JSON.stringify([...clientsIfMatch].sort()) !== JSON.stringify([...(a.lockboxClients || [])].sort())) {   // the server's compare-and-set for the client sign-in
+        return resp(409, { ok: false, error: "This agent's Claude and Codex sign-in was changed elsewhere. The card now shows it again; make your change once more." });
       }
       for (const [k, v] of Object.entries(body)) {
         if (k === 'policy') {   // the server replaces the whole policy object
@@ -127,7 +132,7 @@ function setup(over = {}) {
     return resp(404, { error: 'no route ' + url });
   };
   const records = over.records || ACCESS;
-  const card = C.createCard({ doc, win, fetch, records: () => records, me: () => ('me' in over ? over.me : ADMIN), agentsList: () => JSON.parse(JSON.stringify(state.agents)), subscribe: () => () => {}, help: null, simple: false, phone: false, setTimeout: () => {} });
+  const card = C.createCard({ doc, win, fetch, records: () => records, me: () => ('me' in over ? over.me : ADMIN), agentsList: () => JSON.parse(JSON.stringify(state.agents)), subscribe: () => () => {}, help: null, simple: false, phone: over.phone === true, setTimeout: () => {} });
   const t = { card, doc, win, state, calls, confirms, yes: true, patches: () => calls.filter((c) => c.method === 'PATCH'), writes: () => calls.filter((c) => c.method !== 'GET') };
   return t;
 }
@@ -882,4 +887,134 @@ test('members never get the Access section, and nothing of it is read', async ()
   assert.ok(!secs.includes('access'), secs.join(','));
   assert.ok(!t.calls.some((c) => /\/api\/(policy|folders|sandbox|lockbox)/.test(c.url)), 'no Access data is read for a member');
   assert.strictEqual(t.writes().length, 0);
+});
+
+
+// ---- Claude and Codex sign-in inside the lockbox (OPT-1124) ----------------------------------------------------------------------
+const clientSw = (row, c) => all(row, 'input[value="' + c + '"]')[0];
+const recOf = (id) => ACCESS.find((r) => r.id === id);
+
+test('client sign-in: the record sits right after the kept variables, with the agreed title and words; the row has two switches, Claude and Codex, both off by default', async () => {
+  const r = recOf('OPT-1124');
+  assert.ok(r, 'the record exists in the Access section');
+  assert.strictEqual(r.name, 'Claude and Codex sign-in inside the lockbox');
+  assert.strictEqual(r.what, 'Lets this agent\'s commands run the Claude or Codex client on your subscription. They get their own private client folder and a temporary pass, never your lasting sign-in. Until it runs out (hours for Claude, up to several days for Codex) the agent\'s commands can use your plan with it.');
+  assert.strictEqual(ACCESS.findIndex((x) => x.id === 'OPT-1124'), ACCESS.findIndex((x) => x.id === 'OPT-0055') + 1, 'next to kept variables');
+  assert.ok(A.ROWS['OPT-1124']);
+  const t = setup();
+  const row = await openAt(t, 'OPT-1124');
+  assert.ok(row, 'the row is drawn for an ordinary agent');
+  assert.strictEqual(all(row, 'input').filter((i) => i.getAttribute('type') === 'checkbox').length, 2);
+  assert.strictEqual(clientSw(row, 'claude').checked, false);
+  assert.strictEqual(clientSw(row, 'codex').checked, false);
+  assert.match(row.textContent, /Claude/);
+  assert.match(row.textContent, /Codex/);
+  assert.strictEqual(t.patches().length, 0, 'drawing it writes nothing');
+});
+
+test('client sign-in: turning one on asks first with the Keep it off recommendation (its own words key); declining sends nothing; accepting sends PATCH {lockboxClients} built from the fresh read with the IfMatch', async () => {
+  const t = setup();
+  const asked = [];
+  t.win.hubConfirm = { yesNo: async (text, o) => { asked.push({ text, o }); return t.yes; } };
+  t.win.hubRecommend = require('../lib/ui-recommend.js');
+  let row = await openAt(t, 'OPT-1124');
+  t.yes = false;
+  change(clientSw(row, 'claude'), true);
+  await flush();
+  assert.strictEqual(asked.length, 1);
+  assert.match(asked[0].text, /^Let Hazel's commands run the Claude client on your subscription\?/);
+  assert.match(asked[0].text, /temporary pass, never your lasting sign-in/);
+  assert.strictEqual(asked[0].o.recommend, 'no', 'the card recommends keeping it off');
+  assert.match(asked[0].o.why, /^Keep it off/);
+  assert.strictEqual(asked[0].o.why, require('../lib/ui-recommend.js').DEFAULTS.accessLockboxClients.why, 'the words come from the shared words file under their own key');
+  assert.strictEqual(t.patches().length, 0, 'declined: no request');
+  assert.strictEqual(clientSw(again(t, 'OPT-1124'), 'claude').checked, false, 'the old state shows again');
+  t.yes = true;
+  change(clientSw(again(t, 'OPT-1124'), 'codex'), true);
+  await flush();
+  assert.deepStrictEqual(t.patches().map((c) => [c.url, c.body, c.clientsIfMatch]), [['/api/agents/hazel', { lockboxClients: ['codex'] }, []]]);
+  assert.deepStrictEqual(t.state.agents[1].lockboxClients, ['codex']);
+  assert.strictEqual(clientSw(again(t, 'OPT-1124'), 'codex').checked, true);
+  change(clientSw(again(t, 'OPT-1124'), 'claude'), true);
+  await flush();
+  assert.deepStrictEqual(t.state.agents[1].lockboxClients, ['claude', 'codex'], 'the fixed order');
+  assert.deepStrictEqual(t.patches()[1].clientsIfMatch, ['codex']);
+});
+
+test('client sign-in: turning one off needs no confirm and sends the list without it; without the card words the window\'s confirm asks', async () => {
+  const t = setup();
+  t.state.agents[1].lockboxClients = ['claude', 'codex'];
+  const row = await openAt(t, 'OPT-1124');
+  assert.strictEqual(clientSw(row, 'claude').checked, true);
+  t.calls.length = 0;
+  change(clientSw(row, 'claude'), false);
+  await flush();
+  assert.strictEqual(t.confirms.length, 0, 'no ask for taking it away');
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ lockboxClients: ['codex'] }]);
+  change(clientSw(again(t, 'OPT-1124'), 'codex'), false);
+  await flush();
+  assert.deepStrictEqual(t.state.agents[1].lockboxClients, []);
+  t.yes = false;
+  change(clientSw(again(t, 'OPT-1124'), 'codex'), true);
+  await flush();
+  assert.strictEqual(t.confirms.length, 1, 'the window\'s confirm asked');
+  assert.deepStrictEqual(t.state.agents[1].lockboxClients, [], 'declined');
+});
+
+test('client sign-in: a change made elsewhere while the confirm waits is refused with the hub\'s words and redrawn; nothing is written over it', async () => {
+  const t = setup();
+  const row = await openAt(t, 'OPT-1124');
+  t.win.confirm = (q) => { t.confirms.push(q); t.state.agents[1].lockboxClients = ['codex']; return true; };   // another card's save lands while this confirm is open
+  change(clientSw(row, 'claude'), true);
+  await flush();
+  assert.deepStrictEqual(t.state.agents[1].lockboxClients, ['codex'], 'the other change stays');
+  assert.match(again(t, 'OPT-1124').textContent, /Claude and Codex sign-in was changed elsewhere\. The card now shows it again/);
+  assert.strictEqual(clientSw(again(t, 'OPT-1124'), 'codex').checked, true, 'the row shows what the hub has');
+  assert.strictEqual(clientSw(again(t, 'OPT-1124'), 'claude').checked, false);
+});
+
+test('client sign-in: the server\'s refusal (not the owner\'s own browser) is shown as it is and nothing changes on the card', async () => {
+  const t = setup({ state: { fail: 'Only you can change this, in your own browser.' } });
+  const row = await openAt(t, 'OPT-1124');
+  change(clientSw(row, 'claude'), true);
+  await flush();
+  assert.match(again(t, 'OPT-1124').textContent, /Only you can change this, in your own browser\./);
+  assert.deepStrictEqual(t.state.agents[1].lockboxClients, undefined);
+});
+
+test('client sign-in: for the lead, a member\'s agent and the wallet agent the row says it does not apply and has no switch', async () => {
+  const t = setup();
+  await t.card.open('maestro', { row: 'OPT-1124' }); await flush();
+  const lead = rowOf(t.card.el(), 'OPT-1124');
+  assert.ok(lead, 'shown for the lead too');
+  assert.match(lead.textContent, /does not apply to the lead agent/);
+  assert.strictEqual(all(lead, 'input').length, 0);
+  for (const [role, re] of [['member', /does not apply to a member's agent/], ['wallet', /does not apply to the wallet agent/]]) {
+    const t2 = setup({ state: { role } });
+    const row = await openAt(t2, 'OPT-1124');
+    assert.match(row.textContent, re, role);
+    assert.strictEqual(all(row, 'input').length, 0, role);
+  }
+});
+
+test('client sign-in: the summary names what is granted; nothing granted adds nothing', () => {
+  const s = A.ROWS['OPT-1124'].summary;
+  assert.strictEqual(s({}), '');
+  assert.strictEqual(s({ lockboxClients: ['codex'] }), 'Codex sign-in');
+  assert.strictEqual(s({ lockboxClients: ['codex', 'claude'] }), 'Claude and Codex sign-in');
+});
+
+test('client sign-in: the same row on the phone card (nothing in mobile.js or app.js is needed: both pages load this module)', async () => {
+  const t = setup({ phone: true });
+  const row = await openAt(t, 'OPT-1124');
+  assert.ok(row, 'drawn on the phone');
+  assert.strictEqual(clientSw(row, 'claude').checked, false);
+  t.yes = true;
+  change(clientSw(row, 'claude'), true);
+  await flush();
+  assert.deepStrictEqual(t.patches().map((c) => c.body), [{ lockboxClients: ['claude'] }]);
+  for (const f of ['mobile.html', 'index.html', 'agent-settings.html']) {
+    const html = fs.readFileSync(path.join(root, f), 'utf8');
+    if (/ui-agent-card\.js/.test(html)) assert.match(html, /ui-agent-card-access\.js/, f + ' loads the access rows with the card');
+  }
 });

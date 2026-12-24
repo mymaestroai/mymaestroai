@@ -508,3 +508,30 @@ test('a self-check agent (selfcheck-<kind>, no parent) is boxed by its own recor
   const w = tw.createVirtual({ parent: 'main', model: 'm', toolScope: 'read' });
   try { assert.strictEqual(wire.resolveAgent(w.id).folderName, 'main'); } finally { tw.releaseVirtual(w.id); }
 });
+
+test('wire: a temporary worker is told apart from its parent: no sign-in folder for it, the parent keeps its own', () => {
+  const w = world();
+  const home = tmp('lockbox-wire-home-');
+  fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.claude', '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'made-up-access', refreshToken: 'made-up-refresh', expiresAt: Date.now() + 3600_000 } }));
+  const parent = { name: 'agent-a', category: 'worker', lockbox: 'enforce', owner: null, lockboxClients: ['claude'] };
+  const wire = createWire({
+    getAgents: () => [parent],
+    getVirtual: (n) => (n === 'tw-1' ? { parent: 'agent-a' } : null),
+    getSetting: () => undefined,
+    policyFor: (rec) => policyIn(w)(rec),
+    decideExtra: { hubHome: w.hubHome, hubRoot: w.hubRoot, workspaces: w.workspaces, probe: okProbe, home, env: {} },
+  });
+  const dirs = path.join(w.hubHome, 'lockbox', 'agent-a', 'clients');
+  const own = wire.lockboxFor({ agentName: 'agent-a', tool: 'Bash', command: 'ls' });
+  assert.deepStrictEqual(own.profile.clientEnv, { CLAUDE_CONFIG_DIR: path.join(dirs, 'claude') });
+  assert.ok(fs.existsSync(path.join(dirs, 'claude', '.credentials.json')));
+  const tmpw = wire.lockboxFor({ agentName: 'tw-1', tool: 'Bash', command: 'ls' });
+  assert.strictEqual(tmpw.profile.clientEnv, null, 'a temporary worker gets no clientEnv');
+  assert.ok(tmpw.profile.writeHoles.includes(dirs) && tmpw.profile.readHoles.includes(dirs), 'the clients folder is a read and write hole for it');
+  assert.ok(fs.existsSync(path.join(dirs, 'claude', '.credentials.json')), 'the parent\'s file is left alone');
+  assert.ok(!JSON.stringify(tmpw.profile).includes('made-up'));
+  // the parent again: still its own, no hole
+  const again = wire.lockboxFor({ agentName: 'agent-a', tool: 'Bash', command: 'ls' });
+  assert.ok(again.profile.clientEnv && !again.profile.writeHoles.includes(dirs));
+});

@@ -305,3 +305,40 @@ test('the tool description tells the lead about the box, folders and command loc
   assert.match(tool.DESCRIPTION, /box.*folders.*command lockbox.*confirm/s);
   assert.ok(agentsLib.AGENT_PATCH_FIELDS.includes('lockbox'));
 });
+
+// ---- Claude and Codex sign-in inside the lockbox (OPT-1124): only the owner's own browser ----------------------------------------
+const CLIENTS_REC = 'OPT-1124';
+test('client sign-in: the record is dangerous, lead screen, not an access row the lead may confirm; the lead is told to use their own browser; nothing is written, no card', async () => {
+  reset();
+  const r = records.byId(CLIENTS_REC);
+  assert.equal(r.danger, 'dangerous');
+  assert.equal(r.lead, 'screen');
+  assert.ok(!r.leadAgentAccess);
+  assert.equal(r.storedAs, 'agents[].lockboxClients');
+  for (const value of ['claude', ['claude', 'codex'], 'claude,codex', true]) {
+    const { out, cards } = await run({ action: 'set', setting: CLIENTS_REC, agent: 'hazel', value, reason: 'x' });
+    assert.match(out, /Only you can change this, in your own browser/, out);
+    assert.equal(cards.length, 0, 'no card');
+    assert.equal(agentOf('hazel').lockboxClients, undefined);
+  }
+});
+
+test('client sign-in: the lead\'s confirmed-card proof does not open it, nor a look-alike; only an admin\'s own browser session does (check, apply and Restore)', async () => {
+  reset();
+  const rec = records.byId(CLIENTS_REC);
+  const base = { record: rec, value: ['claude'], agent: 'hazel', user: admin, isAdmin: true, ownSession: false };
+  for (const internal of [apply.leadConfirmed(), null, { by: 'lead-confirm' }, Object.freeze({ by: 'lead-confirm' }), true]) {
+    const c = apply.check({ ...base, internal });
+    assert.equal(c.ok, false, 'check');
+    assert.match(c.error, /Only you can change this, in your own browser/);
+    const a = await apply.apply({ ...base, internal });
+    assert.equal(a.ok, false, 'apply');
+  }
+  assert.equal(agentOf('hazel').lockboxClients, undefined);
+  // the field-level guard, called the way the lead's tool and the journal's Restore call it
+  assert.equal(apply.agentFieldAllowed({ lockboxClients: ['claude'] }, { user: admin, isAdmin: true, ownSession: false, leadConfirmed: apply.leadConfirmed() }).ok, false);
+  assert.equal(apply.restoreAgentField('hazel', 'lockboxClients', ['claude'], { user: admin.id, isAdmin: true, isAdminSession: false }).ok, false, 'Restore outside the owner\'s own session');
+  assert.equal(agentOf('hazel').lockboxClients, undefined);
+  // control: an admin's own browser session may
+  assert.equal(apply.check({ ...base, ownSession: true }).ok, true);
+});
