@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Your agents can read and use the fields of a web page in Chrome and Edge on a remote computer.** The list of a window's controls used to stop before the page itself. It now shows the page's text fields first, then its buttons and links, for the part that is on the screen. The fast helper can click such a field and type into it; password fields are never read.
+
 - **Agents load tools only when they need them.** Every message used to carry the full description of almost every tool, even with "Load tools on demand" on. Your Maestro now sends a small set of basic tools and lets the agent load the rest when a task needs one, in chats, questions between agents and temporary helpers alike, so messages use less of your plan and small local models have more room. Turn it off in Settings, under Models and money, to send every tool each time.
 
 - **Every agent knows which specialists it can ask.** Each agent now sees a short list of the specialists it may ask, with one line on what each is for, so questions reach the agent that knows the field without you naming it. The list is made fresh for each reply: add, rename or remove an agent and the others know at their next reply. An agent only sees agents it was already allowed to ask. A Maestro that is already set up asks you before turning this on.

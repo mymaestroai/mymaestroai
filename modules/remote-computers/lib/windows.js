@@ -274,7 +274,7 @@ function clickBody({ x, y, screenWidth, screenHeight, button = 'left', double = 
 }
 
 // The top-level window of a UI Automation element: climb to the first element with a window handle, then its root window (GA_ROOT). $null when unknown.
-const ROOT_OF = '$mmrootof = { param($e) try { $mmrw = [System.Windows.Automation.TreeWalker]::RawViewWalker; for ($mmri = 0; $mmri -le 60 -and $e -ne $null; $mmri++) { $mmrh = $e.Current.NativeWindowHandle; if ($mmrh -ne 0) { $mmrr = ([MMIn]::GetAncestor([IntPtr]$mmrh, 2)).ToInt64(); if ($mmrr -eq 0) { return $null }; return [string]$mmrr }; $e = $mmrw.GetParent($e) }; return $null } catch { return $null } }';
+const ROOT_OF = '$mmrootof = { param($e) try { $mmrw = [System.Windows.Automation.TreeWalker]::RawViewWalker; for ($mmri = 0; $mmri -le 250 -and $e -ne $null; $mmri++) { $mmrh = $e.Current.NativeWindowHandle; if ($mmrh -ne 0) { $mmrr = ([MMIn]::GetAncestor([IntPtr]$mmrh, 2)).ToInt64(); if ($mmrr -eq 0) { return $null }; return [string]$mmrr }; $e = $mmrw.GetParent($e) }; return $null } catch { return $null } }';
 
 // Loads UI Automation and registers its client-side providers, before the first use of AutomationElement. Windows PowerShell never loads them by itself (the
 // lazy load throws once and is not retried), so ordinary Win32 and Forms controls would show as Pane. The first registration call throws there and the second
