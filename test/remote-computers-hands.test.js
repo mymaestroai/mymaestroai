@@ -1783,3 +1783,201 @@ test('typing: when the program moves on to the next field, nothing is confirmed 
   assert.strictEqual(r.status, 'unverified', t.text(done));
   assert.strictEqual(t.runs().length, 1);
 });
+
+// ── fields without a name, finding a control again by id, and replacing a field with click, ctrl+a, type ──
+const TRUE_WHOLE = '[MMIn]::TypeInto($mmt, [IntPtr]$mmth, $true)', FALSE_WHOLE = '[MMIn]::TypeInto($mmt, [IntPtr]$mmth, $false)';
+const BLANK = { n: '', t: 'Edit', x: 240, y: 240, w: 480, h: 48, cx: 150, cy: 112, rid: '7.1', wh: '1001' };
+const ok = (t, x) => assert.notStrictEqual(x.isError, true, t.text(x));
+
+test('unnamed text field: clicked by its number and typed into at once; the action and the answer say so', async () => {
+  const t = setup({ els: [BLANK] });
+  let click, typed;
+  t.script = async (call) => {
+    t.screen.focus = F('', '7.1', '');
+    await call('hands_elements');
+    click = await call('hands_click', { index: 1 });
+    t.screen.onSend = () => { t.screen.focus = F('Ada', '7.1', 'Ada'); t.screen.onSend = null; };
+    typed = await call('hands_type', { text: 'Ada' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do({ goal: 'Type "Ada".' });
+  assert.strictEqual(t.text(click), 'Clicked an unnamed text field (number 1).');
+  assert.strictEqual(t.text(typed), 'Typed 3 characters. Typed text confirmed.');
+  assert.strictEqual(r.actions[1], '2. click text field number 1 (no name) at 150,112');
+  assert.strictEqual(r.status, 'done');
+});
+
+test('unnamed controls: refused for another button, double, by name, without point, id or window, and every type but Edit', async () => {
+  const cases = [
+    [BLANK, { index: 1, button: 'right' }], [BLANK, { index: 1, button: 'middle' }], [BLANK, { index: 1, double: true }], [BLANK, { element: 'Edit ""' }],
+    [{ ...BLANK, cx: undefined, cy: undefined }, { index: 1 }], [{ ...BLANK, rid: undefined }, { index: 1 }], [{ ...BLANK, wh: undefined }, { index: 1 }],
+    [{ ...BLANK, t: 'Pane' }, { index: 1 }], [{ ...BLANK, t: 'Button' }, { index: 1 }], [{ ...BLANK, t: 'Document' }, { index: 1 }],
+  ];
+  for (const [el, args] of cases) {
+    const t = setup({ els: [el] });
+    let no;
+    t.script = async (call) => { await call('hands_elements'); no = await call('hands_click', args); await call('hands_done', { status: 'stuck', summary: 'no' }); };
+    await t.do();
+    assert.strictEqual(no.isError, true, JSON.stringify([el, args]));
+    assert.strictEqual(t.text(no), H.NO_SAFE_POINT);
+    assert.strictEqual(t.runs().length, 0);
+  }
+  assert.deepStrictEqual([H.isUnnamedField({ type: 'Edit', name: ' ' }), H.isUnnamedField({ type: 'Edit', name: 'a' }), H.isUnnamedField({ type: 'Pane', name: '' })], [true, false, false]);
+});
+
+// A Save dialog: the field's label and the box around it have its name and no point of their own.
+const dialog = (name) => [
+  { n: 'File name:', t: 'Text', x: 100, y: 500, w: 100, h: 40 },
+  { n: 'File name:', t: 'ComboBox', x: 240, y: 500, w: 500, h: 40 },
+  { n: name, t: 'Edit', v: 'old.txt', x: 240, y: 500, w: 480, h: 40, cx: 150, cy: 216, rid: '7.5', wh: '1001' },
+];
+
+test('save dialog: click by name, ctrl+a, type, confirmed, Enter, with no read in between; the PC types over a full selection', async () => {
+  for (const [name, after] of [['File name:', 'File name:'], ['old.txt', 'new.txt']]) {
+    for (const way of ['type', 'batch', 'batch with ctrl+a']) {
+      const t = setup({ els: dialog(name) });
+      let typed, enter, line;
+      t.script = async (call) => {
+        t.screen.focus = F('old.txt', '7.5', name);
+        await call('hands_elements');
+        ok(t, await call('hands_click', { element: name }));
+        if (way !== 'batch with ctrl+a') ok(t, await call('hands_key', { keys: 'ctrl+a' }));
+        t.screen.onSend = (cmds) => { line = cmds; t.screen.els = dialog(after); t.screen.focus = F('new.txt', '7.5', after); t.screen.onSend = null; };
+        typed = way === 'type' ? await call('hands_type', { text: 'new.txt' })
+          : await call('hands_batch', { steps: [...(way === 'batch' ? [] : [{ do: 'key', keys: 'ctrl+a' }]), { do: 'wait', ms: 5 }, { do: 'type', text: 'new.txt' }] });
+        enter = await call('hands_key', { keys: 'enter' });
+        await call('hands_done', { status: 'done', summary: 'ok' });
+      };
+      const r = await t.do({ goal: 'Save as "new.txt".' });
+      ok(t, typed); ok(t, enter);
+      assert.match(t.text(typed), /Typed text confirmed\./, `${name} ${way}`);
+      assert.ok(line.includes(TRUE_WHOLE) && !line.includes(FALSE_WHOLE), `${name} ${way}`);
+      assert.strictEqual(r.status, 'done');
+      assert.strictEqual(r.actions.filter((a) => /^\d+\. elements/.test(a)).length, 1);
+    }
+  }
+});
+
+test('ctrl+a keeps only the known field: focus moved, another window or another id is refused, nothing is typed, the retry too', async () => {
+  const moved = [F('', '9.9', 'City'), { ...F('old'), wh: '2002' }, F('old', '8.4', 'Name')];
+  for (const focus of moved) {
+    const t = setup();
+    const out = [];
+    t.script = async (call) => {
+      t.screen.focus = F('old');
+      await call('hands_elements');
+      await call('hands_click', { element: 'Name' });
+      await call('hands_key', { keys: 'ctrl+a' });
+      t.screen.focus = focus;
+      out.push(await call('hands_type', { text: 'Ada' }));
+      out.push(await call('hands_type', { text: 'Ada' }));
+      out.push(await call('hands_batch', { steps: [{ do: 'type', text: 'Ada' }] }));
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await t.do();
+    refusedAll(t, out);
+    assert.strictEqual(t.runs().length, 2, `only the click and the key: ${JSON.stringify(focus)}`);
+  }
+});
+
+test('ctrl+a: read, ctrl+a, type works in any spelling; after another key, or ctrl+a on an unknown focus, typing needs a read', async () => {
+  const t = setup();
+  let typed;
+  t.script = async (call) => {
+    t.screen.focus = F('old');
+    await call('hands_elements');
+    await call('hands_key', { keys: ' Control + A ' });
+    t.screen.onSend = () => { t.screen.focus = F('Ada'); t.screen.onSend = null; };
+    typed = await call('hands_type', { text: 'Ada' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  await t.do();
+  assert.strictEqual(t.text(typed), 'Typed 3 characters. Typed text confirmed.');
+  assert.ok(String(t.runs()[1].fields.cmds).includes(TRUE_WHOLE));
+  for (const keys of [['tab'], ['tab', 'ctrl+a'], ['ctrl+a', 'tab'], ['ctrl+shift+a']]) {
+    const u = setup();
+    const out = [];
+    u.script = async (call) => {
+      u.screen.focus = F('old');
+      await call('hands_elements');
+      await call('hands_click', { element: 'Name' });
+      for (const k of keys) await call('hands_key', { keys: k });
+      out.push(await call('hands_type', { text: 'Ada' }));
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await u.do();
+    refusedAll(u, out);
+    assert.strictEqual(u.runs().length, 1 + keys.length, keys.join());
+  }
+});
+
+test('replace: after ctrl+a a field that shows the old text and the new is not confirmed; an agent argument cannot ask for it', async () => {
+  for (const way of ['type', 'batch']) {
+    const t = setup();
+    let typed, back, bad;
+    t.script = async (call) => {
+      t.screen.focus = F('old');
+      await call('hands_elements');
+      bad = await call('hands_type', { text: 'new', whole: true });
+      await call('hands_click', { element: 'Name' });
+      await call('hands_key', { keys: 'ctrl+a' });
+      t.screen.onSend = () => { t.screen.focus = F('oldnew'); t.screen.onSend = null; };
+      typed = way === 'type' ? await call('hands_type', { text: 'new' }) : await call('hands_batch', { steps: [{ do: 'type', text: 'new' }] });
+      back = await call('hands_elements');
+      await call('hands_done', { status: 'unverified', summary: 'no' });
+    };
+    await t.do();
+    assert.match(t.text(bad), /^whole is not an argument of hands_type/);
+    assert.doesNotMatch(t.text(typed), /confirmed/);
+    assert.match(t.text(back), /The field shows "oldnew" instead of "new"/);
+  }
+  const focus = { id: '7.1', wh: '1001' };
+  assert.ok(win.typeScript({ text: 'a', focus: { ...focus, whole: true } }).includes(TRUE_WHOLE));
+  assert.ok(win.batchScript({ steps: [{ do: 'type', text: 'a' }], focus: { ...focus, whole: true } }).includes(TRUE_WHOLE));
+  assert.ok(win.typeScript({ text: 'a', focus }).includes(FALSE_WHOLE));
+  for (const whole of ['true', 1, null, {}]) assert.throws(() => win.typeScript({ text: 'a', focus: { ...focus, whole } }), win.WindowsError, String(whole));
+});
+
+test('stale list: a control is found again by id and window; a renamed button is not; an unnamed field that is gone is refused', async () => {
+  const run = async (before, after, args) => {
+    const t = setup({ els: [before] });
+    let click;
+    t.script = async (call) => {
+      await call('hands_elements');
+      await call('hands_key', { keys: 'tab' });
+      t.screen.els = after;
+      click = await call('hands_click', args);
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    const r = await t.do();
+    return { t, r, click };
+  };
+  const named = { ...BLANK, n: 'first' }, moved = { cx: 200, cy: 130, x: 390, y: 290 };
+  for (const [before, now, args] of [[named, { ...named, n: 'second', ...moved }, { element: 'first' }], [BLANK, { ...BLANK, ...moved }, { index: 1 }]]) {
+    const got = await run(before, [now], args);
+    ok(got.t, got.click);
+    assert.match(got.r.actions[2], / at 200,130$/);
+  }
+  const save = { n: 'Save', t: 'Button', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235, rid: '3.1', wh: '1001' };
+  const renamed = await run(save, [{ ...save, n: 'Delete' }], { element: 'Save' });
+  assert.strictEqual(renamed.click.isError, true);
+  assert.match(renamed.t.text(renamed.click), /"Save" is no longer there/);
+  assert.strictEqual(renamed.t.runs().length, 1);
+  for (const after of [[], [{ ...BLANK, rid: '7.2' }], [{ ...BLANK, wh: '2002' }], [{ ...BLANK, t: 'Pane' }]]) {
+    const got = await run(BLANK, after.length ? after : [save], { index: 1 });
+    assert.strictEqual(got.click.isError, true);
+    assert.strictEqual(got.t.text(got.click), 'That text field is no longer there after the last action. Use hands_elements.');
+    assert.strictEqual(got.t.runs().length, 1);
+  }
+});
+
+test('findByName: a label of type Text does not compete with its field; two fields stay ambiguous; the prompt tells how to replace', () => {
+  const el = (n, type, cx = 10) => ({ n, type, name: 'File name:', cx, cy: 10 });
+  assert.strictEqual(H.findByName([el(1, 'Text'), el(2, 'Edit')], 'File name:').el.n, 2);
+  assert.strictEqual(H.findByName([el(1, 'Text'), el(2, 'Edit')], '"File name:"').el.n, 2);
+  assert.match(H.findByName([el(1, 'Text'), el(2, 'Edit'), el(3, 'ComboBox')], 'File name:').error, /^3 controls are named/);
+  assert.match(H.findByName([el(1, 'Edit'), el(2, 'Edit')], 'File name:').error, /^2 controls are named/);
+  assert.match(H.findByName([el(1, 'Text'), el(2, 'Text')], 'File name:').error, /^2 controls are named/);
+  assert.match(H.SYSTEM_PROMPT, /a text field \(Edit\) without a name, by its number/);
+  assert.match(H.SYSTEM_PROMPT, /click it, press hands_key ctrl\+a, then type the full value; no read is needed in between/);
+});

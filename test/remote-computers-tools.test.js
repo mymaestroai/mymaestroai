@@ -2619,7 +2619,7 @@ test('windows: the focus guard of typeScript is the last thing before the typing
   assert.doesNotMatch(plain, /FocusedElement|mmrootof/);
   assert.strictEqual(win.typeScript({ text: 'ab', focus: null }), plain);
   const s = win.plainLine(win.typeScript({ text: 'ab', focus: { id: '42.-7.1', wh: '65552' } }));
-  assert.ok(s.includes(`$mmt = 'ab'; Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; ${win.ROOT_OF}; $mmsame = { param($mmh) try {`));
+  assert.ok(s.includes(`$mmt = 'ab'; ${win.UIA_LOAD}; ${win.ROOT_OF}; $mmsame = { param($mmh) try {`));
   assert.ok(s.includes("$mmfi -cne '42.-7.1'") && s.includes("([string](& $mmrootof $mmc)) -cne '65552'"));
   assert.ok(s.includes(`$mmh.e = $mmc; return $true } catch { return $false } }; $mmfh = @{}; $mmfk = & $mmsame $mmfh; $mmfe = $mmfh.e; if (-not $mmfk) { throw ('${win.TYPE_FOCUS.slice(0, 20)}' + '${win.TYPE_FOCUS.slice(20)}') }; if ($mmfe.Current.IsPassword)`), 'the guard is right before the delivery, and fails closed');
   assert.doesNotMatch(s.slice(s.indexOf('$mmsame = ')), /TypeText/);

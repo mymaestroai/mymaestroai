@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **The fast helper on remote computers can fill in ordinary Windows text boxes, such as the file name in a Save window.** Windows did not describe its own standard buttons and text boxes to your Maestro, so the helper saw boxes without a name or text and refused to type. It now sees them properly, can click a text box that has no name, and can replace what a box holds. Lists of a window's controls also show the right kind and name for more buttons and boxes.
+
 - **The fast helper on remote computers cannot type into the wrong field when the focus jumps.** Its text now goes straight into the field it checked, even if a window pops up or a form moves on to the next field by itself. Where a field only accepts key presses, the helper stops and says so, and your agent can type there itself.
 
 - **Your agents can show you the screen of another computer in chat.** When an agent takes a picture of one of your other computers, it can now also save it in its own Files folder and show it to you in its reply. Agents that work in a box could not do this before. Agents that belong to a family member, or that share a team folder, cannot save pictures this way.

@@ -16,6 +16,7 @@ const MAX_DEPTH = 8, MAX_LIMIT = 400, MAX_FILTER = 80, MAX_TEXT = 120, MAX_FOCUS
 const OK = 'MMUIAOK';
 const BEHIND = 'This window is behind another one: bring it to the front (click its taskbar button or use alt+tab), then read it again before clicking.';
 const ZORDER_NOTE = 'Windows did not name a window in front; this is the top window on the main screen, so no click points are given for it.';
+const NO_PROVIDERS = 'Windows did not load its descriptions of ordinary controls for this read: buttons and text boxes may show as Pane without a name or value. Read the window again.';
 const WALK_MS = 9000;   // the walk stops by itself after this long: a window that answers slowly cannot hold the computer
 
 // The Windows calls the control tree needs: the window in front, the taskbar's window and the z-order walk (the fallback when Windows names no window in front).
@@ -123,7 +124,7 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
   return win.plainLine([
     ...win.head, "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
     win.here(win.INPUT_CS), win.here(UIA_CS), win.AWARE, win.LOAD_FORMS, ...(pcheck ? [pcheck] : []),
-    'Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes',
+    win.UIA_LOAD, "if ($mmprov) { Write-Output 'MMUIAPROV 1' } else { Write-Output 'MMUIAPROV 0' }",
     `$mmdepth = ${depth}`, `$mmlimit = ${limit}`, `$mmtray = ${taskbar ? '$true' : '$false'}`, `$mmfilter = ${data === "''" ? "''" : `(${data})`}`, ...mapping, `$mmids = ${exact ? '$true' : '$false'}`,
     ...(exact ? BODY.map((l) => (l === PICK ? PICK_EXACT : l)) : BODY),
   ].join('; '));
@@ -134,13 +135,14 @@ function uiaScript({ depth = 4, limit = 150, window: filter, taskbar = false, ex
 // cx, cy (the point the PC chose and hit-tested, shot pixels) are kept only as whole numbers (inside the shot when `shot` is given); formatElements checks them again.
 function parseUia(stdout, shot) {
   const s = String(stdout == null ? '' : stdout).replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, '');
-  const out = { screen: null, windows: [], more: false, ok: false, fg: null, focus: null };
+  const out = { screen: null, windows: [], more: false, ok: false, fg: null, focus: null, providers: null };
   const str = (v) => (typeof v === 'string' ? v : '');
   const windowId = (v) => (typeof v === 'string' && win.FOCUS_WH.test(v) && v !== '0' ? v : null);
   for (const raw of s.split(/\r?\n/)) {
     const l = raw.replace(/^PS [^>]*> ?/, '');
     if (l === OK) { out.ok = true; continue; }
     if (l === 'MMUIAMORE') { out.more = true; continue; }
+    if (l === 'MMUIAPROV 1' || l === 'MMUIAPROV 0') { out.providers = l.endsWith('1'); continue; }
     if (l === 'MMUIAFG fg' || l === 'MMUIAFG zorder' || l === 'MMUIAFG none') { out.fg = l.slice(8); continue; }
     if (l.startsWith('MMUIAFOCUS ')) {   // the control with the keyboard focus: its full text (v) is what the hands helper checks typed text against
       try {
@@ -217,6 +219,7 @@ function formatElements(parsed, shot, clean) {
   const q = (s) => clean(s, MAX_TEXT).replace(/"/g, '\\"');
   const lines = [], owner = [];   // owner[i]: the control of line i (or null)
   const add = (l, el) => { lines.push(l); owner.push(el || null); };
+  if (parsed.providers === false) add(NO_PROVIDERS);
   if (parsed.fg === 'zorder') add(ZORDER_NOTE);
   let n = 0, dropped = 0;
   for (const w of parsed.windows) {
@@ -249,4 +252,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n, list: owner.slice(0, shown).filter(Boolean) };
 }
 
-module.exports = { ZORDER_NOTE, uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { ZORDER_NOTE, NO_PROVIDERS, uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };

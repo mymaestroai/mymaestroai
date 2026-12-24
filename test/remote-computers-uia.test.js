@@ -653,3 +653,28 @@ test('uia parse and format: rid and wh are kept only when valid, are on the list
   assert.doesNotMatch(r.text, /987654|777333|rid|wh/);
   assert.deepStrictEqual([r.list[0].rid, r.list[0].wh], ['987654.321', '777333']);
 });
+
+test('uia script and focus guard: the client-side providers are registered before the first AutomationElement use, two tries, a failure is swallowed', () => {
+  const FIRST = '[System.Windows.Automation.AutomationElement]';
+  assert.doesNotMatch(win.UIA_LOAD, /[\r\n]/);
+  assert.match(win.UIA_LOAD, /^Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; \$mmprov = \$false; try \{ Add-Type -AssemblyName UIAutomationClientsideProviders; for \(\$mmpt = 0; \$mmpt -lt 2 -and -not \$mmprov; \$mmpt\+\+\) \{ try \{ .*RegisterClientSideProviders\(.*ClientSideProviderDescriptionTable\); \$mmprov = \$true \} catch \{ \$mmprov = \$false \} \} \} catch \{ \$mmprov = \$false \}$/);
+  const focus = { id: '7.1', wh: '1001' };
+  for (const s of [uia.uiaScript({}), uia.uiaScript({ exact: true }), win.typeScript({ text: 'ab', focus }), win.batchScript({ steps: [{ do: 'type', text: 'ab' }], focus })]) {
+    assert.ok(s.includes(win.UIA_LOAD));
+    assert.ok(s.indexOf(win.UIA_LOAD) < s.indexOf(FIRST) && s.indexOf(FIRST) > 0, 'before the first use');
+    for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
+  }
+  assert.ok(uia.uiaScript({}).includes(`${win.UIA_LOAD}; if ($mmprov) { Write-Output 'MMUIAPROV 1' } else { Write-Output 'MMUIAPROV 0' }; `));
+});
+
+test('uia parse and format: MMUIAPROV is read only as its own line; only a failed registration adds the note, once, at the top', () => {
+  const shot = { width: 1600, height: 900, screenWidth: 1600, screenHeight: 900 };
+  const out = (line) => uia.parseUia(`MMUIAS 1600 900\r\n${line}MMUIAFG zorder\r\nMMUIAW {"t":"A","a":true}\r\nMMUIAW {"t":"B","a":true}\r\nMMUIAOK\r\n`, shot);
+  const NOTE = 'Windows did not load its descriptions of ordinary controls for this read: buttons and text boxes may show as Pane without a name or value. Read the window again.';
+  for (const [line, want] of [['MMUIAPROV 1\r\n', true], ['MMUIAPROV 0\r\n', false], ['PS C:\\> MMUIAPROV 0\r\n', false], ['', null], ['MMUIAPROV 2\r\n', null], ['x MMUIAPROV 0\r\n', null]]) {
+    const p = out(line), text = uia.formatElements(p, shot, (s) => String(s)).text;
+    assert.strictEqual(p.providers, want, line);
+    assert.strictEqual(text.split(NOTE).length - 1, want === false ? 1 : 0, line);
+    if (want === false) assert.ok(text.startsWith(`${NOTE}\n`));
+  }
+});
