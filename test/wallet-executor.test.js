@@ -41,7 +41,7 @@ function rig({ debt = 180, aWeth = 0.136, hf = 1.74, paused = false, pausedMeme 
       return { ok: true, status: 200, json: async () => url.includes('/prices') ? { priceRoute: { srcAmount: viem.parseEther(state.quoteEth).toString() } } : { to: AUGUSTUS, data: '0xbeef' } }; },
     clients: () => ({ public: pub }), net: () => ({ key: 'base' }), now: () => state.now, sleep: async (ms) => { state.svcSleeps.push(ms); },
     // the real allowance wait, retry and text
-    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate,
+    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate, waitMeta: WalletService.prototype.waitMeta,
     isPaused: (w) => paused || (w === 'meme' && pausedMeme),
     walletAddress: (name) => { if (name === 'bot') return WALLET; if (name === 'meme') return MEME; throw new Error(`No wallet named "${name}".`); },
     audit: (agent, action, params, result) => state.audit.push({ agent, action, params, result }),

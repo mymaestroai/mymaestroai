@@ -160,21 +160,86 @@ describe('swap: the approval has to show on the node before the simulation', () 
     const r = rig({ simFails: 1 }); const out = await r.svc.swap(SWAP);
     assert.strictEqual(out.ok, true); assert.deepStrictEqual(r.sleeps, [3000]); assert.strictEqual(r.st.sims, 2); assert.deepStrictEqual(r.kinds(), ['approve', 'swap']);
   });
-  it('(8b) three such reverts in a row: nothing sent, revoked, the original error text kept', async () => {
-    const r = rig({ simFails: 3 });
+  it('(8b) six such reverts in a row (every try fails): nothing sent, revoked, the original error text kept', async () => {
+    const r = rig({ simFails: 6 });
     const e = await rejection(r.svc.swap(SWAP));
     assert.match(e.message, /^Simulation failed, so nothing was sent: .*TRANSFER_FROM_FAILED/); assert.ok(e.message.includes('The approval was set back to 0'), e.message);
-    assert.strictEqual(r.st.sims, 3); assert.deepStrictEqual(r.sleeps, [3000, 3000]); assert.deepStrictEqual(r.kinds(), ['approve', 'revoke']);
+    assert.strictEqual(r.st.sims, 6); assert.deepStrictEqual(r.sleeps, repeat(5, 3000)); assert.deepStrictEqual(r.kinds(), ['approve', 'revoke']);
   });
   it('(8c) the first simulation fails with a text that names no allowance, the second passes: one pause of 3000, approve then swap, no revoke', async () => {
     const r = rig({ simFails: 1, simMessage: UNKNOWN }); const out = await r.svc.swap(SWAP);
     assert.strictEqual(out.ok, true); assert.deepStrictEqual(r.sleeps, [3000]); assert.strictEqual(r.st.sims, 2); assert.deepStrictEqual(r.kinds(), ['approve', 'swap']);
   });
-  it('(8d) all three simulations fail with such a text: nothing sent, the approval is set back to 0, the error text is kept, two pauses', async () => {
-    const r = rig({ simFails: 3, simMessage: UNKNOWN });
+  it('(8d) all six simulations fail with such a text: nothing sent, the approval is set back to 0, the error text is kept, five pauses', async () => {
+    const r = rig({ simFails: 6, simMessage: UNKNOWN });
     const e = await rejection(r.svc.swap(SWAP));
     assert.ok(e.message.includes(UNKNOWN), e.message); assert.ok(e.message.includes('The approval was set back to 0'), e.message);
-    assert.strictEqual(r.st.sims, 3); assert.deepStrictEqual(r.sleeps, [3000, 3000]); assert.deepStrictEqual(r.kinds(), ['approve', 'revoke']); assert.strictEqual(r.st.allow, 0n);
+    assert.strictEqual(r.st.sims, 6); assert.deepStrictEqual(r.sleeps, repeat(5, 3000)); assert.deepStrictEqual(r.kinds(), ['approve', 'revoke']); assert.strictEqual(r.st.allow, 0n);
+  });
+  it('(8e) the simulation fails 5 times and passes on the 6th: one swap sent, five pauses of 3000, no revoke', async () => {
+    const r = rig({ simFails: 5 }); const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, true); assert.strictEqual(r.st.sims, 6); assert.deepStrictEqual(r.sleeps, repeat(5, 3000));
+    assert.deepStrictEqual(r.kinds(), ['approve', 'swap']); assert.ok(!out.approvalNote);
+  });
+  it('(8i) the real send asks beforeTry again after signing: a refusal there sends nothing, is not tried again and goes out unchanged', async () => {
+    const r = rig(); let asked = 0; const refusal = new Error('too old');
+    const args = { agent: 'trader', wallet: 'bot', to: NETWORKS.base.tokens.USDC, abi: viem.erc20Abi, functionName: 'approve', args: [ROUTER, RAW], network: 'base', _meta: { step: 'x' } };
+    const e = await rejection(r.svc.sendAfterApproval(args, () => { if (++asked === 2) throw refusal; }));
+    assert.strictEqual(e, refusal); assert.ok(!e.broadcastAttempted); assert.strictEqual(asked, 2); assert.deepStrictEqual(r.sent, []); assert.deepStrictEqual(r.sleeps, []);
+    assert.strictEqual(r.st.allow, 0n);
+    await r.svc.sendAfterApproval(args, () => { asked++; }); assert.strictEqual(asked, 4); assert.strictEqual(r.sent.length, 1);
+  });
+  it('(8f) swap audit rows: every SEND_TX row of step swap (failed tries too) carries allowancePolls and allowanceWaitedMs; the approve and revoke rows have neither key', async () => {
+    const r = rig({ simFails: 6 }); const e = await rejection(r.svc.swap(SWAP));
+    assert.ok(e.message.includes('The approval was set back to 0'), e.message);
+    assert.strictEqual(r.audit().filter(x => x.action === 'SWAP').length, 0);
+    const txs = r.audit().filter(x => x.action === 'SEND_TX' && x.params.step === 'swap');
+    assert.strictEqual(txs.length, 6, JSON.stringify(txs.map(x => [x.action, x.ok])));
+    assert.ok(txs.every(x => x.ok === false)); assert.deepStrictEqual(txs.map(x => x.params.attempt), [1, 2, 3, 4, 5, 6]);
+    assert.ok(txs.every(x => typeof x.params.allowancePolls === 'number' && typeof x.params.allowanceWaitedMs === 'number'), JSON.stringify(txs.map(x => x.params)));
+    for (const step of ['approve', 'revoke approval']) {
+      const xs = r.audit().filter(x => x.action === 'SEND_TX' && x.params.step === step);
+      assert.strictEqual(xs.length, 1, step);
+      assert.ok(!('allowancePolls' in xs[0].params) && !('allowanceWaitedMs' in xs[0].params), JSON.stringify(xs[0].params));
+    }
+  });
+  it('(8g) swap audit rows with an allowance that shows on the 4th read: allowancePolls 4 and allowanceWaitedMs 1500 (the stand-in clock moves with sleep)', async () => {
+    const r = rig({ lag: 3, readCost: 0, sleepAdvances: true }); const out = await r.svc.swap(SWAP);
+    assert.strictEqual(out.ok, true); assert.deepStrictEqual(r.sleeps, repeat(3, 500));
+    const xs = r.audit().filter(x => x.action === 'SEND_TX' && x.params.step === 'swap');
+    assert.ok(xs.length >= 1); assert.ok(xs.every(x => x.params.allowancePolls === 4 && x.params.allowanceWaitedMs === 1500), JSON.stringify(xs.map(x => x.params)));
+  });
+  it('(8h) a swap that needed no approval has neither allowance key', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'war-'));
+    const ks = new Keystore({ file: path.join(dir, 'ks.json'), kdf: { N: 1024, r: 8, p: 1 }, backupDir: path.join(dir, 'bk') }); ks.init(PASS); const w = ks.createWallet('bot');
+    const st = { now: 1_700_000_000_000 };
+    const pub = {
+      getBalance: async () => 10n ** 18n, getGasPrice: async () => 6_000_000n, estimateGas: async () => 150_000n, call: async () => ({ data: '0x' }),
+      readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? RAW : 5_000_000n,
+      waitForTransactionReceipt: async ({ hash }) => ({ status: 'success', gasUsed: 120_000n, transactionHash: hash }),
+    };
+    const bySer = new Map(); let signN = 0;
+    const clientFactory = () => ({ public: pub, walletFor: () => ({
+      prepareTransactionRequest: async req => { const p = { ...req, nonce: 7, chainId: 8453, type: 'eip1559' }; bySer.set(p, req); return p; },
+      signTransaction: async p => { const s = ser(++signN); bySer.set(s, bySer.get(p)); return s; },
+      sendRawTransaction: async ({ serializedTransaction: s }) => viem.keccak256(s) }) });
+    const fetchImpl = async (url, init) => {
+      let body;
+      if (url.includes('/route/build')) {
+        const { routeSummary: rs, slippageTolerance } = JSON.parse(init.body);
+        body = { code: 0, data: { routerAddress: ROUTER, data: swapCalldata(w.address, NATIVE, BigInt(rs.amountIn), BigInt(rs.amountOut) * BigInt(10000 - slippageTolerance) / 10000n), amountOut: '2760000', transactionValue: '0', gasUsd: '0.01' } };
+      } else {
+        const sp = new URL(url).searchParams;
+        body = { code: 0, data: { routerAddress: ROUTER, routeSummary: { tokenIn: sp.get('tokenIn'), amountIn: sp.get('amountIn'), amountOut: '2760000', amountInUsd: 2.76, amountOutUsd: 2.75, gasUsd: '0.01' } } };
+      }
+      return { ok: true, json: async () => body };
+    };
+    const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => st.now, sleep: async () => {} });
+    const out = await svc.swap(SWAP);
+    assert.strictEqual(out.ok, true);
+    const xs = fs.readFileSync(svc.auditFile, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(x => x.action === 'SEND_TX' && x.params.step === 'swap');
+    assert.ok(xs.length >= 1);
+    assert.ok(xs.every(x => !('allowancePolls' in x.params) && !('allowanceWaitedMs' in x.params)), JSON.stringify(xs.map(x => x.params)));
   });
   it('(9) another simulation error is not retried: one simulation, then the revoke', async () => {
     for (const [msg, re] of [['execution reverted: Return amount is not enough', /Return amount is not enough/], ['execution reverted: TransactionExpired: the deadline has passed', /deadline/], ['insufficient funds for gas * price + value: have 5 want 9', /insufficient funds for gas/]]) {
@@ -209,7 +274,7 @@ function depositRig({ lag = 0, approveMode = null, revokeMode = null } = {}) {
     keystore, isPaused: () => false, walletAddress: n => addr(n), audit: () => {},
     net: () => ({ key: 'base', tokens: { USDC } }), now: () => st.now, sleep: async ms => { st.sleeps.push(ms); },
     clients: () => ({ public: { readContract: async () => { st.reads++; if (st.lagLeft > 0) { st.lagLeft--; return st.old; } return st.allow; } } }),
-    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate,
+    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate, waitMeta: WalletService.prototype.waitMeta,
     sendTransaction: async tx => {
       st.sent.push(tx); const txHash = '0x' + String(st.sent.length).padStart(64, 'b');
       if (tx.functionName === 'approve') {
@@ -287,10 +352,10 @@ describe('deposit: the approval has to show on the node before the bridge call',
 
 // ── executor deleverage ──
 const usdc = n => BigInt(Math.round(n * 1e6));
-function executorRig({ lag = 0, slowApprove = 0, bigRequote = false, simFails = 0, simMessage = SIM_AAVE, sleepAdvance = 0, approveMode = null } = {}) {
+function executorRig({ lag = 0, slowApprove = 0, bigRequote = false, simFails = 0, simMessage = SIM_AAVE, sleepAdvance = 0, signTime = 0, approveMode = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'war-wx-'));
   const lagFor = typeof lag === 'function' ? lag : () => lag;
-  const st = { debt: usdc(180), aWeth: viem.parseEther('0.136'), now: 1_700_000_000_000, sent: [], quotes: 0, quoteEth: '0.0075', allow: 0n, old: 0n, lagLeft: 0, approves: 0, reads: 0, sleeps: [], sims: 0, simLeft: simFails };
+  const st = { debt: usdc(180), aWeth: viem.parseEther('0.136'), now: 1_700_000_000_000, sent: [], tries: [], quotes: 0, quoteEth: '0.0075', allow: 0n, old: 0n, lagLeft: 0, approves: 0, reads: 0, sleeps: [], sims: 0, simLeft: simFails };
   const pub = {
     readContract: async ({ address, functionName, args }) => {
       const a = address.toLowerCase();
@@ -312,9 +377,11 @@ function executorRig({ lag = 0, slowApprove = 0, bigRequote = false, simFails = 
     clients: () => ({ public: pub }), net: () => ({ key: 'base' }), now: () => st.now, sleep: async ms => { st.sleeps.push(ms); st.now += sleepAdvance; },
     isPaused: () => false, walletAddress: () => '0x' + '11'.repeat(20), audit: () => {},
     waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate,
-    sendTransaction: async ({ data, _meta }) => {
+    waitMeta: WalletService.prototype.waitMeta,
+    sendTransaction: async ({ data, _meta }, beforeBroadcast = () => {}) => {
       if (_meta.step === 'swapAndRepay') {   // a failed simulation sends nothing: it is counted in st.sims, not listed in st.sent
-        st.sims++; if (st.simLeft > 0) { st.simLeft--; throw new Error(simMessage); }
+        st.sims++; st.tries.push({ now: st.now, meta: { ..._meta } }); if (st.simLeft > 0) { st.simLeft--; throw new Error(simMessage); }
+        st.now += signTime; await beforeBroadcast();   // as the real one: after simulating and signing
       }
       st.sent.push({ step: _meta.step }); const txHash = '0x' + String(st.sent.length).padStart(64, 'a');
       if (_meta.step.startsWith('approve')) st.now += slowApprove;
@@ -363,12 +430,40 @@ describe('deleverage: the approval has to show on the node before swapAndRepay',
     assert.strictEqual(out.ok, true); assert.strictEqual(r.st.sims, 2); assert.deepStrictEqual(r.st.sleeps, [3000]);
     assert.deepStrictEqual(r.steps(), ['approve', 'swapAndRepay', 'revoke approval']);
   });
-  it('(15b) all three fail: no swapAndRepay was sent, the revoke is sent, the allowance ends at 0', async () => {
-    const r = executorRig({ simFails: 3 });
+  it('(15b) all six tries fail: no swapAndRepay was sent, the revoke is sent, the allowance ends at 0', async () => {
+    const r = executorRig({ simFails: 6 });
     const e = await rejection(r.run());
     assert.ok(e.message.includes('arithmetic underflow or overflow'), e.message);
-    assert.strictEqual(r.st.sims, 3); assert.deepStrictEqual(r.st.sleeps, [3000, 3000]);
+    assert.strictEqual(r.st.sims, 6); assert.deepStrictEqual(r.st.sleeps, repeat(5, 3000));
     assert.deepStrictEqual(r.steps(), ['approve', 'revoke approval']); assert.strictEqual(r.st.allow, 0n);
+  });
+  it('(15d) fails 5 times then passes on the 6th with a clock that moves only by the sleeps (15 s in all, under 30 s): repaid once, then the revoke; its _meta carries the wait', async () => {
+    const r = executorRig({ simFails: 5, lag: 0, slowApprove: 0, sleepAdvance: 3000 });
+    const out = await r.run();
+    assert.strictEqual(out.ok, true); assert.strictEqual(r.st.sims, 6);
+    assert.deepStrictEqual(r.st.sleeps.filter(x => x === 3000), repeat(5, 3000));
+    assert.deepStrictEqual(r.steps(), ['approve', 'swapAndRepay', 'revoke approval']);
+    const ages = r.st.tries.map(t => t.now - 1_700_000_000_000);
+    assert.deepStrictEqual(ages, [0, 3000, 6000, 9000, 12_000, 15_000]);
+    const tryMeta = r.st.tries.map(t => t.meta);
+    assert.ok(tryMeta.every(m => typeof m.allowancePolls === 'number' && typeof m.allowanceWaitedMs === 'number'), JSON.stringify(tryMeta));
+  });
+  it('(15e) the quote is already 20 s old when the first try starts (the clock advances 20 s during the approval) and the simulation always fails', async () => {
+    const r = executorRig({ simFails: Infinity, slowApprove: 20_000, sleepAdvance: 3000 });
+    const e = await rejection(r.run());
+    assert.ok(e.message.includes('quote got too old'), e.message);
+    const ages = r.st.tries.map(t => t.now - 1_700_000_000_000);
+    assert.deepStrictEqual(ages, [20_000, 23_000, 26_000, 29_000], 'no try starts once the quote is over 30 s old');
+    assert.strictEqual(r.st.debt, usdc(180), 'nothing was swapped');
+    assert.deepStrictEqual(r.steps(), ['approve', 'revoke approval']); assert.strictEqual(r.st.allow, 0n);
+  });
+  it('(15f) a try that starts at 29 s and is signed at 31 s is not broadcast: "got too old", revoked; signed at 30 s it is sent', async () => {
+    const r = executorRig({ simFails: 3, slowApprove: 20_000, sleepAdvance: 3000, signTime: 2000 });
+    const e = await rejection(r.run());
+    assert.ok(e.message.includes('quote got too old'), e.message); assert.strictEqual(r.st.sims, 4); assert.strictEqual(r.st.debt, usdc(180));
+    assert.deepStrictEqual(r.steps(), ['approve', 'revoke approval']); assert.strictEqual(r.st.allow, 0n);
+    const ok = executorRig({ simFails: 3, slowApprove: 20_000, sleepAdvance: 3000, signTime: 1000 }); await ok.run();
+    assert.deepStrictEqual(ok.steps(), ['approve', 'swapAndRepay', 'revoke approval']);
   });
   it('(15c) the quote passes the age limit during the retry pause: 409 "got too old", no repayment sent, revoked', async () => {
     const r = executorRig({ simFails: 3, sleepAdvance: 31_000 });

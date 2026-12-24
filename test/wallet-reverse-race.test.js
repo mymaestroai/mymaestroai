@@ -122,7 +122,7 @@ describe('reverse race: swap after this wallet\'s own transaction', () => {
 
   // Before: the retry read the old approval as enough, no approval, and the swap was mined as reverted.
   it('(2) a swap whose simulation fails for good is revoked; the node still shows the old approval; an immediate retry approves and swaps', async () => {
-    const r = rig({ simFails: 3 });
+    const r = rig({ simFails: 6 });
     const e = await rejection(r.svc.swap(SWAP));
     assert.ok(e.message.includes('The approval was set back to 0'), e.message); assert.deepStrictEqual(r.kinds(), ['approve', 'revoke']); assert.strictEqual(r.st.allow, 0n);
     r.st.view = RAW;
@@ -405,7 +405,7 @@ function depositRig() {
     keystore, isPaused: () => false, walletAddress: n => addr(n), audit: () => {}, _allowanceTouched: new Map(),
     net: () => ({ key: 'base', tokens: { USDC } }), now: () => st.now, sleep: async ms => { st.sleeps.push(ms); },
     clients: () => ({ public: { readContract: async () => { if (st.lagLeft > 0) { st.lagLeft--; return st.old; } return st.allow; } } }),
-    waitForAllowance: P.waitForAllowance, sendAfterApproval: P.sendAfterApproval, allowanceLate: P.allowanceLate,
+    waitForAllowance: P.waitForAllowance, sendAfterApproval: P.sendAfterApproval, allowanceLate: P.allowanceLate, waitMeta: P.waitMeta,
     allowanceInDoubt: P.allowanceInDoubt, _touchKeys: P._touchKeys, _touchAllowances: P._touchAllowances, _settleAllowances: P._settleAllowances,
     sendTransaction: async tx => {
       st.sent.push(tx); const txHash = '0x' + String(st.sent.length).padStart(64, 'b'), nonce = st.sent.length;
