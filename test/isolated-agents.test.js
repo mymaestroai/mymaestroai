@@ -35,7 +35,7 @@ test('getWorkspaceTools: none of the denied tools for an isolated agent, offered
   for (const n of ISOLATED_DENIED_TOOLS) assert.ok(!iso.includes(n), `${n} must not be offered to an isolated agent`);
   assert.ok(iso.includes('recall'), 'its own tools stay');
   const plain = getWorkspaceTools('plain-one', fakeRes()).map(t => t.name);
-  for (const n of ['consult_agent', 'list_agents', 'read_shared_memory', 'write_shared_memory', 'search_shared_memory']) assert.ok(plain.includes(n), `${n} offered to a normal agent`);
+  for (const n of ['consult_agent', 'list_agents', 'read_shared_memory', 'write_shared_memory', 'search_shared_memory', 'figure_lookup', 'figure_record']) assert.ok(plain.includes(n), `${n} offered to a normal agent`);
 });
 
 test('buildAllTools (the gateway loop): no denied names, no connectors or skill tools; a denied call returns the refusal', async () => {
@@ -51,7 +51,7 @@ test('buildAllTools (the gateway loop): no denied names, no connectors or skill 
   }
   const plain = await buildAllTools('plain-one', fakeRes());
   const pnames = plain.openaiTools.map(t => t.function.name);
-  for (const n of ['consult_agent', 'list_agents', 'read_shared_memory']) assert.ok(pnames.includes(n), `${n} offered to a normal agent`);
+  for (const n of ['consult_agent', 'list_agents', 'read_shared_memory', 'figure_lookup', 'figure_record']) assert.ok(pnames.includes(n), `${n} offered to a normal agent`);
   assert.notStrictEqual(await plain.handlers.get('list_agents')({}).catch(() => 'x'), ISOLATED_REFUSAL);
 });
 
@@ -63,7 +63,7 @@ test('buildHubMcpServer (Claude and Codex clients): no denied tool names, short 
   assert.ok(!/consult_agent|create_agent|list_agents|shared/.test(iso.instructions), iso.instructions);
   const plain = await buildHubMcpServer('plain-one', fakeRes(), fakeSdk, {});
   const pnames = plain.tools.map(t => t.name);
-  for (const n of ['consult_agent', 'list_agents', 'read_shared_memory', 'create_agent']) assert.ok(pnames.includes(n), `${n} offered to a normal agent`);
+  for (const n of ['consult_agent', 'list_agents', 'read_shared_memory', 'create_agent', 'figure_lookup', 'figure_record']) assert.ok(pnames.includes(n), `${n} offered to a normal agent`);
   assert.ok(isDeniedTool('mcp__agent-hub__consult_agent'));
 });
 
@@ -164,4 +164,108 @@ test('WebFetch: an isolated agent gets the same private-address rule as any agen
 test('the messaging channel tools are never offered to an agent kept to itself', () => {
   const iso = require('../lib/isolation');
   for (const t of ['comms_channels', 'comms_send']) { assert.ok(iso.ISOLATED_DENIED_TOOLS.includes(t), t); assert.ok(iso.isDeniedTool('mcp__agent-hub__' + t), t); }
+});
+
+// ── Verified figures (figure_lookup / figure_record) ─────────────────────────
+test('figures: an agent kept to itself neither reads nor writes the shared table; a normal agent does both', async () => {
+  const agentsLib = L('agents');
+  const vf = L('verified-figures');
+  const temporalWorkers = L('temporal-workers');
+
+  // The table lives in a temporary folder; the page reader can only throw, so no request can leave.
+  const dir = fs.mkdtempSync(path.join(ISO.data, 'figures-'));
+  const file = path.join(dir, 'verified-figures.json');
+  process.env.VERIFIED_FIGURES_FILE = file;
+  const agentsFile = path.join(ISO.data, 'agents.json');
+  const readAgents = () => JSON.parse(fs.readFileSync(agentsFile, 'utf8'));
+  const setIsoFlag = (on) => {
+    const list = readAgents();
+    for (const a of list) if (a.name === 'iso-one') { if (on) a.isolated = true; else delete a.isolated; }
+    fs.writeFileSync(agentsFile, JSON.stringify(list, null, 2));
+    agentsLib.getAgentsSync(true);   // reload: the ~10 s cache must not hold the old record
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const args = { key: 'test-limit', value: 100, unit: 'USD', year: '2026', jurisdiction: 'federal', source: 'https://www.irs.gov/x', checkedOn: today };
+
+  vf.setFetchPageForTest(async () => { throw new Error('no page in tests'); });
+  try {
+    // The normal agent is admin-side (no owner): the tools are offered only to one.
+    const rec = agentsLib.getAgentsSync(true).find(a => a.name === 'plain-one');
+    assert.ok(rec && !rec.owner, 'plain-one is admin-side (no owner)');
+
+    // 1. A normal agent records through its real figure_record handler and reads the figure back with figure_lookup.
+    const plainTools = await buildAllTools('plain-one', fakeRes());
+    const plainRec = plainTools.openaiTools.map(t => t.function.name).includes('figure_record')
+      ? plainTools.handlers.get('figure_record') : null;
+    const plainLook = plainTools.openaiTools.map(t => t.function.name).includes('figure_lookup')
+      ? plainTools.handlers.get('figure_lookup') : null;
+    assert.ok(plainRec && plainLook, 'both figure tools are offered to the normal agent');
+    const added = String(await plainRec(args));
+    assert.ok(added.startsWith('Added test-limit | 2026 | federal: 100 USD.'), added);
+    const back = String(await plainLook({ key: 'test-limit' }));
+    assert.ok(back.includes('test-limit'), back);
+    assert.ok(fs.existsSync(file), 'the figure was written to the shared table');
+
+    // 2. The isolated agent: in buildAllTools the denied handlers answer with ISOLATED_REFUSAL for both names,
+    // the answers do not contain 'test-limit', and the file's bytes are unchanged.
+    const bytesBefore = fs.readFileSync(file);
+    const isoTools = await buildAllTools('iso-one', fakeRes());
+    const isoNames = isoTools.openaiTools.map(t => t.function.name);
+    assert.ok(!isoNames.includes('figure_lookup') && !isoNames.includes('figure_record'), 'not offered to an agent kept to itself');
+    for (const n of ['figure_lookup', 'figure_record']) {
+      const answer = await isoTools.handlers.get(n)(args);
+      assert.ok(String(answer).includes(ISOLATED_REFUSAL), `${n}: ${answer}`);
+      assert.ok(!String(answer).includes('test-limit'), `${n} leaked the shared table`);
+    }
+    assert.deepStrictEqual(fs.readFileSync(file), bytesBefore, 'the table was not touched');
+
+    // 3. Switch the flag off (as a record change would: write agents.json, reload): both tools are offered and work.
+    setIsoFlag(false);
+    const off = await buildAllTools('iso-one', fakeRes());
+    const offNames = off.openaiTools.map(t => t.function.name);
+    assert.ok(offNames.includes('figure_lookup') && offNames.includes('figure_record'), 'offered again once the switch is off');
+    assert.ok(String(await off.handlers.get('figure_lookup')({ key: 'test-limit' })).includes('test-limit'), 'the normal agent reads the figure');
+
+    // 4. Switch it back on; a figure_record handler taken BEFORE the switch still refuses and writes nothing.
+    const beforeSwitch = (await buildAllTools('iso-one', fakeRes())).handlers.get('figure_record');   // taken while the switch is OFF
+    setIsoFlag(true);
+    const late = String(await beforeSwitch({ ...args, key: 'other', value: 200 }));
+    assert.ok(late.includes(ISOLATED_REFUSAL), late);
+    assert.ok(!late.includes('Added'), 'the handler built before the switch refuses now');
+    assert.deepStrictEqual(fs.readFileSync(file), bytesBefore, 'the switch-on call wrote nothing');
+
+    // 4b. The switch is turned on while the page is being read: nothing is written, whether the page then arrives or fails.
+    for (const outcome of ['arrives', 'fails']) {
+      setIsoFlag(false);
+      const handler = (await buildAllTools('iso-one', fakeRes())).handlers.get('figure_record');
+      let release, asked;
+      const started = new Promise((r) => { asked = r; });
+      vf.setFetchPageForTest(() => { asked(); return new Promise((res, rej) => { release = () => (outcome === 'arrives'
+        ? res({ markdown: 'The yearly limit is $200 for everyone.', finalUrl: args.source, via: 'fetch' }) : rej(new Error('HTTP 503'))); }); });
+      const pending = handler({ ...args, key: 'late-' + outcome, value: 200, quote: 'The yearly limit is $200' });
+      await started; setIsoFlag(true); release();
+      const answer = String(await pending);
+      assert.ok(answer.includes(ISOLATED_REFUSAL), `${outcome}: ${answer}`);
+      assert.deepStrictEqual(fs.readFileSync(file), bytesBefore, `${outcome}: nothing written`);
+    }
+    vf.setFetchPageForTest(async () => { throw new Error('no page in tests'); });
+
+    // 5. A temporary worker of the isolated agent counts as its parent: same refusal and no writes.
+    const worker = temporalWorkers.createVirtual({ parent: 'iso-one', model: 'claude-sdk/claude-sonnet-5-5' });
+    try {
+      const w = await buildAllTools(worker.id, fakeRes());
+      const wNames = w.openaiTools.map(t => t.function.name);
+      assert.ok(!wNames.includes('figure_lookup') && !wNames.includes('figure_record'), 'not offered to the worker of an agent kept to itself');
+      for (const n of ['figure_lookup', 'figure_record']) {
+        const answer = await w.handlers.get(n)(args);
+        assert.ok(String(answer).includes(ISOLATED_REFUSAL), `${n}: ${answer}`);
+        assert.ok(!String(answer).includes('test-limit'), `${n} leaked the shared table`);
+      }
+      assert.deepStrictEqual(fs.readFileSync(file), bytesBefore, 'the worker wrote nothing');
+    } finally { temporalWorkers.releaseVirtual(worker.id); }
+  } finally {
+    vf.setFetchPageForTest(null);
+    delete process.env.VERIFIED_FIGURES_FILE;
+    setIsoFlag(true);   // leave the agents file as the other tests expect: iso-one isolated
+  }
 });
