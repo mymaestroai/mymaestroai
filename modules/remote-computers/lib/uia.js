@@ -21,6 +21,7 @@ const PAGE_NOTE = 'This window shows a web page. Its fields come first, then its
 const PAGE_MORE = 'There is more on this part of the page than the limit allows.';
 const NO_PROVIDERS = 'Windows did not load its descriptions of ordinary controls for this read: buttons and text boxes may show as Pane without a name or value. Read the window again.';
 const WALK_MS = 9000;   // the walk stops by itself after this long: a window that answers slowly cannot hold the computer
+const PAGE_KEEP = 40;   // of a window's limit, the places a web page leaves for the window's own controls (the address bar, the tabs); at most half of the limit
 const PAGE_MS = 4500, PAGE_RETRY_MS = 2000;   // one web page: its share of the walk's time, and how long an empty page is asked again
 
 // The Windows calls the control tree needs: the window in front, the taskbar's window and the z-order walk (the fallback when Windows names no window in front).
@@ -70,7 +71,7 @@ const PICK_EXACT = PICK.slice(0, PICK.indexOf(WALK_FROM)) + EXACT_CHECK + PICK.s
 
 // Web pages (Chrome, Edge and programs built on them): a page's fields lie far deeper than the ordinary walk goes, so the page's Document is walked by itself,
 // filtered and independent of the depth. $mmpage($mmdoc, $mmpf, $mmdone): $mmpf = the window is in front (click points), $mmdone = the ordinary walk already printed
-// the document itself. $mmseen holds the runtime ids already printed. Assignments inside a script block are local, so shared state is only in hashtables; and
+// the document itself. $mmseen holds the runtime ids already printed; $mmwc.n counts every control printed for the window, the page's and its own, against the one limit. Assignments inside a script block are local, so shared state is only in hashtables; and
 // $mmpick reads variables of its caller's scopes, so no local here may have a name it uses. Every call result is assigned: nothing else reaches the output.
 // Two passes (fields first, then buttons and links), each depth first in page order. Document MUST be part of the walker condition: elements that do not match are
 // skipped and their children promoted, and a matching Document is what stops the sibling navigation from climbing out of the page. Nothing of a value is cached;
@@ -93,18 +94,18 @@ const PAGE_PUT = '$mmput = { param($mme, $mmtop) try { $mmc = $mme.Cached; $mmr 
   + "$mmo = [ordered]@{ t = ($mmy.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
   + "if ($mmpf -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
   + "if ($mmids) { if ($mmri) { $mmo['rid'] = $mmri }; if ($mmpw) { $mmo['wh'] = [string]$mmpw } }; "
-  + "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; if (-not $mmtop) { $mmst.n++ } } } } catch { } }";
+  + "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; $mmwc.n++; if (-not $mmtop) { $mmst.n++ } } } } catch { } }";
 const PAGE_WALK = 'foreach ($mmsel in @($mmfc, $mmac)) { '
   + '$mmtw = New-Object System.Windows.Automation.TreeWalker((New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@($mmisdoc, (New-Object System.Windows.Automation.AndCondition(,[System.Windows.Automation.Condition[]]@($mmons, $mmsel))))))); '
   + '$mmsk = New-Object System.Collections.Stack; $mmkid = $null; try { $mmkid = $mmtw.GetFirstChild($mmdc, $mmcr) } catch { $mmkid = $null }; if ($mmkid -ne $null) { $mmsk.Push($mmkid) }; '
-  + 'while ($mmsk.Count -gt 0) { if ($mmst.n -ge $mmlimit -or $mmst.v -ge (5 * $mmlimit + 200) -or $mmclock.ElapsedMilliseconds -ge $mmend) { $mmst.more = $true; break }; '
+  + 'while ($mmsk.Count -gt 0) { if ($mmwc.n -ge ($mmlimit - $mmkeep) -or $mmst.v -ge (5 * $mmlimit + 200) -or $mmclock.ElapsedMilliseconds -ge $mmend) { $mmst.more = $true; break }; '
   + '$mme = $mmsk.Pop(); $mmst.v++; '
   + '$mmnx = $null; try { $mmnx = $mmtw.GetNextSibling($mme, $mmcr) } catch { $mmnx = $null }; if ($mmnx -ne $null) { $mmsk.Push($mmnx) }; '
   + '$mmy = $null; try { $mmy = $mme.Cached.ControlType } catch { $mmy = $null }; '
   + 'if ($mmy -ne $mmcty::Document) { & $mmput $mme $false }; '
   + 'if (@($mmcty::Edit, $mmcty::Spinner, $mmcty::Slider, $mmcty::Hyperlink, $mmcty::Button, $mmcty::CheckBox, $mmcty::RadioButton) -notcontains $mmy) { '
   + '$mmkid = $null; try { $mmkid = $mmtw.GetFirstChild($mme, $mmcr) } catch { $mmkid = $null }; if ($mmkid -ne $null) { $mmsk.Push($mmkid) } } } }';
-const PAGE = '$mmseen = @{}; $mmpage = { param($mmdoc, $mmpf, $mmdone) $mmst = $null; try { '
+const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0 }; $mmkeep = [Math]::Min(${PAGE_KEEP}, [int][Math]::Floor($mmlimit / 2)); ` + '$mmpage = { param($mmdoc, $mmpf, $mmdone) $mmst = $null; try { '
   + "$mmpw = & $mmrootof $mmdoc; $mmdid = (($mmdoc.GetRuntimeId()) -join '.'); if (-not $mmdid -or $mmseen.ContainsKey($mmdid)) { return }; "
   + '$mmae = [System.Windows.Automation.AutomationElement]; '
   + [PAGE_CACHE, PAGE_CONDITIONS, PAGE_PUT].join('; ') + '; '
@@ -115,7 +116,7 @@ const PAGE = '$mmseen = @{}; $mmpage = { param($mmdoc, $mmpf, $mmdone) $mmst = $
   + "Write-Output ('MMUIAPAGE ' + $mmst.n + ' ' + [int]$mmst.more) } catch { if ($mmst -ne $null) { Write-Output ('MMUIAPAGE ' + $mmst.n + ' 1') } } }";   // a page read in part is still marked as a page
 // Before the ordinary walk of a window of such a program: its page documents, at most 3, only those of this window. The handle alternative matches the window
 // itself, which stops the sibling navigation there.
-const PAGE_FIND = "$mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName } catch { $mmcn = '' }; if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try { "
+const PAGE_FIND = "$mmwc.n = 0; $mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName } catch { $mmcn = '' }; if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try { "
   + '$mmae = [System.Windows.Automation.AutomationElement]; '
   + '$mmdw = New-Object System.Windows.Automation.TreeWalker((New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::NativeWindowHandleProperty, [int]$mmroot.Current.NativeWindowHandle)), '
   + '(New-Object System.Windows.Automation.AndCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::ControlTypeProperty, [System.Windows.Automation.ControlType]::Document)), '
@@ -123,7 +124,7 @@ const PAGE_FIND = "$mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName }
   + '$mmow = [string](& $mmrootof $mmroot); $mmdk = $mmdw.GetFirstChild($mmroot); $mmdi = 0; '
   + 'while ($mmdk -ne $null -and $mmdi -lt 3) { if (([string](& $mmrootof $mmdk)) -cne $mmow) { break }; $mmdi++; & $mmpage $mmdk $mmfront $false; $mmdk = $mmdw.GetNextSibling($mmdk) } } catch { } }; ';
 // In the ordinary walk, right after a printed element: a web view inside another program is found here.
-const PAGE_INNER = "if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { & $mmpage $mme $mmfront $true }";
+const PAGE_INNER = "if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { $mmwc.n = $mmn; & $mmpage $mme $mmfront $true; $mmn = $mmwc.n }";
 
 // The fixed part. $mmcut cuts a text to MAX_TEXT characters; the walk is breadth first over the control view.
 const BODY = [
@@ -150,7 +151,7 @@ const BODY = [
   "if ($mmhow -eq 'zorder') { $mmfg = 0 } else { $mmfg = $mmfgh.ToInt64() }",
   PICK,
   PAGE,
-  "foreach ($mmroot in $mmroots) { $mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); " + PAGE_FIND + "$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = 0; "
+  "foreach ($mmroot in $mmroots) { $mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); " + PAGE_FIND + "$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = $mmwc.n; "
     + 'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt ' + WALK_MS + ') { $mmi = $mmq.Dequeue(); $mme = $mmi[0]; $mmd = $mmi[1]; $mmh = $mmi[2]; '
     + 'try { $mmc = $mme.Current; $mmr = $mmc.BoundingRectangle; '
     + "$mmdup = $false; if ($mmseen.Count -gt 0) { try { $mmdup = $mmseen.ContainsKey((($mme.GetRuntimeId()) -join '.')) } catch { $mmdup = $false } }; "

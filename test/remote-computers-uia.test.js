@@ -710,7 +710,7 @@ test('uia script, web page: one constant line with paired brackets and quotes, t
     assert.strictEqual(skeleton(full), skeleton(s), 'no call data in it');
     psBalance(full);
   }
-  assert.match(uia.PAGE, /^\$mmseen = @\{\}; \$mmpage = \{ param\(\$mmdoc, \$mmpf, \$mmdone\) \$mmst = \$null; try \{ .* \} catch \{ if \(\$mmst -ne \$null\) \{ Write-Output \('MMUIAPAGE ' \+ \$mmst\.n \+ ' 1'\) \} \} \}$/);
+  assert.match(uia.PAGE, /^\$mmseen = @\{\}; \$mmwc = @\{ n = 0 \}; \$mmkeep = \[Math\]::Min\(40, \[int\]\[Math\]::Floor\(\$mmlimit \/ 2\)\); \$mmpage = \{ param\(\$mmdoc, \$mmpf, \$mmdone\) \$mmst = \$null; try \{ .* \} catch \{ if \(\$mmst -ne \$null\) \{ Write-Output \('MMUIAPAGE ' \+ \$mmst\.n \+ ' 1'\) \} \} \}$/);
   assert.doesNotMatch(uia.PAGE, /\$(mmsx|mmsy|mmshw|mmshh|mmscw|mmsch|mmclock|mmwalker|mmids|mmlimit) = /i, 'no local hides what $mmpick and the walk read');
 });
 
@@ -740,7 +740,7 @@ test('uia script, web page: a value only of a field or the top document and neve
 
 test('uia script, web page: bounded in printed and visited elements, in time and in the wait for an empty page', () => {
   const p = uia.PAGE;
-  assert.ok(p.includes('if ($mmst.n -ge $mmlimit -or $mmst.v -ge (5 * $mmlimit + 200) -or $mmclock.ElapsedMilliseconds -ge $mmend) { $mmst.more = $true; break }'));
+  assert.ok(p.includes('if ($mmwc.n -ge ($mmlimit - $mmkeep) -or $mmst.v -ge (5 * $mmlimit + 200) -or $mmclock.ElapsedMilliseconds -ge $mmend) { $mmst.more = $true; break }'));
   assert.ok(p.includes('$mmend = [Math]::Min($mmt0 + 4500, 7500)'));
   assert.ok(p.includes('($mmclock.ElapsedMilliseconds - $mmt0) -ge 2000 -or $mmclock.ElapsedMilliseconds -ge $mmend) { break }; [MMIn]::Pause(200)'));
   assert.ok(p.includes('if ($mmpf -and $mmclock.ElapsedMilliseconds -lt 9000) { $mmcp = & $mmpick $mme $mmr'));
@@ -755,18 +755,36 @@ test('uia script, web page: only for a Chrome window class or a Chrome document;
   assert.ok(l.indexOf("StartsWith('Chrome_WidgetWin_')") < l.indexOf('& $mmpage $mmdk $mmfront $false'));
   assert.ok(l.indexOf("Write-Output ('MMUIAW '") < l.indexOf('$mmcn =') && l.indexOf('& $mmpage $mmdk') < l.indexOf('$mmq = New-Object'), 'the page comes first');
   assert.ok(l.includes("PropertyCondition($mmae::FrameworkIdProperty, 'Chrome')") && l.includes('$mmae::IsOffscreenProperty, $false') && l.includes('$mmae::NativeWindowHandleProperty, [int]$mmroot.Current.NativeWindowHandle'));
-  assert.ok(l.includes("if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { & $mmpage $mme $mmfront $true }"));
+  assert.ok(l.includes("if ($mmc.ControlType -eq [System.Windows.Automation.ControlType]::Document -and [string]$mmc.FrameworkId -eq 'Chrome') { $mmwc.n = $mmn; & $mmpage $mme $mmfront $true; $mmn = $mmwc.n }"));
   assert.ok(l.includes('$mmdup = $false; if ($mmseen.Count -gt 0) {') && l.includes('if (-not $mmdup -and -not $mmc.IsOffscreen'));
   // statements of the walk that must still be there, unchanged
   for (const part of [
     "$mmfront = (($mmfg -ne 0) -and ($mmroot.Current.NativeWindowHandle -eq $mmfg)) -or ($mmroot.Current.ClassName -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); ",
-    '$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = 0; ',
+    '$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = $mmwc.n; ',
     'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt 9000) { $mmi = $mmq.Dequeue(); ',
     "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern(",
     "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); $mmn++",
     'if ($mmd -lt $mmdepth) { try { $mmk = $mmwalker.GetFirstChild($mme); ',
     'if ($mmq.Count -gt 0) { $mmmore = $true } }',
   ]) assert.ok(l.includes(part), part);
+});
+
+test('uia script, web page: one limit for the window: every printed control counts, the page leaves room for the window\'s own controls', () => {
+  const s = uia.uiaScript({ exact: true }), l = loop(s), p = uia.PAGE;
+  // every place that prints a control counts it on the window's counter
+  assert.strictEqual(occurs(s, "Write-Output ('MMUIA ' + "), 2, 'the page and the ordinary walk are the only printers');
+  assert.ok(p.includes("Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; $mmwc.n++; if (-not $mmtop) { $mmst.n++ }"), 'the document too');
+  assert.ok(l.indexOf('$mmwc.n = 0; $mmcn') > 0 && l.indexOf('$mmwc.n = 0; $mmcn') < l.indexOf('& $mmpage $mmdk') && l.indexOf('& $mmpage $mmdk') < l.indexOf('$mmn = $mmwc.n; '), 'reset per window, then carried into the ordinary walk');
+  assert.ok(l.includes('$mmn -lt $mmlimit') && l.includes('$mmwc.n = $mmn; & $mmpage $mme $mmfront $true; $mmn = $mmwc.n'));
+  // the same arithmetic: at most `limit` lines for a window, whatever the page holds
+  for (const [limit, page, own] of [[10, 10, 39], [150, 400, 39], [150, 20, 200], [400, 1000, 1000], [11, 3, 3]]) {
+    const keep = Math.min(40, Math.floor(limit / 2));
+    let n = 1, shownPage = 0, shownOwn = 0;   // 1: the document
+    while (shownPage < page && n < limit - keep) { n++; shownPage++; }
+    while (shownOwn < own && n < limit) { n++; shownOwn++; }
+    assert.ok(1 + shownPage + shownOwn <= limit);
+    assert.ok(shownOwn >= Math.min(own, keep), `the window keeps its own controls at limit ${limit}`);
+  }
 });
 
 test('uia parse: MMUIAPAGE is read only as its own line, on the window before it; several add up', () => {
