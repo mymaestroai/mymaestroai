@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {
   MAX_ITEMS, MAX_ITEM, MAX_TEXT,
   parseItems, readAnswers, summary, instructions, similarOpen, similarWarning,
-} = require('/tmp/beacon-dr/lib/hand-off-checks.js');
+} = require('../lib/hand-off-checks.js');
 
 // ---- parseItems ----
 
