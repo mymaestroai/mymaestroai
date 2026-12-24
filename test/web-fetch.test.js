@@ -46,7 +46,7 @@ function rig(o = {}) {
     renderer: o.renderer === undefined ? null : o.renderer,
     isMemberOwned: (a) => !!(a && a.owner === 'member1'),
     blockedPorts: () => new Set(o.blockedPorts || [18080]),
-    log: () => {}, now: () => t,
+    log: () => {}, now: () => t, allowUrl: o.allowUrl,
   });
   return { wf, calls, execCalls, settings, tick: (ms) => { t += ms; } };
 }
@@ -386,4 +386,91 @@ test('a refusal at connect time (fetch failed, reason in cause) never goes to Ji
   const on = rig({ pages, webFetch: { jina: true } });
   await assert.rejects(() => on.wf.fetchPage('https://example.com/rebind'), /fetch failed|refused/);
   assert.ok(!on.calls.some(c => c.url.includes('r.jina.ai')), 'the URL never went to Jina');
+});
+
+// allowUrl: a per-instance veto asked for the first address and every redirect target, before DNS or the request.
+test('allowUrl that throws for the first URL refuses it and nothing is requested', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/ok': ok }, allowUrl: (u) => { if (u.hostname === 'example.com') throw new Error('blocked by policy'); } });
+  await assert.rejects(wf.fetchPage('https://example.com/ok'), /blocked by policy/);
+  assert.strictEqual(calls.length, 0, 'no request was made');
+});
+
+test('allowUrl refuses a redirect to a refused host, and the refused host is never requested', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/go': hop('https://tail.example/x'), 'https://tail.example/x': ok }, allowUrl: (u) => { if (u.hostname === 'tail.example') throw new Error('tail.example is not on the list'); } });
+  await assert.rejects(wf.fetchPage('https://example.com/go'), /redirected to a refused address/);
+  assert.ok(!calls.some(c => c.url.includes('tail.example')), 'the refused host was never requested');
+});
+
+test('allowUrl that allows both hosts of a redirect: the page is returned', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/go': hop('https://docs.github.com/x'), 'https://docs.github.com/x': ok }, allowUrl: () => {} });
+  const r = await wf.fetchPage('https://example.com/go');
+  assert.strictEqual(r.finalUrl, 'https://docs.github.com/x');
+  assert.match(r.markdown, /landed/);
+  assert.strictEqual(calls.length, 2);
+});
+
+test('with allowUrl set, Jina Reader is never used even when enabled', async () => {
+  const pages = { 'https://r.jina.ai/https://example.com/blocked': { body: 'Title: From Jina\n\nMarkdown body', type: 'text/markdown' } };
+  const r = rig({ pages, webFetch: { jina: true }, allowUrl: () => {} });
+  await assert.rejects(r.wf.fetchPage('https://example.com/blocked'), /HTTP 404/);
+  assert.ok(!r.calls.some(c => c.url.includes('r.jina.ai')), 'r.jina.ai is never requested');
+});
+
+test('full: true returns the whole page text; without it the page is truncated at the default maxLength', async () => {
+  const words = Array.from({ length: 20000 }, (_, i) => `word${i}`).join(' ');   // more than the default 20000-character limit
+  const page = `<html><head><title>Big</title></head><body><main><p>${words}</p></main></body></html>`;
+  const { wf } = rig({ pages: { 'https://example.com/big': { body: page } } });
+  const cut = await wf.fetchPage('https://example.com/big');
+  assert.strictEqual(cut.markdown.length, 20000);
+  assert.strictEqual(cut.truncated, true);
+  assert.ok(cut.length > 20000);
+  const whole = await wf.fetchPage('https://example.com/big', { full: true });
+  assert.strictEqual(whole.markdown.length, cut.length);
+  assert.strictEqual(whole.truncated, false);
+  assert.strictEqual(whole.offset, 0);
+  assert.strictEqual(whole.length, cut.length);
+});
+
+test('unreadable is true for an empty HTML page, a binary page and a PDF with no text, and absent for a normal page', async () => {
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(100)]);
+  const { wf } = rig({ pages: {
+    'https://example.com/shell': { body: '<html><head><title>App</title><script>boot()</script></head><body><div id="root"></div></body></html>' },
+    'https://example.com/a.zip': { body: Buffer.alloc(10), type: 'application/zip' },
+    'https://example.com/scan.pdf': { body: pdf, type: 'application/pdf' },
+    'https://example.com/good.txt': { body: 'plain text', type: 'text/plain' },
+  }, exec: async (file) => file === 'pdftotext' ? { stdout: '   ' } : undefined });
+  const shell = await wf.fetchPage('https://example.com/shell');
+  assert.match(shell.markdown, /no readable content extracted/);
+  assert.strictEqual(shell.unreadable, true);
+  const z = await wf.fetchPage('https://example.com/a.zip');
+  assert.match(z.markdown, /binary content/);
+  assert.strictEqual(z.unreadable, true);
+  const scanned = await wf.fetchPage('https://example.com/scan.pdf');
+  assert.strictEqual(scanned.markdown, '(no text in this PDF; it may be scanned)');
+  assert.strictEqual(scanned.unreadable, true);
+  const plain = await wf.fetchPage('https://example.com/good.txt');
+  assert.ok(!('unreadable' in plain), 'the property is absent for a normal page');
+});
+
+test('<sup> keeps its text behind a ^ (24,500<sup>1</sup> is not 24,5001), empty ones give nothing', () => {
+  const page = `<html><head><title>S</title></head><body><main><p>The limit is $24,500<sup>1</sup> and 10<sup>3</sup> cells, H<sub>2</sub>O</p>
+<p>${'filler text that makes the page long enough for the conversion. '.repeat(8)}</p></main></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/s');
+  assert.match(markdown, /\$24,500\^1 and 10\^3 cells/);
+});
+
+test('full: true reads the whole page, not only the densest block, and does not share a cache entry with a normal read', async () => {
+  const page = `<html><head><title>Rules</title></head><body><div class="content">${'long navigation text. '.repeat(30)}</div>
+<div><p>The elective deferral limit is $24,500.</p></div></body></html>`;
+  const { wf, calls } = rig({ pages: { 'https://example.com/rule': { body: page } }, webFetch: { cacheMinutes: 10 } });
+  const normal = await wf.fetchPage('https://example.com/rule');
+  assert.ok(!normal.markdown.includes('deferral limit'));
+  const whole = await wf.fetchPage('https://example.com/rule', { full: true });
+  assert.strictEqual(whole.cached, false);
+  assert.match(whole.markdown, /elective deferral limit is \$24,500/);
+  assert.strictEqual(calls.length, 2);
+  const again = await wf.fetchPage('https://example.com/rule');
+  assert.strictEqual(again.cached, true);
+  assert.ok(!again.markdown.includes('deferral limit'));
+  assert.match(htmlToMarkdown(page, '', { whole: true }).markdown, /deferral limit/);
 });

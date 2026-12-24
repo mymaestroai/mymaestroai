@@ -2912,6 +2912,14 @@ async function handleHttpRequest(req, res) {
       if (pathname === '/api/websearch/config' && req.method === 'POST') {
         // Merge, never replace: an empty key field means "unchanged", null means "clear".
         const b = JSON.parse((await readBody(req)) || '{}');
+        // More official sites (lib/verified-figures): checked before anything is saved, so a refused entry changes nothing.
+        let sites;
+        if (b.officialSites !== undefined) {
+          try {
+            if (!Array.isArray(b.officialSites)) throw new Error('officialSites must be a list of site names');
+            sites = require('./lib/verified-figures').cleanSites(b.officialSites);
+          } catch (e) { return jsonResponse(res, 400, { ok: false, error: e.message }); }
+        }
         const cur = hubSettings.getSetting('webSearch') || {};
         const next = { ...cur, keys: { ...(cur.keys || {}) }, searxng: { ...(cur.searxng || {}) } };
         if (Array.isArray(b.order)) next.order = b.order.filter(x => ws.BACKENDS.includes(String(x)));
@@ -2920,6 +2928,11 @@ async function handleHttpRequest(req, res) {
         if (b.keys && typeof b.keys === 'object') for (const [k, v] of Object.entries(b.keys)) { if (!(k in ws.ENV_KEYS)) continue; if (v === null) delete next.keys[k]; else if (typeof v === 'string' && v.trim()) next.keys[k] = v.trim(); }
         if (b.searxng && typeof b.searxng === 'object' && b.searxng.url !== undefined) next.searxng.url = String(b.searxng.url || '').trim();
         const patch = { webSearch: next };
+        // Saving other web settings must not freeze today's default: when nothing is saved yet, a list that equals the
+        // default is left unsaved.
+        const savedFigures = hubSettings.getSetting('verifiedFigures');
+        const isDefault = JSON.stringify(sites) === JSON.stringify(require('./lib/verified-figures').DEFAULT_SITES);
+        if (sites && ((savedFigures && savedFigures.sites !== undefined) || !isDefault)) patch.verifiedFigures = { ...(savedFigures || {}), sites };
         if (b.fetch && typeof b.fetch === 'object') {
           const f = { ...(hubSettings.getSetting('webFetch') || {}) };
           if (['admin', 'none', 'all'].includes(b.fetch.allowPrivate)) f.allowPrivate = b.fetch.allowPrivate;

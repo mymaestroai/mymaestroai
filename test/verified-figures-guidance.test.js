@@ -13,7 +13,7 @@ const SDK = fs.readFileSync(path.join(ROOT, 'lib', 'sdk-chat.js'), 'utf8');
 const bc = require('../lib/behaviour-changes');
 const MANIFEST = path.join(ROOT, 'templates', 'behaviour-changes.json');
 const ID = 'verified-figures-guidance';
-const LINE = '\n\n## VERIFIED FIGURES\nBefore quoting a yearly limit, rate or threshold, check figure_lookup; when you verify one from an official source, save it with figure_record (link and date).';
+const LINE = '\n\n## VERIFIED FIGURES\nBefore quoting a yearly limit, rate or threshold, check figure_lookup; when you verify one from an official source, save it with figure_record (link and the exact words that show it).';
 
 const temps = [];
 const tempDir = () => { const d = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'vfg-')); temps.push(d); return d; };

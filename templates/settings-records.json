@@ -14800,7 +14800,7 @@
    "what": "Chooses whether agents may open web pages on your home network or on this computer itself (addresses like 192.168.x.x or localhost). The choices are nobody, only the owner's agents, or every agent. Some addresses stay blocked whatever you choose.",
    "when": "Change it only if an agent must read a page on a device at home, such as a printer or a home server. Keep it on nobody otherwise.",
    "risk": "Allowing it lets an agent see pages inside your home network that the internet cannot reach. Allowing every agent includes agents that belong to family members.",
-   "def": "Default: nobody. We recommend leaving it on nobody unless you need it. The screen may show the owner's-agents choice before you have saved anything; saving the web settings then stores that choice.",
+   "def": "Default: nobody. We recommend leaving it on nobody unless you need it.",
    "restart": false,
    "danger": "care",
    "who": "admin",
@@ -14825,7 +14825,7 @@
      "label": "Private addresses"
     }
    ],
-   "facts": "code default is 'none' (the 2026-10-16 review) lib/web-fetch.js:185, so the audit and the dialog label '(default)' on admin are wrong; the header comment lib/web-fetch.js:13 is stale; screen preselects admin when nothing saved app.js:4025 (wfc.allowPrivate || 'admin') so saving the form stores admin; admin means agents not owned by a member lib/web-fetch.js:194-199; cloud-metadata addresses, the hub's own port and local model ports are always refused lib/web-fetch.js:202-207, 70-78; read per fetch, no restart (config() each time) - not traced further."
+   "facts": "code default is 'none' (the 2026-10-16 review) lib/web-fetch.js config(); the page preselects none while nothing is saved (app.js st-wf-private); the header comment lib/web-fetch.js:13 is stale; admin means agents not owned by a member lib/web-fetch.js:194-199; cloud-metadata addresses, the hub's own port and local model ports are always refused lib/web-fetch.js:202-207, 70-78; read per fetch, no restart (config() each time) - not traced further."
   },
   {
    "id": "OPT-0489",
@@ -14897,6 +14897,41 @@
     }
    ],
    "facts": "lib/web-fetch.js:11 off by default because it sends the URL off the machine; lib/web-fetch.js:316, 345 used only after a failure or empty page and never for private or local addresses; settings.webFetch.jina"
+  },
+  {
+   "id": "OPT-1124",
+   "kind": "setting",
+   "name": "More official sites",
+   "labels": [
+    "More official sites"
+   ],
+   "what": "Figures your agents check, such as tax rates and limits, must come from an official page. Government sites always count. This adds other sites that count as official too.",
+   "when": "Add a site when a state tax department or health body you rely on is not on a government address.",
+   "risk": "Your agents will treat pages on a site you add as official. Add only sites you know are run by that body.",
+   "def": "Default: floridarevenue.com (Florida's tax department). We recommend leaving it unless you need another site.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "official sites",
+    "official pages",
+    "verified figures",
+    "figure sources",
+    "trusted sites",
+    "tax department",
+    "floridarevenue.com"
+   ],
+   "scope": "install",
+   "home": "Settings > Tools and connections",
+   "storedAs": "settings.verifiedFigures.sites",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-wf-sites"
+    }
+   ],
+   "facts": "lib/verified-figures.js DEFAULT_SITES and cleanSites; a missing list means the default, an empty list means government sites only; saved with Web search and fetch through POST /api/websearch/config (officialSites); settings.verifiedFigures.sites"
   },
   {
    "id": "OPT-0492",
