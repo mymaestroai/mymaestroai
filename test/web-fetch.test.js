@@ -474,3 +474,118 @@ test('full: true reads the whole page, not only the densest block, and does not 
   assert.ok(!again.markdown.includes('deferral limit'));
   assert.match(htmlToMarkdown(page, '', { whole: true }).markdown, /deferral limit/);
 });
+
+// Side texts (dialogs, small .content blocks) must not stand in for the real content: only blocks with a fair share
+// of the page's running text (links not counted) are picked as main.
+test('the saved eCFR page: the real text wins over the hidden dialog help text', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, 'fixtures', 'web-fetch', 'ecfr-section.html'), 'utf8');
+  const { markdown } = htmlToMarkdown(html, 'https://www.ecfr.gov/current/title-29/section-825.200');
+  assert.ok(markdown.includes('limited to a total of 12 workweeks of leave during any 12-month period'), 'the real text is there');
+  assert.ok(markdown.includes('825.200'), 'the section number is there');
+  assert.ok(!markdown.includes('Navigate by entering citations'), 'the dialog help text is gone');
+  // The markdown starts with 'Table of Contents' or the section text, not the site menu; the real text comes early
+  // (after the page's own 'Table of Contents' utility bar); the site menu itself is gone.
+  const head = markdown.slice(0, 600);
+  assert.ok(head.includes('Table of Contents') || head.includes('825.200'), 'the page opens with the section text, not the menu');
+  assert.ok(markdown.indexOf('limited to a total of 12 workweeks') < 4000, 'the real text comes early');
+  assert.ok(!markdown.includes('Agency-prepared Indexes'), 'the site menu is gone');
+});
+
+// Without a main block, the whole body was used before, so a site menu came first; now the page is stepped into.
+test('no main block: a menu of links is stepped past and the page text is kept', () => {
+  const menu = Array.from({ length: 60 }, (_, i) => `<a href="/p${i}">Menu item number ${i} goes somewhere on the site</a>`).join(' ');
+  const text = 'Word '.repeat(1000);   // 5000 characters of running text
+  const page = `<!doctype html><html><body><div>${menu}</div><div>${text}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/x');
+  assert.ok(!markdown.includes('Menu item'), 'the menu is gone');
+  assert.ok(markdown.includes(text.trim()), 'the page text is there');
+});
+
+test('no main block: a short notice beside the text is kept, the whole body is used', () => {
+  const text = 'Word '.repeat(1000);   // 5000 characters of running text
+  const notice = 'Closed on Friday: the office does not answer that day.';
+  const smallMenu = '<a href="/a">Alpha</a> <a href="/b">Beta</a>';
+  const page = `<!doctype html><html><body><div>${smallMenu}</div><div>${text}</div><div>${notice}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/x');
+  assert.ok(markdown.includes(text.trim()), 'the page text is there');
+  assert.ok(markdown.includes(notice), 'the notice is kept (stepping into the text would have dropped it)');
+});
+
+test('whole: true keeps the menu of the no-main-block page', () => {
+  const menu = Array.from({ length: 60 }, (_, i) => `<a href="/p${i}">Menu item number ${i} goes somewhere on the site</a>`).join(' ');
+  const text = 'Word '.repeat(1000);
+  const page = `<!doctype html><html><body><div>${menu}</div><div>${text}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/x', { whole: true });
+  assert.ok(markdown.includes('Menu item number 0'), 'the menu stays in the whole text');
+  assert.ok(markdown.includes(text.trim()), 'the page text is there');
+});
+
+test('a dialog is stripped: its text never stands in for the real content (role=dialog, <dialog>, aria-modal)', () => {
+  const dialogText = 'Dialog side text that must never be mistaken for the page content, even when it is the only block matching the main selector. '.repeat(3).slice(0, 400);
+  const realParagraph = 'The real text of the page is spread over ordinary divs and is the content the reader came for. ';
+  const realDivs = Array.from({ length: 12 }, () => `<div><p>${realParagraph.repeat(5)}</p></div>`).join('\n');
+  const variants = [
+    `<div role="dialog" class="content">${dialogText}</div>`,
+    `<dialog class="content">${dialogText}</dialog>`,
+    `<div aria-modal="true"><div class="content">${dialogText}</div></div>`,
+  ];
+  for (const dialog of variants) {
+    const page = `<!doctype html><html><head><title>D</title></head><body><main>${realDivs}</main>${dialog}</body></html>`;
+    const { markdown } = htmlToMarkdown(page, 'https://example.com/d');
+    assert.ok(!markdown.includes(dialogText.slice(0, 60)), `dialog text gone (${dialog.slice(0, 30)}...)`);
+    assert.ok(markdown.includes(realParagraph.trim()), `real text there (${dialog.slice(0, 30)}...)`);
+  }
+});
+
+test('a side text without any dialog: a small .content block is not picked when the real text is elsewhere', () => {
+  const sideText = 'Choosing an item from citations and headings will bring you directly to the content of this page.'.repeat(3).slice(0, 300);
+  assert.ok(sideText.length >= 250, 'the side text is about 300 characters');
+  const realParagraph = 'The real text of the page is long and plain, spread over ordinary divs that hold what the reader came to read. ';
+  const realDivs = Array.from({ length: 30 }, () => `<div><p>${realParagraph.repeat(2)}</p></div>`).join('\n');
+  const page = `<!doctype html><html><head><title>S</title></head><body><div class="content">${sideText}</div>${realDivs}</body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/s');
+  // The pick falls back to the whole body (the side text may remain in it), but the real text must be there.
+  assert.ok(markdown.includes(realParagraph.trim()), 'the real text is there');
+  assert.ok(markdown.includes(sideText.slice(0, 80)), 'the body fallback kept the page whole');
+});
+
+test('links do not count toward running text: a main block of plain text wins over a link wall', () => {
+  const mainText = 'This is the main text of the page, written in ordinary words that a reader came here to read. ';
+  const mainParagraphs = mainText.repeat(Math.ceil(2000 / mainText.length)).slice(0, 2000);
+  const linkChunk = 'A link to another page somewhere on the site. ';
+  const linkText = linkChunk.repeat(Math.ceil(20000 / linkChunk.length)).slice(0, 20000);
+  const page = `<!doctype html><html><head><title>L</title></head><body><main><p>${mainParagraphs}</p></main>
+<div>${Array.from({ length: 40 }, () => `<a href="https://example.com/x">${linkText.slice(0, 500)}</a>`).join(' ')}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/l');
+  assert.ok(markdown.includes(mainParagraphs.trim().slice(0, 60)), 'the main text is there');
+  assert.ok(!markdown.includes('A link to another page'), 'the link wall is not in the result');
+});
+
+test('a main block with 40% of the running text still wins alone', () => {
+  const mainText = 'The main content of this page, which the reader came to read and which should be picked. ';
+  const filler = 'Surrounding page text outside the main block that still counts toward the running total of the page. ';
+  // main block ~2200 characters of running text; the body ~5500, so the block holds about 40%.
+  const mainParagraphs = mainText.repeat(Math.ceil(2200 / mainText.length)).slice(0, 2200);
+  const fillerParagraphs = filler.repeat(Math.ceil(3300 / filler.length)).slice(0, 3300);
+  const page = `<!doctype html><html><head><title>M</title></head><body><div class="content"><p>${mainParagraphs}</p></div>
+<p>${fillerParagraphs}</p></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/m');
+  assert.ok(markdown.includes(mainParagraphs.trim().slice(0, 60)), 'the main block is returned');
+  assert.ok(!markdown.includes(fillerParagraphs.trim().slice(0, 60)), 'the rest is not in the result');
+});
+
+test('with whole: true the dialogs are gone too and everything else is there', () => {
+  const realText = 'The full text of the page, kept whole even when a dialog sits beside it on the page. ';
+  const dialogText = 'Text inside a dialog that is stripped even in whole mode, because dialogs are chrome. ';
+  const page = `<!doctype html><html><head><title>W</title></head><body>
+<main><p>${realText.repeat(6)}</p></main>
+<div role="dialog" class="content"><p>${dialogText.repeat(6)}</p></div>
+<p>Aside note kept in the whole text.</p>
+</body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/w', { whole: true });
+  assert.ok(markdown.includes(realText.trim()), 'the real text is there');
+  assert.ok(!markdown.includes(dialogText.trim()), 'the dialog text is gone');
+  assert.ok(markdown.includes('Aside note kept in the whole text.'), 'everything else is there');
+});

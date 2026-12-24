@@ -31485,7 +31485,7 @@
     "Kept to itself",
     "Isolated agent"
    ],
-   "what": "This agent can use the internet (web search and web pages) and its own files, and nothing else: it cannot ask your other agents anything, cannot read or write the memory your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box, and its box reaches the internet and your home network like every agent's box.",
+   "what": "This agent can use the internet (web search and web pages) and its own files, and nothing else: it cannot ask your other agents anything, cannot read or write the memory or the checked figures your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box, and its box reaches the internet and your home network like every agent's box.",
    "when": "For an experimental agent, for example one on a model that never refuses, that you want to keep away from your other agents and your files.",
    "risk": "What it does on the internet still leaves this computer: its web searches, the web pages it opens, the pictures it asks for and anything its model's provider sees. The agent's session starts fresh at its next turn.",
    "def": "Default: off.",
