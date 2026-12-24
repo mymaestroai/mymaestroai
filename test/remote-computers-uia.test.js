@@ -629,7 +629,7 @@ test('uia script: ids and top-level windows: ROOT_OF, the focus wh, rid and wh o
     assert.match(s, /\$mmq\.Enqueue\(@\(\$mmroot, 0, \$mmh\)\)/);
     assert.match(s, /\$mmd = \$mmi\[1\]; \$mmh = \$mmi\[2\]; try \{ \$mmc = \$mme\.Current/, 'the handle is taken outside the element\'s own try');
     assert.match(s, /\$mmkh = \$mmh; if \(\$mmids\) \{ try \{ \$mmkn = \$mmk\.Current\.NativeWindowHandle; if \(\$mmkn -ne 0\) \{ \$mmkh = \$mmkn \} \} catch \{ \} \}; \$mmq\.Enqueue\(@\(\$mmk, \(\$mmd \+ 1\), \$mmkh\)\)/);
-    assert.match(s, /if \(\$mmids\) \{ \$mmnf = [^}]*\}; try \{ \$mmri = .*\$mmo\['rid'\] = \$mmri.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmh, 2\).*\$mmo\['wh'\] = \[string\]\$mmrw/);
+    assert.match(s, /if \(\$mmids\) \{ if \(\$mmnf\.Length -gt 120\) \{ [^}]*\}; try \{ \$mmri = .*\$mmo\['rid'\] = \$mmri.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmh, 2\).*\$mmo\['wh'\] = \[string\]\$mmrw/);
     assert.doesNotMatch(s, /[\r\n]/);
     for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
   }
@@ -841,3 +841,10 @@ test('tool texts: elements and hands_elements say that depth does not apply to w
   for (const name of ['elements', 'hands_elements']) assert.match(TOOLS.find((x) => x.name === name).description, /depth does not apply to web pages in Chrome and Edge, whose visible fields, buttons and links are always listed/);
 });
 
+
+test('uia script: the name of a control is read once, and the cut and the whole name come from that reading', () => {
+  const s = uia.uiaScript({ exact: true });
+  assert.strictEqual(occurs(s, '$mmnf = [string]$mmc.Name; $mmo = [ordered]@{'), 2, 'the page and the ordinary walk');
+  assert.strictEqual(occurs(s, 'n = (& $mmcut $mmnf);'), 2);
+  assert.strictEqual(occurs(s, '$mmc.Name'), 2, 'no second reading');
+});

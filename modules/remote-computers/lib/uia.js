@@ -83,9 +83,10 @@ const PICK_EXACT = PICK.slice(0, PICK.indexOf(WALK_FROM)) + EXACT_CHECK + PICK.s
 // skipped and their children promoted, and a matching Document is what stops the sibling navigation from climbing out of the page. Nothing of a value is cached;
 // a value is read only for a field or the top document, and never of a password field. A list item that only wraps a link of the same name is left out: the link is listed.
 // Chrome builds the page's tree only after somebody asks, so an empty answer is asked again for a short time. A failure leaves the ordinary walk as it is.
-// Exact only: the whole name of a control whose name the list cuts (nf), one character more than MAX_NAME at most, so that the helper's refusal words are looked for in all of it.
+// Exact only: the whole name of a control whose name the list cuts (nf), one character more than MAX_NAME at most, so that the helper's refusal words are looked for in all of it. $mmnf is the one
+// reading of the name that both n and nf come from: a second reading could fail and leave the cut name looking whole.
 const MAX_NAME = 1000;
-const FULL_NAME = `$mmnf = [string]$mmc.Name; if ($mmnf.Length -gt ${MAX_TEXT}) { $mmo['nf'] = $mmnf.Substring(0, [Math]::Min($mmnf.Length, ${MAX_NAME + 1})) }`;
+const FULL_NAME = `if ($mmnf.Length -gt ${MAX_TEXT}) { $mmo['nf'] = $mmnf.Substring(0, [Math]::Min($mmnf.Length, ${MAX_NAME + 1})) }`;
 const PAGE_CACHE = '$mmcr = New-Object System.Windows.Automation.CacheRequest; '
   + 'foreach ($mmpp in @($mmae::NameProperty, $mmae::ControlTypeProperty, $mmae::BoundingRectangleProperty, $mmae::IsEnabledProperty, $mmae::HasKeyboardFocusProperty, $mmae::IsPasswordProperty, $mmae::IsOffscreenProperty)) { [void]$mmcr.Add($mmpp) }; '
   + '$mmcr.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition';
@@ -100,7 +101,7 @@ const PAGE_CONDITIONS = '$mmcty = [System.Windows.Automation.ControlType]; $mmpi
 const PAGE_PUT = '$mmput = { param($mme, $mmtop) try { $mmc = $mme.Cached; $mmr = $mmc.BoundingRectangle; if (-not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
   + "$mmri = ''; try { $mmri = (($mme.GetRuntimeId()) -join '.') } catch { $mmri = '' }; if (-not ($mmri -and $mmseen.ContainsKey($mmri))) { "
   + "$mmy = $mmc.ControlType; $mmv = ''; if (($mmtop -or $mmy -eq $mmcty::Edit -or $mmy -eq $mmcty::ComboBox -or $mmy -eq $mmcty::Spinner) -and -not $mmc.IsPassword) { try { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } } catch { $mmv = '' } }; "
-  + "$mmo = [ordered]@{ t = ($mmy.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
+  + "$mmnf = [string]$mmc.Name; $mmo = [ordered]@{ t = ($mmy.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut $mmnf); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
   + "if ($mmpf -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
   + "if ($mmids) { " + FULL_NAME + "; if ($mmri) { $mmo['rid'] = $mmri }; if ($mmpw) { $mmo['wh'] = [string]$mmpw } }; "
   + "if (-not $mmtop -and -not $mmst.d) { $mmst.d = $true; & $mmput $mmdc $true }; Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; $mmwc.n++; if (-not $mmtop) { $mmst.n++ } } } } catch { } }";
@@ -191,7 +192,7 @@ const BODY = [
     + "$mmdup = $false; if ($mmseen.Count -gt 0) { try { $mmdup = $mmseen.ContainsKey((($mme.GetRuntimeId()) -join '.')) } catch { $mmdup = $false } }; "
     + 'if (-not $mmdup -and -not $mmc.IsOffscreen -and -not $mmr.IsEmpty -and $mmr.Width -gt 0 -and $mmr.Height -gt 0) { '
     + "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } }; "
-    + "$mmo = [ordered]@{ t = ($mmc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
+    + "$mmnf = [string]$mmc.Name; $mmo = [ordered]@{ t = ($mmc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut $mmnf); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
     + "if ($mmfront -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
     // Exact only: the runtime id and the top-level window of the element (from the nearest window handle carried down the queue). A failure leaves them out, never the element.
     + "if ($mmids) { " + FULL_NAME + "; try { $mmri = (($mme.GetRuntimeId()) -join '.'); if ($mmri) { $mmo['rid'] = $mmri } } catch { }; if ($mmh -ne 0) { try { $mmrw = ([MMIn]::GetAncestor([IntPtr]$mmh, 2)).ToInt64(); if ($mmrw -ne 0) { $mmo['wh'] = [string]$mmrw } } catch { } } }; "

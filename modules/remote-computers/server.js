@@ -1466,7 +1466,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   const NAME_TOO_LONG = 'The full name of that control is too long to check, so it was not pressed. Finish with hands_done stuck.';
   // The list cuts a long name: the words are looked for in the whole of it, and a name longer than the computer sends is refused.
   const shownAs = (refusal, name) => refusal && refusal.replace(`"${name}"`, () => `"${clean(name, 120)}"`);
-  const longNameRefusal = (el, allow) => (!el.full ? null : shownAs(H.checkClick(el.full, allow), el.full) || (el.full.length > uia.MAX_NAME ? NAME_TOO_LONG : null));
+  const longNameRefusal = (el, allow) => (shownAs(H.checkClick(el.full, allow), el.full) || (el.full.length > uia.MAX_NAME ? NAME_TOO_LONG : null));
   const FOCUS_CHANGES = 'The selected control keeps changing, so the key was not pressed. Read the controls again with hands_elements.';
   async function pressChecked(run, keys, entry, fail) {
     const held = (text) => { run.acts -= 1; return fail(text, ' (refused)'); };
@@ -1543,7 +1543,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       }
       const x = el.cx, y = el.cy, shot = run.elShot, label = el.name, unnamed = H.isUnnamedField(el);
       entry.text = unnamed ? `click text field number ${el.n} (no name) at ${x},${y}` : `click "${clean(label, 60)}" at ${x},${y}${a.double ? ' (double)' : ''}`;
-      const refusal = unnamed ? null : H.checkClick(label, allow) || longNameRefusal(el, allow);   // an unnamed field has no name to check
+      const refusal = unnamed ? null : el.full ? longNameRefusal(el, allow) : H.checkClick(label, allow);   // an unnamed field has no name to check
       if (refusal) throw fail(refusal, ' (refused)');
       run.acts += 1;
       await toolClick({ ...ref, shot: shot.id, x, y, ...(a.button !== undefined ? { button: a.button } : {}), ...(a.double !== undefined ? { double: a.double } : {}) }, who, call, deadline);

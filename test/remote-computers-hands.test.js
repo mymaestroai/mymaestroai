@@ -2395,7 +2395,7 @@ test('click: the refusal words are looked for in the whole name, also in the par
   const cut = (s) => s.slice(0, 120);
   const els = [
     { n: cut(`A ${summary}`), nf: `A ${summary}Pay now`, rid: '7.1', ...at(1) },
-    { n: cut(`B ${summary}`), nf: `B ${summary}and details`, rid: '7.2', ...at(2) },
+    { n: `B ${'x'.repeat(114)} Pay`, nf: `B ${'x'.repeat(114)} Pay period and details`, rid: '7.2', ...at(2) },
     { n: cut(`C ${summary}`), nf: `C ${summary.repeat(5)}`.slice(0, 1001), rid: '7.3', ...at(3) },
   ];
   for (const allow of [undefined, ['pay']]) {
