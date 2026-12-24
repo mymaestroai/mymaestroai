@@ -1193,7 +1193,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     const secs = Math.min(timeoutSec, Math.floor((deadline - now() - HANDS_FINAL_SHOT_MS) / 1000));
     if (secs < 10) throw new ToolError('Approved. Call do again to run it now.');
     const turn = crypto.randomBytes(16).toString('hex');
-    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, seenAt: -1, elArgs: null, typed: [], pending: null, unresolved: false, verified: [], fixUsed: false, refused: 0, clicked: null, selectedAt: -1, endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
+    const run = { turn, who, call, deadline, pc, steps: 0, maxSteps, actions: [], lastDigest: null, sinceObs: 0, sameCount: 0, done: null, goal, allow, acts: 0, elAt: -1, seenAt: -1, elArgs: null, typed: [], pending: null, unresolved: false, verified: [], fixUsed: false, refused: 0, clicked: null, selectedAt: -1, seenList: [], endAt: now() + secs * 1000, ended: null, shot: first, elShot: null, elements: [], errors: 0, chain: Promise.resolve() };
     handsRuns.set(turn, run);
     let reply = null, failure = null;
     log(`do on ${pc.name} for ${who} (${goal.length} characters, at most ${maxSteps} steps, ${secs} s)`);
@@ -1260,15 +1260,15 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
   const NO_FIELD = 'That is not the field that needs fixing. Select its text with hands_key ctrl+a, read it with hands_elements, then type, or finish with hands_done stuck.';
   const normNl = (s) => String(s).replace(/\r\n?/g, '\n');
   // Before typing: the last hands_elements read is fresh (after the last action) and its focus entry is a readable field with an id. -> the record of the typing, or a refusal.
-  // replace: ctrl+a was just sent to the field, so only exactly the typed text confirms and the PC types only over a full selection. Never while a mismatch is open.
+  // replace: ctrl+a was just sent to the field, so only exactly the typed text confirms and the PC types only over a full selection (or into an empty field). A correction is always a replace: it must not add to a value that is already wrong.
   function typeTarget(run, text, fail, replace = false) {
     if (typeof text === 'string' && /[\t\n\r]/.test(text)) throw fail(ONE_FIELD, ' (refused)');
     const f = run.focus;
     if (!run.elShot || run.elAt !== run.acts || !f || typeof f !== 'object' || f.p === true || typeof f.v !== 'string' || typeof f.id !== 'string' || !f.id) throw fail(CLICK_READ, ' (refused)');
     if (run.unresolved && run.pending && !sameField(f, run.pending)) throw fail(NO_FIELD, ' (refused)');
     if (run.unresolved && run.pending && normNl(text) !== run.pending.typed) throw fail('Retype the original field text or finish unverified.', ' (refused)');
-    const whole = replace && !run.unresolved;
-    return { id: f.id, wh: f.wh || null, before: run.unresolved || whole ? null : normNl(f.v), typed: normNl(text), awaiting: true, ...(whole ? { whole } : {}) };
+    const whole = replace || run.unresolved;
+    return { id: f.id, wh: f.wh || null, before: whole ? null : normNl(f.v), typed: normNl(text), awaiting: true, ...(whole ? { whole: true } : {}) };
   }
   // The same field as the typing's record: the same id and, when its window was known, the same top-level window.
   const sameField = (f, tg) => f.id === tg.id && (!tg.wh || f.wh === tg.wh);
@@ -1466,6 +1466,7 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
     if (name === 'hands_elements') {
       const text = await readElements(run, a);
       run.seenAt = run.acts;   // the helper asked for this list itself, so it has seen where the focus is
+      run.seenList = run.elements;   // the names and numbers it may click by: a read made inside a step has other numbers and is never shown to it
       entry.text = a.window ? `elements (window "${clean(a.window, 40)}")` : 'elements';
       const back = readBack(run);
       const stuck = observe(run, sha(text), entry);
@@ -1478,12 +1479,12 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       if (a.element !== undefined && a.index !== undefined) throw new ToolError('Give either element or index, not both.');
       if (!run.elShot) throw new ToolError('Read the controls first with hands_elements.');
       let el;
-      const wasFresh = run.elAt === run.acts;
+      const wasFresh = run.elAt === run.acts && run.elements === run.seenList;
       if (a.index !== undefined) {
-        el = run.elements.find((e) => e.n === a.index);
+        el = run.seenList.find((e) => e.n === a.index);
         if (!el) throw new ToolError(`No control number ${clean(a.index, 10)} in the last hands_elements list.`);
       } else {
-        const found = H.findByName(run.elements, a.element);
+        const found = H.findByName(run.seenList, a.element);
         if (found.error) throw new ToolError(found.error);
         el = found.el;
       }
@@ -1491,12 +1492,13 @@ function createRemote({ env = process.env, write = (line) => process.stdout.writ
       const plainClick = (a.button === undefined || a.button === 'left') && !a.double;
       const clickable = (c) => c.cx !== undefined && (H.isUnnamedField(c) ? !!(a.index !== undefined && plainClick && c.rid && c.wh) : !!(c.name && c.name.trim()));
       if (!clickable(el)) throw fail(NO_SAFE_POINT, ' (refused)');
-      if (!wasFresh) {   // the screen may have changed since the list: read it again (exact) and find the control again, by its id and window, else by its name
+      if (!wasFresh) {   // the screen may have changed since the list: read it again (exact) and find the control again by its id and window; by its name only when it had none
         if (!(await freshElements(run))) throw fail('Could not read the controls again after the last action, so that control cannot be found. Use hands_elements and click a named control.', ' (refused)');
         const was = el;
         const same = was.rid && was.wh ? run.elements.filter((e) => e.rid === was.rid && e.wh === was.wh) : [];
         if (same.length === 1 && same[0].type === was.type && (same[0].name === was.name || was.type === 'Edit')) el = same[0];
         else if (H.isUnnamedField(was)) throw fail('That text field is no longer there after the last action. Use hands_elements.', ' (refused)');
+        else if (was.rid && was.wh) throw fail('That control changed or is gone after the last action. Read the controls again with hands_elements.', ' (refused)');   // never another control of the same name
         else {
           const again = H.findByName(run.elements, was.name);
           if (again.error === H.NO_SAFE_POINT) throw fail(H.NO_SAFE_POINT, ' (refused)');

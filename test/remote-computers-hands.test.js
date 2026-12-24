@@ -1961,7 +1961,7 @@ test('stale list: a control is found again by id and window; a renamed button is
   const save = { n: 'Save', t: 'Button', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235, rid: '3.1', wh: '1001' };
   const renamed = await run(save, [{ ...save, n: 'Delete' }], { element: 'Save' });
   assert.strictEqual(renamed.click.isError, true);
-  assert.match(renamed.t.text(renamed.click), /"Save" is no longer there/);
+  assert.match(renamed.t.text(renamed.click), /^That control changed or is gone after the last action/);
   assert.strictEqual(renamed.t.runs().length, 1);
   for (const after of [[], [{ ...BLANK, rid: '7.2' }], [{ ...BLANK, wh: '2002' }], [{ ...BLANK, t: 'Pane' }]]) {
     const got = await run(BLANK, after.length ? after : [save], { index: 1 });
@@ -1980,4 +1980,81 @@ test('findByName: a label of type Text does not compete with its field; two fiel
   assert.match(H.findByName([el(1, 'Text'), el(2, 'Text')], 'File name:').error, /^2 controls are named/);
   assert.match(H.SYSTEM_PROMPT, /a text field \(Edit\) without a name, by its number/);
   assert.match(H.SYSTEM_PROMPT, /click it, press hands_key ctrl\+a, then type the full value; no read is needed in between/);
+});
+
+test('stale list: a dialog with a field of the same name is never clicked instead, not on a retry either, by number or by name', async () => {
+  const mine = { ...BLANK, n: 'Address' };
+  const theirs = [{ n: 'Address', t: 'Text', x: 100, y: 500, w: 100, h: 40, cx: 50, cy: 216 }, { ...mine, rid: '8.8', wh: '2002', cx: 200, cy: 130, x: 390, y: 290 }];
+  for (const args of [{ index: 1 }, { element: 'Address' }]) {
+    const t = setup({ els: [mine] });
+    const out = [];
+    let seen;
+    t.script = async (call) => {
+      await call('hands_elements');
+      await call('hands_key', { keys: 'tab' });
+      t.screen.els = theirs;
+      out.push(await call('hands_click', args));
+      out.push(await call('hands_click', args));
+      out.push(await call('hands_click', { element: 'Address' }));
+      await call('hands_elements');
+      seen = await call('hands_click', { element: 'Address' });
+      await call('hands_done', { status: 'failed', summary: 'no' });
+    };
+    await t.do();
+    for (const x of out) { assert.strictEqual(x.isError, true); assert.match(t.text(x), /^That control changed or is gone/); }
+    ok(t, seen);   // after the helper has read the dialog itself it may click there
+    assert.strictEqual(t.runs().length, 2, 'the key and the one click after the read');
+  }
+});
+
+test('a number means the list the helper was shown: a read made inside the typing step renumbers nothing for it', async () => {
+  const city = { ...BLANK, n: 'City', rid: '7.2', x: 240, y: 340, cx: 150, cy: 152 }, name = { ...BLANK, n: 'Name' };
+  const hint = { n: 'Looks good', t: 'Text', x: 800, y: 240, w: 100, h: 40, cx: 350, cy: 110, rid: '7.9', wh: '1001' };
+  const t = setup({ els: [name, city] });
+  let click;
+  t.script = async (call) => {
+    t.screen.focus = F('');
+    await call('hands_elements');
+    await call('hands_click', { index: 1 });
+    t.screen.onSend = () => { t.screen.focus = F('Ada'); t.screen.els = [name, hint, city]; t.screen.onSend = null; };
+    ok(t, await call('hands_type', { text: 'Ada' }));
+    click = await call('hands_click', { index: 2 });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do({ goal: 'Type "Ada".' });
+  assert.match(t.text(click), /City/);
+  assert.match(r.actions[3], /click "City" at 150,152/);
+});
+
+test('correction: the retype needs a full selection, with or without ctrl+a before it; a refusal there changes nothing and the mismatch stays open', async () => {
+  for (const selectFirst of [true, false]) {   // a batch is refused while a mismatch is open, so hands_type is the only way
+    const t = setup();
+    let fix, enter, line = null, k = 0;
+    t.handlers.runcommands = async (fields) => {
+      const cmds = String(fields.cmds), batch = /'STEPS DONE ' \+ (\d+)/.exec(cmds);
+      if (cmds.includes('MMUIAS')) return { result: answer(t.screen.els, `W${k++}`, t.screen.focus) };
+      t.frame.n++;
+      if (line !== null) { line = cmds; if (cmds.includes('TypeInto($mmt')) return { result: batch ? `STEP ${batch[1]} FAILED: ${win.TYPE_WHOLE}\r\nMMOK\r\n` : `${win.TYPE_WHOLE}\r\n` }; }
+      return { result: batch ? `STEPS DONE ${batch[1]}\r\nMMOK\r\n` : 'MMOK\r\n' };
+    };
+    let sent;
+    t.script = async (call) => {
+      t.screen.focus = F('');
+      await call('hands_elements');
+      await call('hands_click', { element: 'Name' });
+      await call('hands_type', { text: 'Ada' });
+      t.screen.focus = F('Axa');
+      await call('hands_elements');   // the mismatch
+      if (selectFirst) await call('hands_key', { keys: 'ctrl+a' });
+      line = '';
+      fix = await call('hands_type', { text: 'Ada' });
+      sent = line;
+      enter = await call('hands_key', { keys: 'enter' });
+      await call('hands_done', { status: 'stuck', summary: 'no' });
+    };
+    await t.do({ goal: 'Type "Ada".' });
+    assert.ok(sent.includes(TRUE_WHOLE) && !sent.includes(FALSE_WHOLE));
+    assert.match(t.text(fix), /nothing was typed/i);
+    assert.strictEqual(enter.isError, true, 'the wrong value is still open');
+  }
 });
