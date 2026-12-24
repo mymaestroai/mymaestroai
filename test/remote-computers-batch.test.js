@@ -821,7 +821,7 @@ test('guarded typing: no TypeText and no key call; the target comes from the che
 
 test('guarded typing: guard, then password and read-only, then delivery; checked again before SetValue; read back after', () => {
   const s = guardedType();
-  const order = ['if (-not $mmfk) { throw', '$mmfe.Current.IsPassword', '$mmfe.Current.IsEnabled', '$mmvp.Current.IsReadOnly', '$mmth = 0', '::FromHandle([IntPtr]$mmth)', '[MMIn]::TypeInto(', '$mmct = $mmfe.Current.ControlType', '.GetSelection()', 'if (-not $mmall)', 'if (-not (& $mmsame @{}))', '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())', 'if (-not (& $mmfull)) { throw', 'try { $mmvp.SetValue($mmt) } catch { throw', '([string]$mmvp.Current.Value) -ceq $mmt', 'if (-not $mmok) { throw'];
+  const order = ['if (-not $mmfk) { throw', '$mmfe.Current.IsPassword', '$mmfe.Current.IsEnabled', '$mmvp.Current.IsReadOnly', '$mmth = 0', '::FromHandle([IntPtr]$mmth)', '[MMIn]::TypeInto(', '$mmct = $mmfe.Current.ControlType', '.GetSelection()', 'if (-not $mmall)', 'if (-not (& $mmsame @{}))', '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())', 'if (-not (& $mmfull)) { throw', 'try { $mmvp.SetValue($mmt) } catch { throw', '[string]::Equals([string]$mmvp.Current.Value, $mmt, [System.StringComparison]::Ordinal)', 'if (-not $mmok) { throw'];
   let last = -1;
   for (const part of order) { const at = s.indexOf(part); assert.ok(at > last, part); last = at; }
   assert.strictEqual(s.split('SetValue(').length - 1, 1);
@@ -833,6 +833,8 @@ test('guarded typing: a window is used only when it is the checked element itsel
   const full = s.slice(s.indexOf('$mmfull = {'), s.indexOf('$mmpw = '));
   assert.ok(full.indexOf('.GetSelection()') > 0 && full.indexOf('.GetSelection()') < full.indexOf('$mmcv = [string]$mmvp.Current.Value'), 'the value is read after the selection, inside the check');
   assert.strictEqual(s.split('$mmvp.Current.Value').length - 1, 2, 'no value kept from before: one read in the check, one in the read-back');
+  assert.strictEqual(s.split('[System.StringComparison]::Ordinal)').length - 1, 2, 'the whole-value check and the read-back compare exactly');
+  assert.doesNotMatch(s.slice(s.indexOf('$mmfull = {')), /-ceq|-eq \$mmt|-like/);
   assert.ok(full.includes('$mmsl.Count -eq 1') && full.endsWith('catch { return $false } }; '));
   assert.match(s, /if \(-not \(& \$mmfull\)\) \{ throw \('[^']*' \+ '[^']*'\) \}; try \{ \$mmvp\.SetValue\(\$mmt\) \}/, 'nothing between the last check and SetValue');
 });

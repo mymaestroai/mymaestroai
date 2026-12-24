@@ -319,9 +319,8 @@ function boundType(whole) {
   const types = ['Edit', 'ComboBox', 'Spinner'].map((t) => `$mmct -ne [System.Windows.Automation.ControlType]::${t}`).join(' -and ');
   const byValue = [
     `$mmct = $mmfe.Current.ControlType; if ($mmvp -eq $null -or (${types})) { throw ${say(TYPE_NOADDRESS)} }`,
-    '$mmnl = { param($x) ([string]$x).Replace(([string][char]13 + [char]10), [string][char]10).Replace([char]13, [char]10) }',
-    // $true only when the field is empty or its ONE selection is the whole value, both read now (the selection first, so a value that grew since does not match).
-    '$mmfull = { try { $mmsx = $null; $mmtp = $null; if ($mmfe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmtp)) { $mmsl = @($mmtp.GetSelection()); if ($mmsl.Count -eq 1) { $mmsx = [string]($mmsl[0].GetText(-1)) } }; $mmcv = [string]$mmvp.Current.Value; if ($mmcv.Length -eq 0) { return $true }; return (($mmsx -ne $null) -and ((& $mmnl $mmsx) -ceq (& $mmnl $mmcv))) } catch { return $false } }',
+    // $true only when the field is empty or its ONE selection is the whole value, both read now (the selection first, so a value that grew since does not match). Ordinal: -ceq skips characters such as a soft hyphen.
+    '$mmfull = { try { $mmsx = $null; $mmtp = $null; if ($mmfe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmtp)) { $mmsl = @($mmtp.GetSelection()); if ($mmsl.Count -eq 1) { $mmsx = [string]($mmsl[0].GetText(-1)) } }; $mmcv = [string]$mmvp.Current.Value; if ($mmcv.Length -eq 0) { return $true }; return (($mmsx -ne $null) -and [string]::Equals($mmsx, $mmcv, [System.StringComparison]::Ordinal)) } catch { return $false } }',
     '$mmpw = [System.Diagnostics.Stopwatch]::StartNew(); $mmall = & $mmfull; while (-not $mmall -and $mmpw.ElapsedMilliseconds -lt 1000) { [MMIn]::Pause(50); $mmall = & $mmfull }',
     `if (-not $mmall) { throw ${say(TYPE_WHOLE)} }`,
     `if (-not (& $mmsame @{})) { throw ${say(TYPE_FOCUS)} }`,
@@ -329,7 +328,7 @@ function boundType(whole) {
     `if (-not (& $mmfull)) { throw ${say(TYPE_WHOLE)} }`,
     `try { $mmvp.SetValue($mmt) } catch { throw ${say(TYPE_NOANSWER)} }`,
     '$mmpw = [System.Diagnostics.Stopwatch]::StartNew()',
-    'while ($true) { $mmok = $false; try { $mmok = ([string]$mmvp.Current.Value) -ceq $mmt } catch { $mmok = $false }; if ($mmok -or $mmpw.ElapsedMilliseconds -ge 1500) { break }; [MMIn]::Pause(50) }',
+    'while ($true) { $mmok = $false; try { $mmok = [string]::Equals([string]$mmvp.Current.Value, $mmt, [System.StringComparison]::Ordinal) } catch { $mmok = $false }; if ($mmok -or $mmpw.ElapsedMilliseconds -ge 1500) { break }; [MMIn]::Pause(50) }',
     `if (-not $mmok) { throw ${say(TYPE_NOTAKEN)} }`,
   ];
   return [
