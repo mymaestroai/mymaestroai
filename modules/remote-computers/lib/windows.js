@@ -320,11 +320,13 @@ function boundType(whole) {
   const byValue = [
     `$mmct = $mmfe.Current.ControlType; if ($mmvp -eq $null -or (${types})) { throw ${say(TYPE_NOADDRESS)} }`,
     '$mmnl = { param($x) ([string]$x).Replace(([string][char]13 + [char]10), [string][char]10).Replace([char]13, [char]10) }',
-    '$mmcv = [string]$mmvp.Current.Value; $mmall = ($mmcv.Length -eq 0); $mmpw = [System.Diagnostics.Stopwatch]::StartNew()',
-    'while (-not $mmall) { try { $mmtp = $null; if ($mmfe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmtp)) { $mmsl = @($mmtp.GetSelection()); if ($mmsl.Count -eq 1 -and (& $mmnl ($mmsl[0].GetText(-1))) -ceq (& $mmnl $mmcv)) { $mmall = $true } } } catch { $mmall = $false }; if ($mmall -or $mmpw.ElapsedMilliseconds -ge 1000) { break }; [MMIn]::Pause(50) }',
+    // $true only when the field is empty or its ONE selection is the whole value, both read now (the selection first, so a value that grew since does not match).
+    '$mmfull = { try { $mmsx = $null; $mmtp = $null; if ($mmfe.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$mmtp)) { $mmsl = @($mmtp.GetSelection()); if ($mmsl.Count -eq 1) { $mmsx = [string]($mmsl[0].GetText(-1)) } }; $mmcv = [string]$mmvp.Current.Value; if ($mmcv.Length -eq 0) { return $true }; return (($mmsx -ne $null) -and ((& $mmnl $mmsx) -ceq (& $mmnl $mmcv))) } catch { return $false } }',
+    '$mmpw = [System.Diagnostics.Stopwatch]::StartNew(); $mmall = & $mmfull; while (-not $mmall -and $mmpw.ElapsedMilliseconds -lt 1000) { [MMIn]::Pause(50); $mmall = & $mmfull }',
     `if (-not $mmall) { throw ${say(TYPE_WHOLE)} }`,
     `if (-not (& $mmsame @{})) { throw ${say(TYPE_FOCUS)} }`,
     '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())',
+    `if (-not (& $mmfull)) { throw ${say(TYPE_WHOLE)} }`,
     `try { $mmvp.SetValue($mmt) } catch { throw ${say(TYPE_NOANSWER)} }`,
     '$mmpw = [System.Diagnostics.Stopwatch]::StartNew()',
     'while ($true) { $mmok = $false; try { $mmok = ([string]$mmvp.Current.Value) -ceq $mmt } catch { $mmok = $false }; if ($mmok -or $mmpw.ElapsedMilliseconds -ge 1500) { break }; [MMIn]::Pause(50) }',
@@ -336,6 +338,8 @@ function boundType(whole) {
     '$mmvp = $null; [void]$mmfe.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmvp)',
     `if ($mmvp -ne $null -and $mmvp.Current.IsReadOnly) { throw ${say(TYPE_READONLY)} }`,
     '$mmth = 0; try { $mmtw = [System.Windows.Automation.TreeWalker]::RawViewWalker; $mmtn = $mmfe; for ($mmti = 0; $mmti -le 60 -and $mmtn -ne $null; $mmti++) { $mmth = $mmtn.Current.NativeWindowHandle; if ($mmth -ne 0) { break }; $mmtn = $mmtw.GetParent($mmtn) } } catch { $mmth = 0 }',
+    // The window counts only when it IS the checked element (the same runtime id): controls inside a rich editor can share its window, and a message would go to the one that has the selection.
+    "if ($mmth -ne 0) { try { $mmnw = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$mmth); if ((($mmnw.GetRuntimeId()) -join '.') -cne (($mmfe.GetRuntimeId()) -join '.')) { $mmth = 0 } } catch { $mmth = 0 } }",
     `if ($mmth -ne 0 -and [MMIn]::IsText([IntPtr]$mmth)) { [MMIn]::TypeInto($mmt, [IntPtr]$mmth, $${whole === true}) } else { ${byValue.join('; ')} }`,
   ];
 }

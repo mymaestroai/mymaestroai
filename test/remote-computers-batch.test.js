@@ -821,10 +821,20 @@ test('guarded typing: no TypeText and no key call; the target comes from the che
 
 test('guarded typing: guard, then password and read-only, then delivery; checked again before SetValue; read back after', () => {
   const s = guardedType();
-  const order = ['if (-not $mmfk) { throw', '$mmfe.Current.IsPassword', '$mmfe.Current.IsEnabled', '$mmvp.Current.IsReadOnly', '$mmth = 0', '[MMIn]::TypeInto(', '$mmct = $mmfe.Current.ControlType', '.GetSelection()', 'if (-not $mmall)', 'if (-not (& $mmsame @{}))', '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())', 'try { $mmvp.SetValue($mmt) } catch { throw', '([string]$mmvp.Current.Value) -ceq $mmt', 'if (-not $mmok) { throw'];
+  const order = ['if (-not $mmfk) { throw', '$mmfe.Current.IsPassword', '$mmfe.Current.IsEnabled', '$mmvp.Current.IsReadOnly', '$mmth = 0', '::FromHandle([IntPtr]$mmth)', '[MMIn]::TypeInto(', '$mmct = $mmfe.Current.ControlType', '.GetSelection()', 'if (-not $mmall)', 'if (-not (& $mmsame @{}))', '[MMIn]::NotDesktop([MMIn]::GetForegroundWindow())', 'if (-not (& $mmfull)) { throw', 'try { $mmvp.SetValue($mmt) } catch { throw', '([string]$mmvp.Current.Value) -ceq $mmt', 'if (-not $mmok) { throw'];
   let last = -1;
   for (const part of order) { const at = s.indexOf(part); assert.ok(at > last, part); last = at; }
   assert.strictEqual(s.split('SetValue(').length - 1, 1);
+});
+
+test('guarded typing: a window is used only when it is the checked element itself; the whole-value check reads selection and value afresh, last before SetValue', () => {
+  const s = guardedType();
+  assert.ok(s.includes("if ($mmth -ne 0) { try { $mmnw = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$mmth); if ((($mmnw.GetRuntimeId()) -join '.') -cne (($mmfe.GetRuntimeId()) -join '.')) { $mmth = 0 } } catch { $mmth = 0 } }; if ($mmth -ne 0 -and [MMIn]::IsText([IntPtr]$mmth))"), 'another identity or a failure: no window');
+  const full = s.slice(s.indexOf('$mmfull = {'), s.indexOf('$mmpw = '));
+  assert.ok(full.indexOf('.GetSelection()') > 0 && full.indexOf('.GetSelection()') < full.indexOf('$mmcv = [string]$mmvp.Current.Value'), 'the value is read after the selection, inside the check');
+  assert.strictEqual(s.split('$mmvp.Current.Value').length - 1, 2, 'no value kept from before: one read in the check, one in the read-back');
+  assert.ok(full.includes('$mmsl.Count -eq 1') && full.endsWith('catch { return $false } }; '));
+  assert.match(s, /if \(-not \(& \$mmfull\)\) \{ throw \('[^']*' \+ '[^']*'\) \}; try \{ \$mmvp\.SetValue\(\$mmt\) \}/, 'nothing between the last check and SetValue');
 });
 
 test('guarded typing: ctrl+a earlier in the same batch makes the type step a whole one; nothing else does', () => {
