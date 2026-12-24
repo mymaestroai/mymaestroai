@@ -442,7 +442,7 @@ test('irreversible: a control named Start, Cycle Start, Run, Delete (whole words
   assert.match(hubParams(t).message, /Allowed irreversible actions: none\./);
   // allow is validated: nothing reaches the hub
   const v = setup();
-  for (const al of [['bogus'], ['Delete'], 'delete', ['delete', 5], Array(10).fill('run')]) assert.match((await v.do({ allow: al })).error, /allow/, JSON.stringify(al));
+  for (const al of [['bogus'], ['Delete'], 'delete', ['delete', 5], Array(19).fill('run')]) assert.match((await v.do({ allow: al })).error, /allow/, JSON.stringify(al));
   assert.strictEqual(v.hubRequests.length, 0);
   assert.deepStrictEqual(H.parseAllow(['run', 'run', 'erase']), ['run', 'erase']);
   assert.deepStrictEqual(TOOLS.find((x) => x.name === 'do').inputSchema.properties.allow.items.enum, H.IRREVERSIBLE);
@@ -2142,5 +2142,91 @@ test('web page: a password field with the focus cannot be typed into and its val
   refusedAll(t, [typed]);
   assert.strictEqual(t.runs().length, 1, 'only the click');
   assert.ok(!JSON.stringify([seen, r.actions, r.summary, t.logs]).includes(SECRET));
+});
+
+// ── the refusal words ──
+test('refusal words: buttons that buy, pay, send, submit or publish are refused, harmless names are not', () => {
+  const ref = [
+    ['Buy now', 'buy'], ['BUY', 'buy'], ['Pay', 'pay'], ['Google Pay', 'pay'], ['Purchase', 'purchase'], ['Complete purchase', 'purchase'],
+    ['Checkout', 'checkout'], ['Check out', 'checkout'], ['Check out (3 items)', 'checkout'], ['Proceed to check-out', 'checkout'], ['Check out with PayPal', 'checkout'],
+    ['Place order', 'place order'], ['Place your order', 'place order'], ['Order now', 'place order'], ['Confirm order', 'place order'],
+    ['Send', 'send'], ['Send message', 'send'], ['Resend code', 'send'], ['Submit', 'submit'], ['SUBMIT FORM', 'submit'], ['Publish', 'publish'],
+    ['Post', 'post'], ['Post reply', 'post'], ['Repost', 'post'], ['Save and post', 'post'],
+    ['Post!', 'post'], ['+ Post', 'post'], ['Save & post', 'post'], ['Post to group', 'post'], ['Check out!', 'checkout'], ['Check\nout', 'checkout'], ['Check out now', 'checkout'], ['Send\u2026', 'send'], ['re-send', 'send'], ['Repay loan', 'pay'], ['Place  the order', 'place order'],
+  ];
+  for (const [name, word] of ref) {
+    const said = H.checkClick(name, []);
+    assert.ok(said && said.includes(`(${word})`), `${name} refused for ${word}: ${said}`);
+    assert.strictEqual(H.checkClick(name, [word]), null, `${name} with ${word} in allow`);
+    for (const other of H.IRREVERSIBLE) {
+      if (other === word) continue;
+      assert.ok(H.checkClick(name, [other]), `${name} still refused with only ${other}`);
+    }
+  }
+  const harmless = ['Sort order', 'Order', 'Orders', 'Order history', 'Order by date', 'Post office', 'Post code', 'Blog posts', 'Next post', 'Posts', 'Poster',
+    'Purchase history', 'Purchase order', 'Pay period', 'Payment methods', 'PayPal', 'Check-out date', 'Check out our blog', 'Sender', 'Sent',
+    'Buyer guide', 'Publisher', 'Submitted', 'Search', 'Checkbox',
+    'Workplace order', 'Border now', 'Place ordering', 'Godsend', 'Sendai', 'Republished', 'Checkout time', 'Pay gap', 'View post', 'Post 12', 'Signpost', 'Order nowhere'];
+  for (const name of harmless) assert.strictEqual(H.checkClick(name, []), null, `${name} must not be refused`);
+});
+
+test('refusal words: several missing words are named, one at a time they are not', () => {
+  const both = H.checkClick('Buy now, pay later', []);
+  assert.ok(both.includes('(buy, pay)'), both);
+  assert.ok(both.includes('those actions'), both);
+  assert.ok(both.includes('would buy, send or publish something'), both);
+  const one = H.checkClick('Buy now, pay later', ['buy']);
+  assert.ok(one.includes('(pay)'), one);
+  assert.ok(!one.includes('(buy'), one);
+  assert.ok(one.includes('that action'), one);
+  assert.strictEqual(H.checkClick('Buy now, pay later', ['buy', 'pay']), null);
+  assert.ok(H.checkClick('Delete', []).includes('would change or destroy something'));
+  assert.ok(H.checkClick('Start', []).includes('would start something'));
+});
+
+test('refusal words through the helper: Submit is refused although the goal names it, Sort order goes through, allow: ["submit"] lets Submit through, Enter is never refused', async () => {
+  const els = [
+    { n: 'Submit', x: 960, y: 540, w: 120, h: 48, cx: 420, cy: 235 },
+    { n: 'Sort order', x: 240, y: 240, w: 240, h: 48, cx: 120, cy: 110 },
+  ];
+  const t = setup({ els });
+  let sub, sort, enter;
+  t.script = async (call) => {
+    await call('hands_elements');
+    sub = await call('hands_click', { element: 'Submit' });
+    sort = await call('hands_click', { element: 'Sort order' });
+    enter = await call('hands_key', { keys: 'enter' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  const r = await t.do({ goal: 'Press Submit.' });
+  assert.strictEqual(sub.isError, true, 'Submit is refused although the goal names it');
+  assert.match(t.text(sub), /does not allow that action \(submit\)/);
+  assert.notStrictEqual(sort.isError, true, 'Sort order is clicked');
+  assert.strictEqual(t.runs().length, 2, 'Sort order and the Enter key were sent, Submit was not');
+  assert.notStrictEqual(enter.isError, true, 'Enter by hands_key is allowed');
+  // with submit in allow the form's Submit button goes through, Enter still allowed
+  const u = setup({ els });
+  let sub2, enter2;
+  u.script = async (call) => {
+    await call('hands_elements');
+    sub2 = await call('hands_click', { element: 'Submit' });
+    enter2 = await call('hands_key', { keys: 'enter' });
+    await call('hands_done', { status: 'done', summary: 'ok' });
+  };
+  await u.do({ goal: 'Press Submit.', allow: ['submit'] });
+  assert.notStrictEqual(sub2.isError, true, 'Submit is clicked with allow: ["submit"]');
+  assert.notStrictEqual(enter2.isError, true, 'Enter is allowed in both runs');
+});
+
+test('refusal words: the do tool and the guide name the new words; the guide shows allow: ["submit"]', () => {
+  const d = TOOLS.find((x) => x.name === 'do');
+  const allow = d.inputSchema.properties.allow;
+  assert.deepStrictEqual(allow.items.enum, H.IRREVERSIBLE);
+  assert.strictEqual(allow.maxItems, H.IRREVERSIBLE.length);
+  for (const w of H.IRREVERSIBLE) assert.ok(allow.description.includes(w), `allow description names ${w}`);
+  assert.match(d.description, /Submit button needs submit in allow/);
+  assert.match(d.description, /Enter/);
+  const guide = fs.readFileSync(path.join(MOD, 'guide.md'), 'utf8');
+  assert.ok(guide.includes('allow: ["submit"]'), 'the guide shows allow: ["submit"]');
 });
 
