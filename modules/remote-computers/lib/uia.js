@@ -131,7 +131,7 @@ const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0; c = 0; w = 0; e = 0; far = $false
 // sibling navigation there), each is read once without waiting, and only when none of them gave a control the whole search is repeated, for at most FIND_MS.
 // $mmph 1: still nothing, so the page is also looked for from the pixel in the middle of the empty document (or the window), up to its outermost document; it must
 // belong to this window. A document is left out only when it is known to belong to another window. $mmph 2: the documents that say they are off the screen, in $mmhd, are a last
-// resort: read only when there is no other document, or when the time is up. A window too small to show a page ($mmsm) that has no document is not waited for.
+// resort: read only when the time is up and nothing else gave a control. A window without a title (a menu, a bubble; $mmsm) that has no document is not waited for: a window with a page has one.
 const FIND_STEP = (to, call) => `$${to} = $null; foreach ($mmtr in 0, 1) { try { $${to} = ${call}; break } catch { $${to} = $null } }`;
 const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $mmwc.e = 0; $mmwc.far = $false; $mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName } catch { $mmcn = '' }; if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try { "
   + '$mmae = [System.Windows.Automation.AutomationElement]; $mmdt = [System.Windows.Automation.ControlType]::Document; $mmwc.far = $true; $mmwc.w = 0; $mmft = $mmclock.ElapsedMilliseconds; '
@@ -139,11 +139,11 @@ const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $m
   + '$mmrn = 0; for ($mmtr = 0; $mmtr -lt 3 -and $mmrn -eq 0; $mmtr++) { $mmrn = [int]$mmroot.Current.NativeWindowHandle }; if ($mmrn -eq 0) { throw \'no handle\' }; $mmdw = New-Object System.Windows.Automation.TreeWalker((New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::NativeWindowHandleProperty, $mmrn)), '
   + '(New-Object System.Windows.Automation.AndCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::ControlTypeProperty, $mmdt)), '
   + "(New-Object System.Windows.Automation.PropertyCondition($mmae::FrameworkIdProperty, 'Chrome'))))))))); "
-  + '$mmow = [string](& $mmrootof $mmroot); $mmrd = 0; $mmany = $false; $mmem = New-Object System.Collections.ArrayList; $mmab = $mmroot.Current.BoundingRectangle; $mmsm = $mmab.Width -lt 500 -or $mmab.Height -lt 300; '
+  + '$mmow = [string](& $mmrootof $mmroot); $mmrd = 0; $mmany = $false; $mmem = New-Object System.Collections.ArrayList; $mmsm = -not ([string]$mmroot.Current.Name).Trim(); '
   + 'while ($true) { $mmrd++; $mmag = $false; $mmem.Clear(); $mmhd = New-Object System.Collections.ArrayList; $mmds = New-Object System.Collections.ArrayList; '
   + FIND_STEP('mmdk', '$mmdw.GetFirstChild($mmroot)') + '; '
   + 'while ($mmdk -ne $null -and $mmds.Count -lt 8) { [void]$mmds.Add($mmdk); ' + FIND_STEP('mmdn', '$mmdw.GetNextSibling($mmdk)') + '; $mmdk = $mmdn }; '
-  + 'foreach ($mmph in 0, 1, 2) { if ($mmwc.c -gt 0) { break }; if ($mmph -eq 2) { if ($mmrd -lt 2 -or ($mmany -and ($mmclock.ElapsedMilliseconds - $mmft) -lt ' + FIND_MS + ')) { break }; $mmds = $mmhd }; if ($mmph -eq 1) { if (-not $mmfront) { continue }; $mmds.Clear(); try { '
+  + 'foreach ($mmph in 0, 1, 2) { if ($mmwc.c -gt 0) { break }; if ($mmph -eq 2) { if (($mmclock.ElapsedMilliseconds - $mmft) -lt ' + FIND_MS + ') { break }; $mmds = $mmhd }; if ($mmph -eq 1) { if (-not $mmfront) { continue }; $mmds.Clear(); try { '
   + '$mmat = $mmroot; if ($mmem.Count -gt 0) { $mmat = $mmem[0] }; $mmab = $mmat.Current.BoundingRectangle; '
   + '$mmup = $mmdw.Normalize($mmae::FromPoint((New-Object System.Windows.Point(($mmab.X + $mmab.Width / 2), ($mmab.Y + $mmab.Height / 2))))); $mmtop1 = $null; '
   + 'for ($mmtr = 0; $mmtr -lt 20 -and $mmup -ne $null -and $mmup.Current.NativeWindowHandle -ne $mmrn; $mmtr++) { if ($mmup.Current.ControlType -eq $mmdt) { $mmtop1 = $mmup }; $mmup = $mmdw.GetParent($mmup) }; '

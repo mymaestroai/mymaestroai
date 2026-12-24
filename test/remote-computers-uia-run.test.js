@@ -56,7 +56,7 @@ const other = { type: 'Window', name: 'Other Page - Chrome', className: 'Chrome_
     children: [{ type: 'Edit', name: 'Other field', value: '', x: 200, y: 150, w: 400, h: 30 }, { type: 'Button', name: 'Other button', x: 620, y: 150, w: 60, h: 30 }] }])] };
 add('O', sim.scenario([sim.browserWindow({ real: false }), other], 500));
 
-const popup = { type: 'Window', name: 'Sign in - Google Chrome', className: 'Chrome_WidgetWin_1', framework: 'Win32', handle: 510, z: 3, x: 600, y: 300, w: 400, h: 200, tag: 'popup',
+const popup = { type: 'Window', name: '', className: 'Chrome_WidgetWin_1', framework: 'Win32', handle: 510, z: 3, x: 600, y: 300, w: 400, h: 200, tag: 'popup',
   children: [pane([{ type: 'Button', name: 'Close', x: 610, y: 310, w: 60, h: 24 }, { type: 'Edit', name: 'Account name', value: '', x: 620, y: 360, w: 300, h: 30 }])] };
 add('P', sim.scenario([sim.browserWindow(), popup], 510));
 
@@ -73,6 +73,16 @@ add('S', noEmpty(base({ legacy: { childrenAfterMs: 600 } })));
 add('T', base({ real: [hidden(), docNode({ childrenAfterMs: 800 })] }));
 add('U', noEmpty(base({ real: [hidden()] })));
 add('V', noEmpty(base({ real: false })));
+add('W', noEmpty(base({ real: [hidden(), docNode()], legacy: {} })));
+{ // the hidden Document is there at once; the visible one itself appears only after 600 ms, in a branch of its own
+  const sc = items[items.length - 1].scenario, late = sim.find(sc.root, 'realDoc'), holder = sim.find(sc.root, 'branchE');
+  const drop = (n) => { n.children = (n.children || []).filter((c) => c !== late); n.children.forEach(drop); };
+  drop(sc.root);
+  holder.z = 3; holder.childrenAfterMs = 600; holder.children = [late];
+}
+const signIn = { type: 'Window', name: 'Sign in - Google Chrome', className: 'Chrome_WidgetWin_1', framework: 'Win32', handle: 510, z: 3, x: 600, y: 300, w: 480, h: 280, tag: 'signin',
+  children: [pane([docNode({ name: 'Sign in', rect: { x: 600, y: 340, w: 480, h: 240 }, controls: [{ type: 'Edit', name: 'Account name', value: '', x: 620, y: 360, w: 300, h: 30 }] })], { childrenAfterMs: 600 })] };
+add('X', sim.scenario([sim.browserWindow(), signIn], 510));
 
 // ---- the one container run --------------------------------------------------------------------------------------------------------------------------
 let memo = null;
@@ -244,7 +254,7 @@ t('O: a Document of ANOTHER window on top, the real one missing: none of its con
   once(r, 'Edit', 'Address and search bar');
   noDuplicates(r);
 });
-t('P: a browser popup of the same class without any Document: no page note, page search under 800 ms', () => {
+t('P: a menu or bubble of the same class, without a title and without any Document: no page note, page search under 800 ms', () => {
   const r = get('P');
   basics(r);
   ok(r, !r.text.includes(uia.PAGE_NOTE) && !r.text.includes(uia.PAGE_EMPTY), 'a page note is there');
@@ -292,4 +302,17 @@ t('V: a browser window of full size without any Document says that no page could
   ok(r, r.lines.filter((l) => l === uia.PAGE_EMPTY).length === 1 && !r.text.includes(uia.PAGE_NOTE), 'PAGE_EMPTY must be there exactly once');
   ok(r, r.parsed.ms.page <= 4600, `the page search took ${r.parsed.ms.page} ms`);
   once(r, 'Edit', 'Address and search bar');
+});
+t('W: a hidden Document at once and the visible Document itself only after 600 ms: the visible page is listed, nothing of the hidden one', () => {
+  const r = get('W');
+  basics(r);
+  for (const [ty, n] of PAGE_CONTROLS) once(r, ty, n);
+  ok(r, !/hidden/i.test(r.text), 'something of the hidden page is in the answer');
+  noDuplicates(r);
+});
+t('X: a small sign-in window whose page appears after 600 ms: its field is listed', () => {
+  const r = get('X');
+  basics(r);
+  once(r, 'Edit', 'Account name');
+  noDuplicates(r);
 });
