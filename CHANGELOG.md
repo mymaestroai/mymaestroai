@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Every agent knows which specialists it can ask.** Each agent now sees a short list of the specialists it may ask, with one line on what each is for, so questions reach the agent that knows the field without you naming it. The list is made fresh for each reply: add, rename or remove an agent and the others know at their next reply. An agent only sees agents it was already allowed to ask. A Maestro that is already set up asks you before turning this on.
+
 - **The fast helper on remote computers can fill in ordinary Windows text boxes, such as the file name in a Save window.** Windows did not describe its own standard buttons and text boxes to your Maestro, so the helper saw boxes without a name or text and refused to type. It now sees them properly, can click a text box that has no name, and can replace what a box holds. Lists of a window's controls also show the right kind and name for more buttons and boxes.
 
 - **The fast helper on remote computers cannot type into the wrong field when the focus jumps.** Its text now goes straight into the field it checked, even if a window pops up or a form moves on to the next field by itself. Where a field only accepts key presses, the helper stops and says so, and your agent can type there itself.

@@ -322,6 +322,20 @@
       "off": "No conditions are collected or counted. Hand-offs work exactly as before.",
       "recommend": "on",
       "recommendWhy": "You see how much of a handed-off job its agent says is finished, and a condition the report skips stands out instead of going unnoticed."
+    },
+    {
+      "id": "specialist-roster",
+      "leadMay": true,
+      "title": "Every agent knows which specialists it can ask",
+      "summary": "Each agent sees a short, always current list of the specialists it may ask, with one line on what each is for. When you add, rename or remove an agent, every other agent's list changes at its next reply.",
+      "changes": "Every agent that may ask others gets a list of the specialists it can reach: the name and the one-line description from that agent's settings card. It is told to ask the matching specialist for work in that field instead of answering from general knowledge. The list is made fresh for each reply, so a new, renamed or removed agent shows at once. An agent only sees agents it is already allowed to ask: a member's agents and yours never see each other's unless an admin allowed it, and an agent kept to itself is on no list and gets none. Agents on a small or local model get the names only.",
+      "benefits": "Questions reach the agent that knows the field, without you naming it, and a specialist you add is used from the start.",
+      "costs": "Each reply reads one more line for each specialist, about 15 words each and never more than 60 lines, and agents may ask each other more often, which uses more of your plan or budget.",
+      "check": "Which specialists here have no one-line description, or one that doesn't say what they are for (the list shows that line), and which agents often answer questions a specialist here should get.",
+      "on": "Every agent sees the specialists it may ask and what each is for, and the list keeps itself current.",
+      "off": "Agents see only the general helpers, and look up the others when they think of it, as before.",
+      "recommend": "on",
+      "recommendWhy": "Your agents send work to the specialist who knows the field, and new specialists are found without extra steps."
     }
   ]
 }
