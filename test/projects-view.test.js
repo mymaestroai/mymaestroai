@@ -318,7 +318,7 @@ function fakeStore(list) {
 
 test('project tool: the spec (name project, every argument optional) and what it sets', () => {
   assert.equal(pt.SPEC.name, 'project');
-  assert.deepEqual(Object.keys(pt.SPEC.params), ['project', 'title', 'summary', 'state', 'decision', 'result', 'eta']);
+  assert.deepEqual(Object.keys(pt.SPEC.params), ['project', 'title', 'summary', 'state', 'decision', 'result', 'eta', 'design']);   // design: gated by design-records
   for (const p of Object.values(pt.SPEC.params)) assert.equal(p.optional, true);
   const store = fakeStore([proj(PJ), proj(PJ2, { lead: 'other' })]);
   const d = { store, resolve: () => ({ project: PJ }), turnProject: () => PJ, turnId: 'turn-5', etaAt: (h, m) => Date.UTC(2026, 10, 29, h, m), now: () => NOW };

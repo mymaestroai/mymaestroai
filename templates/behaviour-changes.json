@@ -294,6 +294,34 @@
       "off": "Agents cannot use team boards. Existing boards and their notes stay and can still be read by you.",
       "recommend": "on",
       "recommendWhy": "Agents that share a project stay in step with short notes you can read, and you decide about anyone outside their usual circle."
+    },
+    {
+      "id": "design-records",
+      "leadMay": true,
+      "title": "Projects keep a lasting design record",
+      "summary": "Every project your agents hand work on gets a small design folder of four short files: what the project is, how it works now, each decision with its reason, and a list of the changes made. Your Maestro makes the folder at the project's first hand-off, in the lead agent's own files folder, and agents read it before they start work. A new agent, or you, can pick the project up months later and see why things are as they are.",
+      "changes": "When an agent hands work to another, your Maestro makes a design folder for the project if it does not have one yet, with the four short files. Agents read the folder before they start and say which of the files they updated when they report; your Maestro then checks which files really changed, so a claim without a change shows up. When a project is marked done and its record has not changed, the agent gets one reminder, and only one. A project with a filled-in record stays in the Tasks view's list even when it is old; projects with no record are still set aside after 30 days without activity. Work that leaves nothing lasting can be marked as having no folder, and an agent that says so gets no folder at all. An existing design folder elsewhere can be used instead of a new one.",
+      "benefits": "You or a new agent can take up a project months later and see what it is, how it works and why each decision was made, instead of guessing from the finished work.",
+      "costs": "A little extra reading and writing at each hand-off, and a small folder of four files for each project that gets one.",
+      "check": "Which projects here run for weeks or are handed between agents (they gain the most), and whether any of them hold matters you would rather not write down.",
+      "on": "Handed work gets a design folder at the project's first hand-off, agents read it and say which files they updated, and a project with a filled-in record stays in the Tasks view. You can read every folder.",
+      "off": "No new folders are made and agents are not told about records. Folders already made and projects already kept stay as they are and you can still read them.",
+      "recommend": "on",
+      "recommendWhy": "A project handed between agents keeps a record you can read months later, and it costs only a little extra reading and writing at each hand-off."
+    },
+    {
+      "id": "hand-off-done-means",
+      "leadMay": true,
+      "title": "Handed-off work is checked against what done means",
+      "summary": "An agent handing work to another can say what finished looks like: up to ten short conditions. The agent doing the work ends its report by saying met or not met for each one, and your Maestro counts them at the top of the report. A condition without an answer does not count as met. This is the working agent's own account of its work, not an independent check of it.",
+      "changes": "The agent handing work over may list up to ten conditions that finished work has to meet, one per line. The other agent is told them, checks its work against each before it ends, and closes its report with one line per condition saying met or not met. Your Maestro counts the answers and puts the count at the top of the report that comes back: how many are met, which are not met, and which were not answered. A condition without an answer does not count as met. The count is the working agent's own account, not a separate check. An agent also gets a warning when it hands off work that looks much the same as something it already has open; the work still starts, and the agent can cancel one or send what is new to the other.",
+      "benefits": "You see at a glance how much of the job its agent says is finished, and a condition the report skips stands out instead of going unnoticed.",
+      "costs": "A few more lines in each hand-off and each report, and a short count added to the report your Maestro passes on.",
+      "check": "Which agents here hand work to other agents often (they gain the most), and whether your projects already say what done means somewhere else.",
+      "on": "Agents handing work over can list up to ten conditions, the other agent answers each one in its report, and your Maestro counts the answers at the top of the report.",
+      "off": "No conditions are collected or counted. Hand-offs work exactly as before.",
+      "recommend": "on",
+      "recommendWhy": "You see how much of a handed-off job its agent says is finished, and a condition the report skips stands out instead of going unnoticed."
     }
   ]
 }
