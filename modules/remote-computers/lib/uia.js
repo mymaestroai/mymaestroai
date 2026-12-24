@@ -83,6 +83,9 @@ const PICK_EXACT = PICK.slice(0, PICK.indexOf(WALK_FROM)) + EXACT_CHECK + PICK.s
 // skipped and their children promoted, and a matching Document is what stops the sibling navigation from climbing out of the page. Nothing of a value is cached;
 // a value is read only for a field or the top document, and never of a password field. A list item that only wraps a link of the same name is left out: the link is listed.
 // Chrome builds the page's tree only after somebody asks, so an empty answer is asked again for a short time. A failure leaves the ordinary walk as it is.
+// Exact only: the whole name of a control whose name the list cuts (nf), one character more than MAX_NAME at most, so that the helper's refusal words are looked for in all of it.
+const MAX_NAME = 1000;
+const FULL_NAME = `$mmnf = [string]$mmc.Name; if ($mmnf.Length -gt ${MAX_TEXT}) { $mmo['nf'] = $mmnf.Substring(0, [Math]::Min($mmnf.Length, ${MAX_NAME + 1})) }`;
 const PAGE_CACHE = '$mmcr = New-Object System.Windows.Automation.CacheRequest; '
   + 'foreach ($mmpp in @($mmae::NameProperty, $mmae::ControlTypeProperty, $mmae::BoundingRectangleProperty, $mmae::IsEnabledProperty, $mmae::HasKeyboardFocusProperty, $mmae::IsPasswordProperty, $mmae::IsOffscreenProperty)) { [void]$mmcr.Add($mmpp) }; '
   + '$mmcr.TreeFilter = [System.Windows.Automation.Automation]::RawViewCondition';
@@ -99,7 +102,7 @@ const PAGE_PUT = '$mmput = { param($mme, $mmtop) try { $mmc = $mme.Cached; $mmr 
   + "$mmy = $mmc.ControlType; $mmv = ''; if (($mmtop -or $mmy -eq $mmcty::Edit -or $mmy -eq $mmcty::ComboBox -or $mmy -eq $mmcty::Spinner) -and -not $mmc.IsPassword) { try { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } } catch { $mmv = '' } }; "
   + "$mmo = [ordered]@{ t = ($mmy.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
   + "if ($mmpf -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
-  + "if ($mmids) { if ($mmri) { $mmo['rid'] = $mmri }; if ($mmpw) { $mmo['wh'] = [string]$mmpw } }; "
+  + "if ($mmids) { " + FULL_NAME + "; if ($mmri) { $mmo['rid'] = $mmri }; if ($mmpw) { $mmo['wh'] = [string]$mmpw } }; "
   + "if (-not $mmtop -and -not $mmst.d) { $mmst.d = $true; & $mmput $mmdc $true }; Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; $mmwc.n++; if (-not $mmtop) { $mmst.n++ } } } } catch { } }";
 const PAGE_WALK = 'foreach ($mmsel in @($mmfc, $mmac)) { '
   + '$mmtw = New-Object System.Windows.Automation.TreeWalker((New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@($mmisdoc, (New-Object System.Windows.Automation.AndCondition(,[System.Windows.Automation.Condition[]]@($mmons, $mmsel))))))); '
@@ -191,7 +194,7 @@ const BODY = [
     + "$mmo = [ordered]@{ t = ($mmc.ControlType.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut ($mmc.Name)); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
     + "if ($mmfront -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
     // Exact only: the runtime id and the top-level window of the element (from the nearest window handle carried down the queue). A failure leaves them out, never the element.
-    + "if ($mmids) { try { $mmri = (($mme.GetRuntimeId()) -join '.'); if ($mmri) { $mmo['rid'] = $mmri } } catch { }; if ($mmh -ne 0) { try { $mmrw = ([MMIn]::GetAncestor([IntPtr]$mmh, 2)).ToInt64(); if ($mmrw -ne 0) { $mmo['wh'] = [string]$mmrw } } catch { } } }; "
+    + "if ($mmids) { " + FULL_NAME + "; try { $mmri = (($mme.GetRuntimeId()) -join '.'); if ($mmri) { $mmo['rid'] = $mmri } } catch { }; if ($mmh -ne 0) { try { $mmrw = ([MMIn]::GetAncestor([IntPtr]$mmh, 2)).ToInt64(); if ($mmrw -ne 0) { $mmo['wh'] = [string]$mmrw } } catch { } } }; "
     + "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); $mmn++; " + PAGE_INNER + " } } catch { }; "
     + 'if ($mmd -lt $mmdepth) { try { $mmk = $mmwalker.GetFirstChild($mme); while ($mmk -ne $null) { $mmkh = $mmh; if ($mmids) { try { $mmkn = $mmk.Current.NativeWindowHandle; if ($mmkn -ne 0) { $mmkh = $mmkn } } catch { } }; $mmq.Enqueue(@($mmk, ($mmd + 1), $mmkh)); $mmk = $mmwalker.GetNextSibling($mmk) } } catch { } } }; '
     + "if ($mmq.Count -gt 0) { $mmmore = $true } }",
@@ -273,6 +276,7 @@ function parseUia(stdout, shot) {
       // rid, wh (exact variant): which control and which top-level window, for the hands helper's focus check
       if (typeof j.rid === 'string' && j.rid.length <= 200 && win.FOCUS_ID.test(j.rid)) el.rid = j.rid;
       if (windowId(j.wh)) el.wh = j.wh;
+      if (typeof j.nf === 'string' && j.nf) el.full = j.nf;   // the whole name (exact variant, only when the name is cut)
       out.windows[out.windows.length - 1].elements.push(el);
     }
   }
@@ -318,7 +322,7 @@ function hitMatches(e, shot) {
 // The text for the agent. `clean` is the server's text cleaner (control characters out, secrets hidden, cut). Cut at MAX_BYTES with a note.
 // A double quote in a name or a window title is written as backslash + double quote; in a value (inside [ ]) it is written as it is; backslashes stay as they are.
 // Also returns `list`: the controls really shown in the text (not the ones cut off), each { n, type, name, value, x, y, w, h, cx?, cy? } with the real name and value;
-// cx, cy only when the text gives a click point. The helper uses the list instead of reading the text back. rid and wh, when known, are on the list only,
+// cx, cy only when the text gives a click point. The helper uses the list instead of reading the text back. rid, wh and full (the whole name of a control whose name is cut), when known, are on the list only,
 // never in the text.
 function formatElements(parsed, shot, clean) {
   const q = (s) => clean(s, MAX_TEXT).replace(/"/g, '\\"');
@@ -340,7 +344,7 @@ function formatElements(parsed, shot, clean) {
       const hasPoint = !behind && hitMatches(e, shot) && pointInside(e, shot, e.cx, e.cy);
       const point = behind ? '' : hasPoint ? ` click ${e.cx},${e.cy}` : ' covered or too small to click by point';
       const type = clean(e.type, 40) || 'Unknown';
-      const el = { n, type, name: clean(e.name, MAX_TEXT), value: e.value ? clean(e.value, MAX_TEXT) : '', x: b.x, y: b.y, w: b.w, h: b.h, ...(hasPoint ? { cx: e.cx, cy: e.cy } : {}), ...(e.rid ? { rid: e.rid } : {}), ...(e.wh ? { wh: e.wh } : {}) };
+      const el = { n, type, name: clean(e.name, MAX_TEXT), value: e.value ? clean(e.value, MAX_TEXT) : '', x: b.x, y: b.y, w: b.w, h: b.h, ...(hasPoint ? { cx: e.cx, cy: e.cy } : {}), ...(e.rid ? { rid: e.rid } : {}), ...(e.wh ? { wh: e.wh } : {}), ...(e.full ? { full: e.full } : {}) };
       add(`${n}. ${type} "${q(e.name)}"${value} (${b.x},${b.y} ${b.w}x${b.h})${point}${e.enabled ? '' : ' disabled'}${e.focused ? ' focused' : ''}`, el);
     }
     if (behind && !guessed) add(BEHIND);
@@ -358,4 +362,4 @@ function formatElements(parsed, shot, clean) {
   return { text, count: n, list: owner.slice(0, shown).filter(Boolean) };
 }
 
-module.exports = { PAGE_NOTE, PAGE_EMPTY, PAGE_MORE, PAGE, ZORDER_NOTE, NO_PROVIDERS, uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, OK };
+module.exports = { PAGE_NOTE, PAGE_EMPTY, PAGE_MORE, PAGE, ZORDER_NOTE, NO_PROVIDERS, uiaScript, filterData, parseUia, toShot, shotToScreen, pointInside, BEHIND, PICK, PICK_EXACT, formatElements, UIA_CS, BODY, MAX_BYTES, MAX_DEPTH, MAX_LIMIT, MAX_FILTER, MAX_NAME, OK };

@@ -76,6 +76,10 @@ add('S', noEmpty(base({ legacy: { childrenAfterMs: 600 } })));
 add('T', base({ real: [hidden(), docNode({ childrenAfterMs: 800 })] }));
 add('U', noEmpty(base({ real: [hidden()] })));
 add('V', noEmpty(base({ real: false })));
+const LONG_NAME = `${'Order summary '.repeat(12)}Pay now`;   // longer than the list shows; one on the page, one in an ordinary window
+const longPage = () => base({ real: { controls: [{ type: 'Button', name: LONG_NAME, x: 200, y: 150, w: 400, h: 30 }] } });
+add('AA', longPage()); add('AA2', longPage(), { exact: false });
+add('AB', sim.scenario([{ type: 'Window', name: 'Form', className: 'Demo', framework: 'Win32', handle: 700, x: 100, y: 100, w: 800, h: 600, children: [{ type: 'Button', name: LONG_NAME, x: 200, y: 150, w: 400, h: 30 }] }], 700));
 add('Y', base({ window: { handleThrows: 50 } }));   // the window's handle can never be read: the page search cannot start
 add('W', noEmpty(base({ real: [hidden(), docNode()], legacy: {} })));
 { // the hidden Document is there at once; the visible one itself appears only after 600 ms, in a branch of its own
@@ -435,3 +439,13 @@ t('KQ: the runtime id can never be read: held, id empty; it can never be confirm
   assert.throws(() => win.keyScript({ keys: 'enter', check: { confirmed: { id: '', name: 'Buy now' } } }), /cannot|not one that can be checked/);
 });
 t('the key scenarios\' ids are the ones the simulator gives (tree order)', () => { assert.strictEqual(kget('KD').check.id, ID3); });
+t('AA, AB: a name the list cuts comes back whole beside it, on a page and in an ordinary window; only in the exact variant', () => {
+  for (const name of ['AA', 'AB', 'AA2']) {
+    const r = get(name);
+    basics(r);
+    const els = r.parsed.windows.flatMap((w) => w.elements).filter((e) => e.type === 'Button' && e.name.startsWith('Order summary'));
+    ok(r, els.length === 1 && els[0].name === LONG_NAME.slice(0, 120), `${name}: the cut name`);
+    ok(r, els[0].full === (name === 'AA2' ? undefined : LONG_NAME), `${name}: the whole name, got ${els[0].full}`);
+    ok(r, !r.text.includes('Pay now'), `${name}: the text shows the cut name only`);
+  }
+});

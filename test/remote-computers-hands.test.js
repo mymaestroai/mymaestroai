@@ -2383,10 +2383,38 @@ test('key check: a name too long to check and a control without an id are refuse
   const out = [];
   t.script = async (call) => { out.push(await call('hands_key', { keys: 'enter' }), await call('hands_key', { keys: 'space' })); await call('hands_done', { status: 'stuck', summary: 'no' }); };
   const run = await t.do({});
-  assert.match(t.text(out[0]), /too long to check, so the key was not pressed/);
+  assert.match(t.text(out[0]), /full name of that control is too long to check, so it was not pressed/);
   assert.match(t.text(out[1]), /could not identify the selected control, so the key was not pressed/);
   assert.ok(out.every((r) => r.isError));
   assert.strictEqual(run.steps.used, 0);
+});
+
+test('click: the refusal words are looked for in the whole name, also in the part the list cuts off; a name too long to check is refused', async () => {
+  const at = (i) => ({ x: 960, y: 100 * i, w: 120, h: 48, cx: 420, cy: Math.round((100 * i + 24) / SY), wh: '1001' });
+  const summary = 'Order summary '.repeat(20);
+  const cut = (s) => s.slice(0, 120);
+  const els = [
+    { n: cut(`A ${summary}`), nf: `A ${summary}Pay now`, rid: '7.1', ...at(1) },
+    { n: cut(`B ${summary}`), nf: `B ${summary}and details`, rid: '7.2', ...at(2) },
+    { n: cut(`C ${summary}`), nf: `C ${summary.repeat(5)}`.slice(0, 1001), rid: '7.3', ...at(3) },
+  ];
+  for (const allow of [undefined, ['pay']]) {
+    const t = setup({ els });
+    const out = [];
+    let list;
+    t.script = async (call) => {
+      list = t.text(await call('hands_elements'));
+      for (const index of [1, 2, 3]) { out.push(await call('hands_click', { index })); await call('hands_elements'); }
+      await call('hands_done', { status: 'done', summary: 'ok' });
+    };
+    await t.do(allow ? { allow } : {});
+    assert.ok(!list.includes('Pay now') && !list.includes('and details'), 'the list shows the cut name only');
+    assert.strictEqual(!!out[0].isError, !allow, t.text(out[0]));
+    if (!allow) assert.match(t.text(out[0]), /Refused: "A Order summary[^"]*" would buy.*\(pay\)/);
+    assert.ok(!out[1].isError, t.text(out[1]));
+    assert.match(t.text(out[2]), /too long to check, so it was not pressed/);
+    assert.strictEqual(t.runs().length, allow ? 2 : 1, 'only the clicks that may go');
+  }
 });
 
 test('key check: a control whose name keeps changing is not pressed: three commands, every one refused', async () => {

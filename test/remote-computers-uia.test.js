@@ -629,7 +629,7 @@ test('uia script: ids and top-level windows: ROOT_OF, the focus wh, rid and wh o
     assert.match(s, /\$mmq\.Enqueue\(@\(\$mmroot, 0, \$mmh\)\)/);
     assert.match(s, /\$mmd = \$mmi\[1\]; \$mmh = \$mmi\[2\]; try \{ \$mmc = \$mme\.Current/, 'the handle is taken outside the element\'s own try');
     assert.match(s, /\$mmkh = \$mmh; if \(\$mmids\) \{ try \{ \$mmkn = \$mmk\.Current\.NativeWindowHandle; if \(\$mmkn -ne 0\) \{ \$mmkh = \$mmkn \} \} catch \{ \} \}; \$mmq\.Enqueue\(@\(\$mmk, \(\$mmd \+ 1\), \$mmkh\)\)/);
-    assert.match(s, /if \(\$mmids\) \{ try \{ \$mmri = .*\$mmo\['rid'\] = \$mmri.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmh, 2\).*\$mmo\['wh'\] = \[string\]\$mmrw/);
+    assert.match(s, /if \(\$mmids\) \{ \$mmnf = [^}]*\}; try \{ \$mmri = .*\$mmo\['rid'\] = \$mmri.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmh, 2\).*\$mmo\['wh'\] = \[string\]\$mmrw/);
     assert.doesNotMatch(s, /[\r\n]/);
     for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
   }
