@@ -785,7 +785,7 @@ test('tools: tools/list describes every tool for an agent, with the level it nee
   assert.deepStrictEqual(by.scroll.inputSchema.required, ['computer', 'amount']);
   for (const n of ['click', 'scroll']) { assert.strictEqual(by[n].inputSchema.properties.shot.type, 'string'); assert.match(by[n].description, /shot id/); }
   assert.match(by.screenshot.description, /shot id/);
-  assert.doesNotMatch(by.screenshot.description, /Files folder|file path/, 'the picture is returned inline, not saved for the agent');
+  assert.doesNotMatch(by.screenshot.description, /file path/, 'the picture is returned inline; only save true also writes it, and only into the agent\'s own Files folder');
 });
 
 test('tools: computers maps the group list; a call with no agent from the hub is refused', async () => {

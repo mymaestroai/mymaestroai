@@ -47,7 +47,8 @@ Mouse and keyboard control works on Windows only. Do not sign in to My Maestro o
 - After restoring a backup, every agent asks again.
 - Look may run a fixed, read-only screen-layout check on Windows computers with more than one screen, to find the main screen; it never changes anything.
 - Everything is logged. The server also keeps what agents run and type in its own log, so a password typed there stays in that log.
-- Screenshots go to the agent in its reply. They are not written to your Maestro's shared folders. The connector keeps its own private copy (the newest 200 per computer).
+- Screenshots go to the agent in its reply. They are written to your Maestro's folders only when the agent asks for it with save true, and then only into that agent's own Files folder. The connector keeps its own private copy (the newest 200 per computer).
+- To show you a picture, an agent takes the screenshot (or a batch) with save true and pastes the markdown line it gets back on its own line in its reply. Saved pictures stay until they are deleted, so it should use this when someone should see the screen, not for every look.
 - A click must name the shot id of the screenshot the agent looked at. It works for 10 minutes and is refused if the screen size changed.
 
 ## Working fast

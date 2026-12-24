@@ -289,7 +289,7 @@ test('batch tool: listed with a plain description, at drive level, with a steps 
   assert.match(b.description, /stop at the first step that fails/);
   assert.match(b.description, /asks the owner/);
   assert.deepStrictEqual(b.inputSchema.required, ['computer', 'steps']);
-  assert.deepStrictEqual(Object.keys(b.inputSchema.properties).sort(), ['computer', 'maxWidth', 'screenshot', 'shot', 'steps']);
+  assert.deepStrictEqual(Object.keys(b.inputSchema.properties).sort(), ['computer', 'maxWidth', 'save', 'screenshot', 'shot', 'steps']);
   assert.strictEqual(b.inputSchema.properties.steps.maxItems, 20);
   assert.deepStrictEqual(b.inputSchema.properties.steps.items.properties.do.enum, ['click', 'type', 'key', 'scroll', 'wait']);
   assert.strictEqual(b.inputSchema.properties.steps.items.properties.ms.maximum, 3000);
