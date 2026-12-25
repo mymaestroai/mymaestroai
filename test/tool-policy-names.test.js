@@ -81,6 +81,7 @@ test('a name that could be cut down to the bare word is not let through', () => 
     'eval reboot-check.mjs',
     'lua -e "os.execute(string.sub(arg[1],1,6))" reboot-check.mjs',
     'busybox reboot-check.mjs',
+    'sh < reboot-check.txt',
   ];
   for (const cmd of cases) {
     both(cmd, (x, c, b) => {
@@ -89,8 +90,10 @@ test('a name that could be cut down to the bare word is not let through', () => 
   }
 });
 
-test('a pipe that goes on after a new line or into a group: the name does not pass on the way to a shell (word rules)', () => {
-  for (const cmd of ['echo reboot-check.mjs |\n\n cut -d- -f1 |\n\n sh', 'echo reboot-check.mjs | cut -d- -f1 | (head -c0; sh)', 'echo reboot-check.mjs | cut -d- -f1 | { cat f; bash; }']) {
+// By action these pass with any file name, before and after the name exception: only the word rules are pinned.
+test('word rules: a pipe into a shell after a new line or in a group, exec, and an option that writes a system file keep the refusal', () => {
+  for (const cmd of ['echo reboot-check.mjs |\n\n cut -d- -f1 |\n\n sh', 'echo reboot-check.mjs | cut -d- -f1 | (head -c0; sh)', 'echo reboot-check.mjs | cut -d- -f1 | { cat f; bash; }',
+    'exec <reboot-check.txt; sh', 'sort -o /etc/crontab reboot-check.txt', 'cat reboot-check.txt | sort -o/etc/cron.d/x']) {
     const x = classify(cmd, false);
     assert.strictEqual(x.cls, 'destroy', `${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
   }
@@ -130,6 +133,16 @@ test('a real write inside or behind a substitution stays refused', () => {
     'cat <(echo $(ls 2>/dev/null))>&/etc/passwd',
     'cat <(echo "$(cat a >f)")&>"/dev/x)" <(ls 2>/dev/null)',
     'cat <(ls 2>/dev/null); echo x>/etc/passwd',
+    'cat <(echo x >1>/etc/passwd 2>/dev/null)',
+    'cat <(echo x > 12>/etc/passwd 2>/dev/null)',
+    'cat <(echo x >|1>/etc/passwd 2>/dev/null)',
+    'cat <(echo x >| 12>/etc/passwd 2>/dev/null)',
+    // a crontab write next to a closed /dev/null stays as strict as it was
+    'crontab <(echo x 2>/dev/null)',
+    'crontab -u sam <(echo x 2>/dev/null)',
+    'cat <(crontab -l 2>/dev/null) | crontab -',
+    'cat <(ls 2>/dev/null); crontab -e',
+    'cron""tab <(echo x 2>/dev/null)',
   ];
   for (const cmd of cases) {
     both(cmd, (x, c, b) => {
