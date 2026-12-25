@@ -29,9 +29,9 @@ function freshDir(scratchRoot, ...parts) {
 // models: [{ id, label, vision }]; step: (modelId) => stepFn; only: task id or list of ids (optional).
 // onTask: optional callback ({ model, task, status, ms, detail }) called right after each task finishes.
 // opts for tests: now() (ms), sampler (GPU sampler), gpuIntervalMs, tasks (override task list), skipSpeed,
-// loaderFor(modelId) -> { ensure(warm) } | null (default: providers.loadGuard, which asks the local proxy's /running).
+// cardFor(modelId) -> the UUID of the graphics card the model is set to, or null; loaderFor(modelId) -> { ensure(warm) } | null (default: providers.loadGuard, which asks the local proxy's /running).
 // samples: [text] real requests of the owner, replayed after the tasks (see lib/samples.js); never counted in passes or the verdict.
-async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, tasks = TASKS, skipSpeed = false, docker, samples = [], beforeSample, sealSamples, loaderFor = (id) => providers.loadGuard(id) }) {
+async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now = () => Date.now(), sampler, gpuIntervalMs, cardFor = () => null, tasks = TASKS, skipSpeed = false, docker, samples = [], beforeSample, sealSamples, loaderFor = (id) => providers.loadGuard(id) }) {
   const onlySet = only ? new Set([].concat(only)) : null;
   const results = { id: 'trial-' + now(), startedAt: new Date(now()).toISOString(), finishedAt: null, models: [] };
   const clock = { now };
@@ -141,7 +141,8 @@ async function runTrial({ models, step, outFile, scratchRoot, only, onTask, now 
       if (!skipSpeed && (!onlySet || onlySet.has('speed'))) entry.speed = await measureSpeed(stepFn);
     };
     try {
-      const g = await gpuPeakMb(work, { sample: sampler, intervalMs: gpuIntervalMs });
+      let card = null; try { card = cardFor(model.id) || null; } catch { card = null; }   // the tried model's own card (null: the card whose use grew most)
+      const g = await gpuPeakMb(work, { sample: sampler, intervalMs: gpuIntervalMs, card });
       entry.gpuPeakMb = g.peakMb;
     } catch (e) {
       entry.error = (e && e.message) || String(e);

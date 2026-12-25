@@ -786,7 +786,7 @@ test('add of a model file larger than the free graphics memory, with no extraArg
   let r = await call(t, { action: 'add', id: 'fit-on', model: { engine: 'llama.cpp', path: big } });
   assert.equal(env.lm.models.get('fit-on').extraArgs, '--fit on');
   assert.match(r.out, /"--fit on" is set in the extra arguments/); assert.match(r.out, /larger than the free graphics memory/);
-  assert.match(r.cards[0].change.meaning, /--fit on/); assert.equal(row(r.cards[0], 'Extra arguments'), '--fit on');
+  assert.match(r.cards[0].change.meaning, /--fit on/); assert.match(JSON.stringify(r.cards[0].change), /Saving this stops the local models that are loaded now/); assert.equal(row(r.cards[0], 'Extra arguments'), '--fit on');
   // enough memory, not supported, no GPU answer, extraArgs given, another engine: nothing added
   const cases = [
     ['roomy', fit(64 * 1048576, bin), { engine: 'llama.cpp', path: big }, undefined],
@@ -827,4 +827,44 @@ test('the tool text, the zod shape, the hub map line and the docs paragraph say 
   const recs = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'templates', 'settings-records.json'), 'utf8')).records;
   for (const id of ['OPT-1107', 'OPT-1108']) { const r = recs.find((x) => x.id === id); assert.ok(r, id); assert.equal(r.who, 'admin'); assert.equal(r.lead, 'screen'); }
   assert.deepEqual(execFileSync(process.execPath, ['-e', 'console.log(1)'], { encoding: 'utf8', env: {} }).trim(), '1');
+});
+
+// ── --fit and a chosen graphics card ──────────────────────────────────────────────────────────────────
+test('free graphics memory of ONE card: nvidia-smi is asked with --id=<uuid>; an automatic entry keeps the sum of all cards', async () => {
+  const UID = 'GPU-11111111-2222-3333-4444-555555555555';
+  const asked = [];
+  const run = (args) => { asked.push(args); return args.some((a) => a.startsWith('--id=')) ? '700\n' : '1000\n500\n'; };
+  assert.equal(files.freeGpuBytes({ run }), 1500 * 1048576);
+  assert.deepEqual(asked[0], ['--query-gpu=memory.free', '--format=csv,noheader,nounits']);
+  assert.equal(files.freeGpuBytes({ run, id: UID }), 700 * 1048576);
+  assert.deepEqual(asked[1], [`--id=${UID}`, '--query-gpu=memory.free', '--format=csv,noheader,nounits']);
+  assert.equal(files.freeGpuBytes({ run, id: 'not a uuid; rm' }), null, 'a text that is no card UUID is never passed on');
+  assert.equal(asked.length, 2);
+  assert.equal(files.freeGpuBytes({ run: () => { throw new Error('no such card'); }, id: UID }), null);
+});
+
+test('add with a chosen card is compared with that card\'s free memory only, and the note says so; an automatic entry keeps the sum', async () => {
+  const UID = 'GPU-11111111-2222-3333-4444-555555555555';
+  const counter = path.join(fresh('cnt'), 'n'); fs.writeFileSync(counter, '');
+  const bin = fakeBin('llama-server', '  -fit, --fit [on|off]  fit', counter);
+  const big = path.join(fresh('m'), 'big.gguf'); fs.writeFileSync(big, Buffer.alloc(5 * 1048576));   // 5 MiB
+  // two cards of 4 MiB free each (8 MiB together): the file fits the sum, not the one card
+  const perCard = { run: (args) => (args.some((a) => a.startsWith('--id=')) ? '4\n' : '4\n4\n') };
+  const fitOf = (rec) => files.fitFor(rec, { llamaServer: () => bin, fit: (b) => files.fitSupported(b), run: perCard.run });
+  assert.equal(fitOf({ engine: 'llama.cpp', path: big }), null, 'automatic: 8 MiB free together, the 5 MiB file fits');
+  const f = fitOf({ engine: 'llama.cpp', path: big, gpu: UID });
+  assert.equal(f.args, '--fit on');
+  assert.match(f.note, /larger than the free memory of its graphics card \(/);
+  assert.doesNotMatch(f.note, /free graphics memory/);
+  // the injected freeGpu gets the card
+  let got = 'unset';
+  files.fitFor({ engine: 'llama.cpp', path: big, gpu: UID }, { freeGpu: (g) => { got = g; return 1; }, llamaServer: () => bin, fit: () => true });
+  assert.equal(got, UID);
+  files.fitFor({ engine: 'llama.cpp', path: big }, { freeGpu: (g) => { got = g; return 1; }, llamaServer: () => bin, fit: () => true });
+  assert.equal(got, null);
+  // through the tool: the card's free memory is the one that counts
+  const env = newLm();
+  const t = makeTool(env, { fit: { freeGpu: (g) => (g ? 2 * 1048576 : 64 * 1048576), llamaServer: () => bin, fit: (b) => files.fitSupported(b) } });
+  const auto = await call(t, { action: 'add', id: 'fit-auto', model: { engine: 'llama.cpp', path: big } });
+  assert.equal(env.lm.models.get('fit-auto').extraArgs, '', auto.out);
 });

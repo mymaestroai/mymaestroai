@@ -803,22 +803,25 @@ async function handleHttpRequest(req, res) {
       const lm = localModels(); const b = (await authJson()) || {};
       try {
         if (pathname === '/api/local-models/settings' && req.method === 'POST') { const before = lm.state().port; const s = lm.update(b); const r = await lm.apply(); return jsonResponse(res, 200, { ok: true, settings: s, problems: r.problems, note: before !== s.port && r.running ? 'Port changed: press Restart.' : '' }); }
-        if (pathname === '/api/local-models/models' && req.method === 'POST') { const model = lm.models.upsert(b); const r = await lm.apply(); return jsonResponse(res, 200, { ok: true, model, running: r.running, problems: r.problems }); }
+        if (pathname === '/api/local-models/models' && req.method === 'POST') { const g = b.gpu === undefined ? null : await lm.resolveGpu(b.gpu, lm.models.get(b.id)); const kept = g || lm.models.get(b.id) || {};   /* no gpu in the body: the card stored at this very moment stays */ const model = lm.models.upsert({ ...b, gpu: kept.gpu, gpuName: kept.gpuName }); const r = await lm.apply(); return jsonResponse(res, 200, { ok: true, model, running: r.running, problems: r.problems }); }
         { const m = pathname.match(/^\/api\/local-models\/models\/([^/]+)$/); if (m && req.method === 'DELETE') { lm.models.remove(decodeURIComponent(m[1])); const r = await lm.apply(); return jsonResponse(res, 200, { ok: true, problems: r.problems }); } }
         if (pathname === '/api/local-models/scan' && req.method === 'POST') { const dirs = Array.isArray(b.dirs) && b.dirs.length ? b.dirs : (lm.state().modelsDirs.length ? lm.state().modelsDirs : lm.defaultModelsDirs()); return jsonResponse(res, 200, { ok: true, dirs, found: lm.scan(dirs) }); }
         if (pathname === '/api/local-models/install/llama-swap' && req.method === 'POST') return jsonResponse(res, 200, { ok: true, ...(await lm.installLlamaSwap()) });
         if (pathname === '/api/local-models/install/llama-cpp' && req.method === 'POST') {
-          const job = await getJobRunner().run({ owner: (req.hubUser && req.hubUser.id) || 'maestro', name: 'build llama.cpp (llama-server)', command: lm.llamaCppBuildCommand(), cwd: __dirname, timeoutMinutes: 90 });
+          // the build holds code for every graphics card in this computer (one chip: the command is the one it always was)
+          let chips = []; try { chips = typeof lm.buildChips === 'function' ? await lm.buildChips() : []; } catch { chips = []; }
+          const job = await getJobRunner().run({ owner: (req.hubUser && req.hubUser.id) || 'maestro', name: 'build llama.cpp (llama-server)', command: lm.llamaCppBuildCommand({ chips }), cwd: __dirname, timeoutMinutes: 90 });
           return jsonResponse(res, 200, { ok: true, jobId: job && job.id ? job.id : null });
         }
         if (pathname === '/api/local-models/start' && req.method === 'POST') return jsonResponse(res, 200, { ok: true, ...(await lm.start()) });
         if (pathname === '/api/local-models/stop' && req.method === 'POST') return jsonResponse(res, 200, { ok: true, ...(await lm.stop()) });
         if (pathname === '/api/local-models/restart' && req.method === 'POST') return jsonResponse(res, 200, { ok: true, ...(await lm.restart()) });
-        if (pathname === '/api/local-models/apply' && req.method === 'POST') return jsonResponse(res, 200, { ok: true, ...(await lm.apply()) });
+        if (pathname === '/api/local-models/apply' && req.method === 'POST') return jsonResponse(res, 200, { ok: true, ...(await lm.apply({ force: true })) });
         if (pathname === '/api/local-models/unload' && req.method === 'POST') { const r = await lm.unload(b.id || null); return jsonResponse(res, r.status < 400 ? 200 : 502, { ok: r.status < 400, status: r.status, text: r.text.slice(0, 200) }); }
         if ((pathname === '/api/local-models/load' || pathname === '/api/local-models/test') && req.method === 'POST') {
           const id = String(b.id || ''); if (!lm.models.get(id)) return jsonResponse(res, 404, { error: 'no such model' });
           const test = pathname.endsWith('/test'); const t0 = Date.now();
+          const why = await lm.cardProblem(id); if (why) return jsonResponse(res, 409, { error: why });   // before the count below: a refused load is never "in flight"
           const endLocal = require('./lib/local-inflight').begin();   // a request to a local model: counted until its answer is read (the engine update waits for none)
           let r, j;
           try {
@@ -826,6 +829,7 @@ async function handleHttpRequest(req, res) {
             j = await r.json().catch(() => ({}));
           } finally { endLocal(); }
           const ms = Date.now() - t0;
+          if (!r.ok) { const now = await lm.cardProblem(id, { fresh: true }); if (now) return jsonResponse(res, 409, { error: now }); }
           if (!r.ok) return jsonResponse(res, 502, { error: `proxy answered HTTP ${r.status}: ${JSON.stringify(j).slice(0, 300)}` });
           const msg = ((j.choices || [])[0] || {}).message || {};   // thinking models may spend the budget before answering: show that, not a blank
           const text = msg.content || ((msg.reasoning_content || msg.reasoning) ? `[thinking only, no final answer within ${test ? 1024 : 1} tokens] ${String(msg.reasoning_content || msg.reasoning).slice(0, 200)}` : ''); const out = (j.usage || {}).completion_tokens;

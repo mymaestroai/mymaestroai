@@ -20538,6 +20538,44 @@
    "facts": "default 99, blank = 99, 0 or more lib/local-models.js:64; passed as -ngl for llama.cpp only lib/local-models.js:177."
   },
   {
+   "id": "OPT-1126",
+   "kind": "setting",
+   "name": "Graphics card for a model",
+   "labels": [
+    "Graphics card"
+   ],
+   "what": "Which graphics card a local model runs on. Models on different cards stay loaded at the same time. Models on the same card take turns, and a model set to Automatic takes turns with all of them.",
+   "when": "Choose a card when this computer has two or more and you want two models ready at once, each on its own card. The field only appears when there are two or more cards, or a model already has one.",
+   "risk": "If the chosen card is missing (removed, or not answering), the model does not start anywhere else, and its row on the page says so. A model with its own CUDA_VISIBLE_DEVICES line under Environment ignores this choice.",
+   "def": "Default: Automatic (the model takes turns with every other model). We recommend leaving it on Automatic with one card.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "graphics card",
+    "gpu",
+    "card",
+    "two cards",
+    "second card",
+    "which gpu",
+    "cuda visible devices",
+    "same time",
+    "take turns",
+    "vram"
+   ],
+   "scope": "install",
+   "home": "Settings > Models and money > More",
+   "storedAs": "models[].gpu",
+   "anchors": [
+    {
+     "surface": "local-models",
+     "selector": "#f-gpu"
+    }
+   ],
+   "facts": "stored as the card's UUID with its label in models[].gpuName, both absent = Automatic lib/local-models.js:98; the save resolves a name, number or UUID first server.js:806 and lib/local-models.js:394; one card per model through the proxy's matrix lib/local-models.js:457 and a check as the engine starts lib/on-card.sh; an engine without code for the card is refused lib/local-models.js:341; a model with its own CUDA_VISIBLE_DEVICES line ignores it lib/local-models.js:265; the drop-down shows only with two or more cards or a stored card local-models.html:246."
+  },
+  {
    "id": "OPT-0664",
    "kind": "setting",
    "name": "Start command",

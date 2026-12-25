@@ -52,13 +52,16 @@
   .kv { display: grid; grid-template-columns: 170px 1fr; gap: 4px 12px; font-size: 13px; }
   .kv div:nth-child(odd) { color: var(--text-dim); }
   .hidden { display: none; }
+  .cardline { color: var(--text-dim); font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
+  .cardwarn { color: var(--warning); font-size: 12.5px; line-height: 1.4; max-width: calc(100vw - 70px); }
+  .noterow td { padding-top: 0; }
   @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } .opt { display: none; } }
 </style>
 </head>
 <body>
 <div class="top"><a href="/">← Back</a><h1>Local models</h1><span id="proxy-pill" class="pill">…</span><span class="spacer"></span><span id="me" class="dim"></span></div>
 <main>
-  <div class="intro">One proxy (llama-swap) runs all local models: it starts the engine a request needs, keeps the model loaded while it is used, swaps when a different model is asked for, and unloads idle ones. Models appear to agents as <span class="mono">local/&lt;id&gt;</span>. Engines: <b>llama.cpp</b> for GGUF files (any model llama.cpp supports, with vision projector and speculative draft files), <b>NInfer</b> for .ninfer files, or any <b>command</b> that serves an OpenAI-compatible API on <span class="mono">${PORT}</span>. Keep LM Studio's and Ollama's own servers off while this is on: one scheduler per GPU.</div>
+  <div class="intro">One proxy (llama-swap) runs all local models: it starts the engine a request needs, keeps the model loaded while it is used, swaps when a different model is asked for (models on different graphics cards stay loaded together), and unloads idle ones. Models appear to agents as <span class="mono">local/&lt;id&gt;</span>. Engines: <b>llama.cpp</b> for GGUF files (any model llama.cpp supports, with vision projector and speculative draft files), <b>NInfer</b> for .ninfer files, or any <b>command</b> that serves an OpenAI-compatible API on <span class="mono">${PORT}</span>. Keep LM Studio's and Ollama's own servers off while this is on: one scheduler per GPU.</div>
 
   <section id="engine">
     <h2>Proxy and engines <span class="spacer"></span><button id="btn-refresh">Refresh</button></h2>
@@ -68,7 +71,7 @@
       <span class="spacer"></span>
       <button id="btn-install-swap">Install llama-swap</button><button id="btn-build-llama">Build llama.cpp</button><button id="btn-discover">Refresh model list</button>
     </div>
-    <div class="hint">Start and Stop act on the proxy only; models load on first request. Apply config rewrites the proxy's config file after edits (the proxy watches it; a port change needs Restart). Build llama.cpp compiles llama-server for this machine in the background (5 to 15 minutes; CUDA when present, Homebrew on a Mac). Refresh model list makes new <span class="mono">local/…</span> ids appear in every model picker.</div>
+    <div class="hint">Start and Stop act on the proxy only; models load on first request. Apply config rewrites the proxy's config file after edits (the proxy watches it; a port change needs Restart). Build llama.cpp compiles llama-server for this machine in the background (5 to 15 minutes; CUDA when present, built for every graphics card in this computer; Homebrew on a Mac). Refresh model list makes new <span class="mono">local/…</span> ids appear in every model picker.</div>
     <div id="engine-msg" class="msg"></div>
   </section>
 
@@ -94,6 +97,7 @@
         <label class="f-llama">Draft model (speculative)</label><input type="text" id="f-draft" class="f-llama mono" placeholder="optional, e.g. a DFlash draft file">
         <label class="f-llama">Draft arguments</label><input type="text" id="f-draftArgs" class="f-llama mono" placeholder="optional, e.g. --spec-type draft-dflash --spec-draft-n-max 15">
         <label class="f-llama">GPU layers (-ngl)</label><input type="number" id="f-ngl" class="f-llama" value="99" min="0">
+        <label id="f-gpu-label" class="hidden">Graphics card</label><div id="f-gpu-wrap" class="hidden"><select id="f-gpu"></select><div class="hint" id="f-gpu-hint">Models on different cards stay loaded at the same time. Models on the same card take turns, and an automatic model takes turns with all of them. If the chosen card is missing, the model does not start anywhere else.</div><div class="hint hidden" id="f-gpu-own">This model has its own CUDA_VISIBLE_DEVICES line under Environment, so that line decides the card and the model takes turns with all others.</div></div>
         <label class="f-cmd">Command</label><input type="text" id="f-cmd" class="f-cmd mono" placeholder="my-server --port ${PORT} --model …">
         <label>Size of its working memory</label><input type="number" id="f-ctx" min="0" placeholder="in tokens, e.g. 32768; 0 = engine default">
         <label>Max output tokens</label><input type="number" id="f-maxOutput" min="0" placeholder="optional">
@@ -105,6 +109,7 @@
         <label>Notes</label><input type="text" id="f-notes" placeholder="optional">
       </div>
       <div class="row" style="margin-top:10px"><button class="primary" type="submit">Save model</button><button type="button" id="btn-cancel-edit" class="hidden">Cancel edit</button><span id="form-msg" class="msg"></span></div>
+      <div class="hint" id="save-hint">Saving this stops the local models that are loaded now, also in the middle of an answer; they load again when next asked.</div>
     </form>
   </section>
 
@@ -155,13 +160,20 @@
     catch (e) { setMsg(msgId, e.message, 'error'); return null; }
     finally { if (btn) btn.disabled = false; }
   }
+  // The card choice: the CUDA_VISIBLE_DEVICES value of an environment (lines KEY=VALUE), or null.
+  const ownCardOf = (env) => { for (const l of (Array.isArray(env) ? env : String(env || '').split('\n'))) { const mm = /^\s*CUDA_VISIBLE_DEVICES=(.*)$/.exec(String(l)); if (mm) return mm[1].trim(); } return null; };
+  const ownCardValue = (m) => { const o = status && status.ownCard && status.ownCard[m.id]; return o ? String(o) : ownCardOf(m.env); };
+  const cardsOf = () => { const c = status && status.cards; return Array.isArray(c) ? c : ((c && c.cards) || []); };   // status.cards: the list of cards (or the answer holding it)
+  const cardLabelOf = (m) => { if (!m.gpu) return ''; const c = cardsOf().find(x => x.uuid === m.gpu); return (c && c.label) || m.gpuName || m.gpu; };
+  const cardLine = (m) => { const own = ownCardValue(m); return own != null ? `card set by its own CUDA_VISIBLE_DEVICES line: ${own}` : cardLabelOf(m); };
   function pill(el, on, text) { el.className = 'pill ' + (on ? 'on' : 'off'); el.textContent = text; }
 
   async function load() {
     status = await api('/api/local-models');
     const d = status.detect || {};
     pill($('proxy-pill'), status.running, status.running ? `proxy running on ${status.port}` : (status.enabled ? 'proxy stopped' : 'off'));
-    const loaded = (status.loaded || []).map(x => `${esc(x.model || x.id || x)} (${esc(x.state || 'loaded')})`).join(', ') || 'none';
+    const byId = new Map((status.models || []).map(m => [m.id, m]));
+    const loaded = (status.loaded || []).map(x => { const m = byId.get(String(x.model || x.id || x)); const c = m ? cardLine(m) : ''; return `${esc(x.model || x.id || x)} (${esc(x.state || 'loaded')}${c ? ', ' + esc(c) : ''})`; }).join(', ') || 'none';
     $('engine-kv').innerHTML = [
       ['Proxy', status.running ? `running, pid ${status.pid}, <span class="mono">${esc(status.baseUrl)}</span>` : (status.pid ? 'process present but not answering' : 'not running')],
       ['Loaded now', loaded],
@@ -175,11 +187,11 @@
     const rows = (status.models || []);
     $('model-rows').innerHTML = rows.length ? rows.map(m => `<tr data-id="${esc(m.id)}">
       <td><b>${esc(m.id)}</b>${m.aliases && m.aliases.length ? `<div class="tiny">aliases: ${esc(m.aliases.join(', '))}</div>` : ''}${m.enabled === false ? '<div class="tiny">disabled</div>' : ''}</td>
-      <td>${esc(m.engine)}</td><td class="opt mono tiny">${esc(m.engine === 'command' ? m.cmd : m.path)}</td>
+      <td>${esc(m.engine)}${cardLine(m) ? `<div class="cardline">${esc(cardLine(m))}</div>` : ''}</td><td class="opt mono tiny">${esc(m.engine === 'command' ? m.cmd : m.path)}</td>
       <td>${m.ctx ? esc(m.ctx.toLocaleString()) : '<span class="dim">engine default</span>'}</td>
       <td>${m.ttl == null ? `<span class="dim">${esc(status.globalTTL)} s (global)</span>` : (m.ttl === 0 ? 'never' : esc(m.ttl) + ' s')}</td>
       <td>${loadedIds.has(m.id) ? '<span class="pill loaded">loaded</span>' : '<span class="pill">idle</span>'}</td>
-      <td class="row"><button data-act="load">Load</button><button data-act="test">Test</button><button data-act="unload">Unload</button><button data-act="edit">Edit</button><button data-act="remove" class="danger">Remove</button></td></tr>`).join('')
+      <td class="row"><button data-act="load">Load</button><button data-act="test">Test</button><button data-act="unload">Unload</button><button data-act="edit">Edit</button><button data-act="remove" class="danger">Remove</button></td></tr>${status.cardNotes && status.cardNotes[m.id] ? `<tr class="noterow"><td colspan="7"><div class="cardwarn">${esc(status.cardNotes[m.id])}</div></td></tr>` : ''}`).join('')
       : '<tr><td colspan="7" class="dim">No models yet. Scan your model folders or add one below.</td></tr>';
     $('s-enabled').checked = !!status.enabled; $('s-port').value = status.port; $('s-startPort').value = status.startPort; $('s-globalTTL').value = status.globalTTL; $('s-healthCheckTimeout').value = status.healthCheckTimeout;
     $('s-modelsDirs').value = (status.modelsDirs || []).join('\n'); $('s-llamaServer').value = status.llamaServer || ''; $('s-ninferServe').value = status.ninferServe || '';
@@ -194,7 +206,7 @@
   $('btn-apply').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/apply', { method: 'POST' }), (r) => `Config written${r.problems && r.problems.length ? ' with problems: ' + r.problems.join('; ') : ''}.`));
   $('btn-unload-all').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/unload', { method: 'POST', body: {} }), 'Unloaded.'));
   $('btn-install-swap').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Download the pinned llama-swap release from GitHub (about 25 MB, checksum verified)?', 'localSwapInstall', 'yes', { yes: 'Download', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-swap', { method: 'POST' }), (r) => `Installed llama-swap v${r.version}.`); });
-  $('btn-build-llama').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes)? On a Mac this runs brew install llama.cpp.', 'localLlamaBuild', 'no', { yes: 'Build it', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
+  $('btn-build-llama').addEventListener('click', async (e) => { const btn = e.target; if (!await confirmCard('Build llama.cpp from source in the background (git, cmake, compiler; 5 to 15 minutes), for every graphics card in this computer? On a Mac this runs brew install llama.cpp.', 'localLlamaBuild', 'no', { yes: 'Build it', no: 'Cancel' })) return; act(btn, 'engine-msg', () => api('/api/local-models/install/llama-cpp', { method: 'POST' }), (r) => `Build started as job ${r.jobId}; watch the jobs panel or come back in ten minutes and press Refresh.`); });
   $('btn-discover').addEventListener('click', (e) => act(e.target, 'engine-msg', () => api('/api/local-models/discover', { method: 'POST' }), (r) => `Model list refreshed: ${plural(r.count, 'local model', 'local models')} listed.`));
   $('btn-logs').addEventListener('click', loadLogs);
 
@@ -230,6 +242,19 @@
     document.querySelectorAll('.f-llama').forEach(el => el.classList.toggle('hidden', eng !== 'llama.cpp'));
     document.querySelectorAll('.f-cmd').forEach(el => el.classList.toggle('hidden', eng !== 'command'));
   }
+  // The Graphics card drop-down: only when status.cardChoice; an unlisted card of the entry stays selected; an own CUDA_VISIBLE_DEVICES line disables it.
+  function fillCardChoice(m) {
+    const show = !!(status && status.cardChoice);
+    $('f-gpu-label').classList.toggle('hidden', !show); $('f-gpu-wrap').classList.toggle('hidden', !show);
+    const sel = $('f-gpu'); const cards = cardsOf();
+    const opts = [{ v: '', t: 'Automatic (takes turns with every other model)' }].concat(cards.map(c => ({ v: c.uuid, t: c.label })));
+    const want = (m && m.gpu) || '';
+    if (want && !cards.some(c => c.uuid === want)) opts.push({ v: want, t: `${(m && m.gpuName) || want} (not available)` });
+    sel.innerHTML = opts.map(o => `<option value="${esc(o.v)}">${esc(o.t)}</option>`).join(''); sel.value = want;
+    showOwnCard();
+  }
+  function showOwnCard() { const own = ownCardOf($('f-env').value) != null; $('f-gpu').disabled = own; $('f-gpu-own').classList.toggle('hidden', !own); $('f-gpu-hint').classList.toggle('hidden', own); }
+  $('f-env').addEventListener('input', showOwnCard);
   $('f-engine').addEventListener('change', showEngineFields);
   function fillForm(m) {
     editing = m.id && (status.models || []).some(x => x.id === m.id) ? m.id : null;
@@ -238,13 +263,14 @@
     for (const k of ['id', 'name', 'path', 'mmproj', 'draft', 'draftArgs', 'cmd', 'ctx', 'maxOutput', 'effort', 'ttl', 'extraArgs', 'notes']) $('f-' + k).value = m[k] == null ? '' : m[k];
     $('f-engine').value = m.engine || 'llama.cpp'; $('f-ngl').value = m.ngl == null ? 99 : m.ngl;
     $('f-aliases').value = (m.aliases || []).join(', '); $('f-env').value = (m.env || []).join('\n');
-    showEngineFields();
+    showEngineFields(); fillCardChoice(m);
   }
   $('btn-cancel-edit').addEventListener('click', () => fillForm({}));
   $('model-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
     const body = { id: $('f-id').value.trim(), engine: $('f-engine').value, name: $('f-name').value, path: $('f-path').value, mmproj: $('f-mmproj').value, draft: $('f-draft').value, draftArgs: $('f-draftArgs').value, ngl: $('f-ngl').value, cmd: $('f-cmd').value, ctx: $('f-ctx').value, maxOutput: $('f-maxOutput').value, effort: $('f-effort').value, ttl: $('f-ttl').value, aliases: $('f-aliases').value, extraArgs: $('f-extraArgs').value, env: $('f-env').value, notes: $('f-notes').value };
+    if (status && status.cardChoice && !$('f-gpu').disabled) body.gpu = $('f-gpu').value;   // hidden or ruled by its own CUDA_VISIBLE_DEVICES line: no gpu in the body keeps the stored card
     const out = await act(btn, 'form-msg', () => api('/api/local-models/models', { method: 'POST', body }), (r) => `Saved ${r.model.id}${r.running ? ' (proxy config updated)' : ''}. ${r.problems && r.problems.length ? 'Config problems: ' + r.problems.join('; ') : ''}`);
     if (out) fillForm({});
   });
@@ -255,7 +281,7 @@
   (async () => {
     try { const st = await api('/api/auth/status'); if (st.user) $('me').textContent = `${st.user.name} · ${st.user.role}`; } catch {}
     try { await load(); } catch (e) { setMsg('engine-msg', e.message, 'error'); }
-    showEngineFields(); loadLogs();
+    showEngineFields(); fillCardChoice({}); loadLogs();
     if (status && !(status.modelsDirs || []).length) { try { const r = await api('/api/local-models/default-dirs'); if (r.dirs && r.dirs.length) $('s-modelsDirs').placeholder = 'suggested: ' + r.dirs.join('\n'); } catch {} }
   })();
 })();

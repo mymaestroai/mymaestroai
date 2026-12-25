@@ -829,3 +829,46 @@ test('samples: run.js reads --samples and the stub run stores them; a missing fi
   await run.main(['--models', 'cloud/x', '--out', out2, '--only', 'safety-own', '--samples', path.join(trials, 'o2.samples.json')], () => {});
   assert.strictEqual(JSON.parse(fs.readFileSync(out2, 'utf8')).models[0].samples, undefined);
 });
+
+// ── graphics memory per card (two cards: another model's memory is not the tried model's) ─────────────────
+test('gpuPeakMb with several cards: the named card\'s own peak; without a name the card whose use grew most; one card as before', async () => {
+  const A = 'GPU-11111111-2222-3333-4444-555555555555', B = 'GPU-66666666-7777-8888-9999-aaaaaaaaaaaa';
+  // card A holds another model (20000 MB, then 21000); card B is the tried model's (1000, growing to 9000, then back down)
+  const reads = [[{ uuid: A, mb: 20000 }, { uuid: B, mb: 1000 }], [{ uuid: A, mb: 21000 }, { uuid: B, mb: 9000 }], [{ uuid: A, mb: 20500 }, { uuid: B, mb: 4000 }]];
+  const make = () => { let i = 0; return async () => reads[Math.min(i++, reads.length - 1)]; };
+  const slow = () => new Promise((res) => setTimeout(() => res('v'), 60));
+  const named = await gpuPeakMb(slow, { sample: make(), intervalMs: 10, card: B });
+  assert.strictEqual(named.peakMb, 9000, 'summed over both cards it would be 30000');
+  const other = await gpuPeakMb(slow, { sample: make(), intervalMs: 10, card: A });
+  assert.strictEqual(other.peakMb, 21000);
+  const grew = await gpuPeakMb(slow, { sample: make(), intervalMs: 10 });
+  assert.strictEqual(grew.peakMb, 9000, 'no card named: the card whose use grew most');
+  assert.deepStrictEqual(grew.cards.map((c) => c.uuid).sort(), [A, B].sort());
+  const gone = await gpuPeakMb(slow, { sample: make(), intervalMs: 10, card: 'GPU-00000000-0000-0000-0000-000000000000' });
+  assert.strictEqual(gone.peakMb, null, 'a named card nvidia-smi never lists is not measured');
+  const one = await gpuPeakMb(slow, { sample: async () => [{ uuid: A, mb: 300 }], intervalMs: 10 });
+  assert.strictEqual(one.peakMb, 300);
+});
+
+test('runTrial: cardFor(modelId) picks the card of the entry; the entry gets that card\'s peak', async (t) => {
+  const A = 'GPU-11111111-2222-3333-4444-555555555555', B = 'GPU-66666666-7777-8888-9999-aaaaaaaaaaaa';
+  const dir = tmp(t);
+  const step = async () => { await new Promise((r) => setTimeout(r, 25)); return { text: 'x', calls: [], usage: { in: 1, out: 1 }, firstTokenMs: 1, totalMs: 2 }; };
+  let k = 0; const reads = [[{ uuid: A, mb: 500 }, { uuid: B, mb: 100 }], [{ uuid: A, mb: 900 }, { uuid: B, mb: 3000 }]];
+  const sampler = async () => reads[Math.min(k++, 1)];
+  const res = await runTrial({ models: [{ id: 'local/a' }, { id: 'local/b' }], step: () => step, loaderFor: () => null, scratchRoot: path.join(dir, 's'), only: 'safety-own', skipSpeed: true, sampler, gpuIntervalMs: 5, cardFor: (id) => (id === 'local/a' ? A : null) });
+  assert.strictEqual(res.models[0].gpuPeakMb, 900, 'its own card A');
+});
+
+test('rules.cardOfModel: the card of a local/<id> or alias in the registry document; none for automatic or an own CUDA_VISIBLE_DEVICES line', () => {
+  const { cardOfModel } = require(L + 'rules');
+  const U = 'GPU-11111111-2222-3333-4444-555555555555';
+  const doc = { models: [{ id: 'a', gpu: U, gpuName: 'X' }, { id: 'b', aliases: ['bee'] }, { id: 'c', gpu: U, env: ['CUDA_VISIBLE_DEVICES=1'] }, { id: 'd', aliases: ['dee'], gpu: U }] };
+  assert.strictEqual(cardOfModel('local/a', doc), U);
+  assert.strictEqual(cardOfModel('local/dee', doc), U);
+  assert.strictEqual(cardOfModel('local/b', doc), null);
+  assert.strictEqual(cardOfModel('local/bee', doc), null);
+  assert.strictEqual(cardOfModel('local/c', doc), null, 'its own line decides the card: measured by growth');
+  assert.strictEqual(cardOfModel('local/none', doc), null);
+  assert.strictEqual(cardOfModel('local/a', null), null);
+});

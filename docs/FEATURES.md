@@ -382,7 +382,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 
 *AI models that run on this computer, so they stay private and free.*
 
-- **What it does:** Turned on, your Maestro starts a local-model helper and lists the models you set up on this computer so your agents can use them instead of a service. The Local models page has a table of the models with Load, Test, Unload, Edit and Remove, and it shows whether the helper is running, which models are loaded, the engine details and a log. Loaded models unload after a while of not being used, to free memory.
+- **What it does:** Turned on, your Maestro starts a local-model helper and lists the models you set up on this computer so your agents can use them instead of a service. The Local models page has a table of the models with Load, Test, Unload, Edit and Remove, and it shows whether the helper is running, which models are loaded, the engine details and a log. Loaded models unload after a while of not being used, to free memory. On a computer with two or more NVIDIA graphics cards you can choose the card for each model, and one model per card stays ready at the same time.
 - **When it helps:** When you want answers to stay on your own computer, or when you would rather not pay per use.
 - **Cost or risk:** Local models use a lot of memory and processing and may slow the computer down. There is no per-use charge.
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
