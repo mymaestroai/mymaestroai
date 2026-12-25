@@ -53,18 +53,18 @@ function filterData(text) {
 // the box (clipped to the main screen) and whose screen point is the control itself or something inside it (AutomationElement.FromPoint, then up the parents,
 // at most 30 steps) is the point; a control another window covers there gets none. FromPoint failing means no point. The 9 s clock bounds it all.
 // Browsers: Chrome answers FromPoint at once with an estimate from the boxes (or with the element of its last real hit test) and starts the real hit test in the page; only a
-// later question gets that answer. So the first answer can be wrong both ways: a visible control refused, a covered one accepted. In a page ($web: the control's middle
-// lies in a page document's box, $mmwc.rs, or the window is a browser whose page is not known) the SAME pixel is asked again, and only an answer given after the first pause (20 ms;
+// later question gets that answer. So the first answer can be wrong both ways: a visible control refused, a covered one accepted. In a page ($web: the page walk
+// says so with $page, or the control's middle lies in a page document's box, $mmwc.rs, or the window is a browser whose page is not known) the SAME pixel is asked again, and only an answer given after the first pause (20 ms;
 // 8 ms after 40 controls that all answered in time; spun, because a sleep takes up to 16 ms longer) can accept. A refusal needs the same answer twice after a pause, else a fourth question decides. Containers (which are never clicked by the helper) get
 // two questions. $mmwc.q is the window's time for longer pauses that
 // end in a no: a page covered by a dialog cannot use up the walk. A yes that came only after a longer pause keeps the first pause ($mmwc.s) at 20 ms for the rest of the window: this page answers slowly. The browser's own controls answer directly:
 // the first yes counts, a no is asked again. A control of at least 16 x 16 pixels is tested at one pixel, a smaller one also at its neighbours (two questions each).
 // In every other window each pixel is asked once, as ever.
-const PICK = '$mmpick = { param($e, $r) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [Math]::Max(0, [int]$r.Y); $x1 = [Math]::Min($mmscw, [int]$r.X + [int]$r.Width); $y1 = [Math]::Min($mmsch, [int]$r.Y + [int]$r.Height); '
+const PICK = '$mmpick = { param($e, $r, $page) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [Math]::Max(0, [int]$r.Y); $x1 = [Math]::Min($mmscw, [int]$r.X + [int]$r.Width); $y1 = [Math]::Min($mmsch, [int]$r.Y + [int]$r.Height); '
   + 'if ($x1 -le $x0 -or $y1 -le $y0) { return $null }; '
   + '$kx = [double]$mmshw / [double]$mmscw; $ky = [double]$mmshh / [double]$mmsch; '
   + '$ccx = [Math]::Max(0, [Math]::Min($mmshw - 1, [int][Math]::Floor(([double]($x0 + $x1) / 2) * $kx + 0.5))); $ccy = [Math]::Max(0, [Math]::Min($mmshh - 1, [int][Math]::Floor(([double]($y0 + $y1) / 2) * $ky + 0.5))); '
-  + '$web = $false; $mx = ($x0 + $x1) / 2; $my = ($y0 + $y1) / 2; foreach ($wr in @($mmwc.rs)) { if ($wr -ne $null -and $mx -ge $wr.X -and $mx -lt ($wr.X + $wr.Width) -and $my -ge $wr.Y -and $my -lt ($wr.Y + $wr.Height)) { $web = $true; break } }; '
+  + '$web = [bool]$page; $mx = ($x0 + $x1) / 2; $my = ($y0 + $y1) / 2; foreach ($wr in @($mmwc.rs)) { if ($wr -ne $null -and $mx -ge $wr.X -and $mx -lt ($wr.X + $wr.Width) -and $my -ge $wr.Y -and $my -lt ($wr.Y + $wr.Height)) { $web = $true; break } }; '
   + 'if ($mmwc.far -and @($mmwc.rs).Count -eq 0) { $web = $true }; $asks = 1; if ($web -or $mmwc.far) { $asks = 4 }; '
   + 'foreach ($dx in @(0, -1, 1)) { $px = $ccx + $dx; if ($px -lt 0 -or $px -ge $mmshw) { continue }; $sxp = [int][Math]::Min($mmscw - 1, [Math]::Floor([double]$px * $mmsx + 0.5)); if ($sxp -lt $x0 -or $sxp -ge $x1) { continue }; '
   + 'foreach ($dy in @(0, -1, 1)) { $py = $ccy + $dy; if ($py -lt 0 -or $py -ge $mmshh) { continue }; $syp = [int][Math]::Min($mmsch - 1, [Math]::Floor([double]$py * $mmsy + 0.5)); if ($syp -lt $y0 -or $syp -ge $y1) { continue }; '
@@ -118,7 +118,7 @@ const PAGE_PUT = '$mmput = { param($mme, $mmtop) try { $mmc = $mme.Cached; $mmr 
   + "$mmri = ''; try { $mmri = (($mme.GetRuntimeId()) -join '.') } catch { $mmri = '' }; if (-not ($mmri -and $mmseen.ContainsKey($mmri))) { "
   + "$mmy = $mmc.ControlType; $mmv = ''; if (($mmtop -or $mmy -eq $mmcty::Edit -or $mmy -eq $mmcty::ComboBox -or $mmy -eq $mmcty::Spinner) -and -not $mmc.IsPassword) { try { $mmp = $null; if ($mme.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$mmp)) { $mmv = [string]$mmp.Current.Value } } catch { $mmv = '' } }; "
   + "$mmnf = [string]$mmc.Name; $mmo = [ordered]@{ t = ($mmy.ProgrammaticName -replace '^ControlType\\.', ''); n = (& $mmcut $mmnf); v = (& $mmcut $mmv); e = [bool]$mmc.IsEnabled; f = [bool]$mmc.HasKeyboardFocus; x = [int]$mmr.X; y = [int]$mmr.Y; w = [int]$mmr.Width; h = [int]$mmr.Height }; "
-  + "if ($mmpf -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
+  + "if ($mmpf -and $mmclock.ElapsedMilliseconds -lt " + WALK_MS + ") { $mmcp = & $mmpick $mme $mmr $true; if ($mmcp -ne $null) { $mmo['cx'] = [int]$mmcp[0]; $mmo['cy'] = [int]$mmcp[1]; $mmo['hx'] = [int]$mmcp[2]; $mmo['hy'] = [int]$mmcp[3] } }; "
   + "if ($mmids) { " + FULL_NAME + "; if ($mmri) { $mmo['rid'] = $mmri }; if ($mmpw) { $mmo['wh'] = [string]$mmpw } }; "
   + "if (-not $mmtop -and -not $mmst.d) { $mmst.d = $true; & $mmput $mmdc $true }; Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); if ($mmri) { $mmseen[$mmri] = $true }; $mmwc.n++; if (-not $mmtop) { $mmst.n++ } } } } catch { } }";
 const PAGE_WALK = 'foreach ($mmsel in @($mmfc, $mmac)) { '
@@ -139,7 +139,7 @@ const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0; c = 0; w = 0; e = 0; far = $false
   + "$mmpw = & $mmrootof $mmdoc; $mmdid = (($mmdoc.GetRuntimeId()) -join '.'); if (-not $mmdid -or $mmseen.ContainsKey($mmdid)) { return }; "
   + '$mmae = [System.Windows.Automation.AutomationElement]; '
   + [PAGE_CACHE, PAGE_CONDITIONS, PAGE_PUT].join('; ') + '; '
-  + '$mmdc = $mmdoc.GetUpdatedCache($mmcr); if (-not $mmonly) { [void]$mmwc.rs.Add($mmdc.Cached.BoundingRectangle) }; if ($mmonly) { if ($mmdc.Cached.Name -and $mmwc.n -lt $mmlimit) { & $mmput $mmdc $true }; if ($mmwc.c -gt 0) { $mmseen[$mmdid] = $true }; return }; '
+  + '$mmdc = $mmdoc.GetUpdatedCache($mmcr); if (-not $mmonly -and -not $mmdc.Cached.BoundingRectangle.IsEmpty) { [void]$mmwc.rs.Add($mmdc.Cached.BoundingRectangle) }; if ($mmonly) { if ($mmdc.Cached.Name -and $mmwc.n -lt $mmlimit) { & $mmput $mmdc $true }; if ($mmwc.c -gt 0) { $mmseen[$mmdid] = $true }; return }; '
   + '$mmst = @{ n = 0; v = 0; more = $false; d = [bool]$mmdone }; '
   + `$mmt0 = $mmclock.ElapsedMilliseconds; $mmend = [Math]::Min($mmt0 + ${PAGE_MS}, ${WALK_MS - 1500}); if ($mmwc.e -gt 0) { $mmend = [Math]::Min($mmend, $mmwc.e) }; `
   + 'while ($true) { ' + PAGE_WALK + '; '

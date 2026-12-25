@@ -125,6 +125,11 @@ add('HH1', hhPage({ hit: { mode: 'async', ms: 4, estimate: 'boxes' } }), { limit
 add('HH2', hhPage({ hit: { mode: 'count', wrong: 1, as: 'previous' } }), { limit: 150 });
 add('HH3', hhPage(), { limit: 150 });
 add('HH4', hhPage({ hit: { mode: 'async', ms: 14, estimate: 'boxes' } }), { limit: 150 });   // a slower page
+for (const [name, boxAs, exact] of [['HH5', 'empty', true], ['HH6', 'corner', true], ['HH7', 'empty', false], ['HH8', 'corner', false]]) {   // the Document reports a wrong box: its controls still belong to a page
+  const sc = hhPage({ hit: { mode: 'async', ms: 1, estimate: 'boxes' } });
+  sim.find(sc.root, 'realDoc').boxAs = boxAs;
+  add(name, sc, { limit: 150, exact });
+}
 // HI: 60 links under one dialog that covers the whole page
 function hiPage() {
   const sc = hitPage({ hit: { mode: 'async', ms: 4, estimate: 'boxes' }, hitCostMs: 3 });
@@ -464,7 +469,7 @@ for (const [name, hit] of HIT_RUNS) {
   });
 }
 t('HH: a dialog of higher z covers "Go" and two links, whatever the hit test answers first: the covered ones have no click point, "Accept" and the others have one', () => {
-  for (const name of ['HH1', 'HH2', 'HH3', 'HH4']) {
+  for (const name of ['HH1', 'HH2', 'HH3', 'HH4', 'HH5', 'HH6', 'HH7', 'HH8']) {
     const r = get(name);
     basics(r);
     for (const [ty, n] of COVERED) { once(r, ty, n); ok(r, !hasPoint(r, ty, n), `${name}: ${ty} "${n}" is covered and has a click point: ${lineOf(r, ty, n)}`); }

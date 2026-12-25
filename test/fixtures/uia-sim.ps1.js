@@ -82,7 +82,8 @@ public class MMNode {
     if (HandleThrows > 0) { HandleThrows--; MMSim.Count("injectedThrow"); throw new System.Windows.Automation.ElementNotAvailableException("simulated: the window handle cannot be read"); }
     return Handle;
   }
-  public System.Windows.Rect GetRect() { return new System.Windows.Rect(X, Y, W, H); }
+  public string BoxAs;   // node field boxAs: the box this element REPORTS is 'empty' or a 1 x 1 'corner', while the hit test still uses the real one
+  public System.Windows.Rect GetRect() { if (BoxAs == "empty") return System.Windows.Rect.Empty; if (BoxAs == "corner") return new System.Windows.Rect(0, 0, 1, 1); return new System.Windows.Rect(X, Y, W, H); }
 }
 
 public static class MMSim {
@@ -118,7 +119,7 @@ public static class MMSim {
     n.Password = B(e, "password", false); n.Offscreen = B(e, "offscreen", false); n.Focused = B(e, "focused", false); n.Enabled = B(e, "enabled", true);
     n.NextThrows = (int)D(e, "nextSiblingThrows", 0); n.NextNull = (int)D(e, "nextSiblingNull", 0); n.FirstThrows = (int)D(e, "firstChildThrows", 0);
     n.OffReads = (int)D(e, "offscreenReads", 0); n.HandleThrows = (int)D(e, "handleThrows", 0); n.ChildrenAfterMs = (int)D(e, "childrenAfterMs", 0);
-    n.ClassThrows = (int)D(e, "classThrows", 0); n.NameThrows = (int)D(e, "nameThrows", 0); n.TypeThrows = (int)D(e, "typeThrows", 0); n.RidThrows = B(e, "ridThrows", false);
+    n.ClassThrows = (int)D(e, "classThrows", 0); n.NameThrows = (int)D(e, "nameThrows", 0); n.TypeThrows = (int)D(e, "typeThrows", 0); n.RidThrows = B(e, "ridThrows", false); n.BoxAs = S(e, "boxAs", null);
     if (n.Focused && Focus == null) Focus = n;
     JsonElement kids;
     if (e.TryGetProperty("children", out kids) && kids.ValueKind == JsonValueKind.Array) foreach (JsonElement k in kids.EnumerateArray()) n.Children.Add(Build(k, n));
