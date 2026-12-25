@@ -189,6 +189,7 @@ namespace System.Windows.Automation {
     public static readonly ControlType ListItem = new ControlType("ListItem");
     public static readonly ControlType TreeItem = new ControlType("TreeItem");
     public static readonly ControlType Slider = new ControlType("Slider");
+    public static readonly ControlType Custom = new ControlType("Custom");
     public static readonly ControlType Pane = new ControlType("Pane");
     public static readonly ControlType Group = new ControlType("Group");
     public static readonly ControlType Text = new ControlType("Text");

@@ -288,7 +288,7 @@ test('uia script: the PC hit-tests the click point (FromPoint, Automation::Compa
   assert.match(s, /\[Math\]::Floor\(\[double\]\$py \* \$mmsy \+ 0\.5\)/);
   assert.doesNotMatch(s, /\[Math\]::Round|\[System\.Math\]::Round/, 'no banker\'s rounding for the projection');
   assert.match(s, /\$steps -lt 30/);
-  assert.match(s, /if \(\$mmfront -and \$mmclock\.ElapsedMilliseconds -lt 9000\) \{ \$mmcp = & \$mmpick \$mme \$mmr;/);
+  assert.match(s, /if \(\$mmfront -and \$mmclock\.ElapsedMilliseconds -lt 9000\) \{ \$mmcp = & \$mmpick \$mme \$mmr \$mmpg;/);
   assert.match(s, /\$mmo\['cx'\] = \[int\]\$mmcp\[0\]; \$mmo\['cy'\] = \[int\]\$mmcp\[1\]/);
   assert.match(s, /try \{ \$hit = \[System\.Windows\.Automation\.AutomationElement\]::FromPoint\(.*\} catch \{ \$hit = \$null \}/);
   // the candidate order of the model in these tests is the script's: 0, -1, +1 for x (outer) and y (inner)
@@ -630,9 +630,9 @@ test('uia script: ids and top-level windows: ROOT_OF, the focus wh, rid and wh o
   for (const s of [base, exact]) {
     assert.ok(s.includes(win.ROOT_OF) && s.indexOf(win.ROOT_OF) < s.indexOf('MMUIAFOCUS'), 'defined before the focus line');
     assert.match(s, /v = \$mmfov; wh = \(& \$mmrootof \$mmfoe\) \}/);
-    assert.match(s, /\$mmq\.Enqueue\(@\(\$mmroot, 0, \$mmh\)\)/);
-    assert.match(s, /\$mmd = \$mmi\[1\]; \$mmh = \$mmi\[2\]; try \{ \$mmc = \$mme\.Current/, 'the handle is taken outside the element\'s own try');
-    assert.match(s, /\$mmkh = \$mmh; if \(\$mmids\) \{ try \{ \$mmkn = \$mmk\.Current\.NativeWindowHandle; if \(\$mmkn -ne 0\) \{ \$mmkh = \$mmkn \} \} catch \{ \} \}; \$mmq\.Enqueue\(@\(\$mmk, \(\$mmd \+ 1\), \$mmkh\)\)/);
+    assert.match(s, /\$mmq\.Enqueue\(@\(\$mmroot, 0, \$mmh, \$false\)\)/);
+    assert.match(s, /\$mmd = \$mmi\[1\]; \$mmh = \$mmi\[2\]; \$mmpg = \[bool\]\$mmi\[3\]; try \{ \$mmc = \$mme\.Current/, 'the handle is taken outside the element\'s own try');
+    assert.match(s, /\$mmkh = \$mmh; if \(\$mmids\) \{ try \{ \$mmkn = \$mmk\.Current\.NativeWindowHandle; if \(\$mmkn -ne 0\) \{ \$mmkh = \$mmkn \} \} catch \{ \} \}; \$mmq\.Enqueue\(@\(\$mmk, \(\$mmd \+ 1\), \$mmkh, \$mmpg\)\)/);
     assert.match(s, /if \(\$mmids\) \{ if \(\$mmnf\.Length -gt 120\) \{ [^}]*\}; try \{ \$mmri = .*\$mmo\['rid'\] = \$mmri.*\[MMIn\]::GetAncestor\(\[IntPtr\]\$mmh, 2\).*\$mmo\['wh'\] = \[string\]\$mmrw/);
     assert.doesNotMatch(s, /[\r\n]/);
     for (const re of FORBIDDEN) assert.doesNotMatch(s, re);
@@ -768,7 +768,7 @@ test('uia script, web page: only for a Chrome window class or a Chrome document;
   // statements of the walk that must still be there, unchanged
   for (const part of [
     "$mmfront = (($mmfg -ne 0) -and ($mmfw -eq $mmfg)) -or ($mmfc -eq 'Shell_TrayWnd'); Write-Output ('MMUIAW ' + ([ordered]@{ t = (& $mmcut ($mmroot.Current.Name)); a = [bool]$mmfront } | ConvertTo-Json -Compress)); ",
-    '$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh)); $mmn = $mmwc.n; ',
+    '$mmq = New-Object System.Collections.Queue; $mmh = 0; if ($mmids) { try { $mmh = $mmroot.Current.NativeWindowHandle } catch { $mmh = 0 } }; $mmq.Enqueue(@($mmroot, 0, $mmh, $false)); $mmn = $mmwc.n; ',
     'while ($mmq.Count -gt 0 -and $mmn -lt $mmlimit -and $mmclock.ElapsedMilliseconds -lt 9000) { $mmi = $mmq.Dequeue(); ',
     "$mmv = ''; if (-not $mmc.IsPassword) { $mmp = $null; if ($mme.TryGetCurrentPattern(",
     "Write-Output ('MMUIA ' + ($mmo | ConvertTo-Json -Compress)); $mmn++",

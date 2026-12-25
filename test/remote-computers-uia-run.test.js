@@ -128,7 +128,8 @@ add('HH4', hhPage({ hit: { mode: 'async', ms: 14, estimate: 'boxes' } }), { limi
 for (const [name, boxAs, exact] of [['HH5', 'empty', true], ['HH6', 'corner', true], ['HH7', 'empty', false], ['HH8', 'corner', false]]) {   // the Document reports a wrong box: its controls still belong to a page
   const sc = hhPage({ hit: { mode: 'async', ms: 1, estimate: 'boxes' } });
   sim.find(sc.root, 'realDoc').boxAs = boxAs;
-  add(name, sc, { limit: 150, exact });
+  sim.find(sc.root, 'realDoc').children.unshift({ type: 'Custom', name: 'Free canvas', x: 100, y: 600, w: 60, h: 30, z: 3 }, { type: 'Custom', name: 'Covered canvas', x: 620, y: 145, w: 60, h: 30 });   // only the ordinary walk lists them; the free one comes first, so Chrome's last real answer is not at the covered place
+  add(name, sc, { limit: 150, exact, depth: 8 });
 }
 // HI: 60 links under one dialog that covers the whole page
 function hiPage() {
@@ -476,6 +477,12 @@ t('HH: a dialog of higher z covers "Go" and two links, whatever the hit test ans
     for (const [ty, n] of [['Button', 'Accept'], ...FREE]) { once(r, ty, n); ok(r, hasPoint(r, ty, n), `${name}: ${ty} "${n}" has no click point: ${lineOf(r, ty, n)}`); }
     for (const [ty, n] of TOOLBAR) ok(r, hasPoint(r, ty, n), `${name}: ${ty} "${n}" has no click point`);
     noDuplicates(r);
+  }
+  for (const name of ['HH5', 'HH6', 'HH7', 'HH8']) {
+    const r = get(name);
+    once(r, 'Custom', 'Covered canvas'); once(r, 'Custom', 'Free canvas');
+    ok(r, hasPoint(r, 'Custom', 'Free canvas'), `${name}: the free canvas has no click point`);
+    ok(r, !hasPoint(r, 'Custom', 'Covered canvas'), `${name}: the covered canvas has a click point: ${lineOf(r, 'Custom', 'Covered canvas')}`);
   }
   const c = get('HH1').count;
   assert.ok((c.estimate || 0) > 0 && (c.wrongAnswer || 0) > 0, `HH1: no estimate was answered ${JSON.stringify(c)}`);
