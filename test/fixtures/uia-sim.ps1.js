@@ -12,7 +12,10 @@
 // unless the parent matches C or is the desktop root (null); GetParent = the nearest matching ancestor; Normalize = the element itself when it matches, else
 // the nearest matching ancestor. Current reads live state; Cached is the snapshot taken when the element was returned with a CacheRequest (a property that
 // was not asked for throws, as in Windows). FromPoint: the deepest element whose rectangle holds the point, among siblings the one with the higher z (later
-// when equal).
+// when equal); with the scenario field `hit` it answers like Chrome for points in web content (async: CachingAsyncHitTest with a latency and an estimate
+// from the boxes that ignores z, or count: the first n answers at every new pixel are wrong), see the comment at FromPoint. Scenario fields hitCostMs (a
+// latency per FromPoint call) and hitLog (counts 'fp:<name>' per true element's name and 'fpx:<x>,<y>' per pixel). Counters: fromPoint, pause, pauseMs, wrongAnswer, estimate.
+// linkGrid(n): n links without overlap, 5 columns, on the page.
 // Node fields (JSON): type, name, value, x, y, w, h (missing ones are the parent's), handle, className, framework, password, offscreen, focused, enabled, z,
 // children, tag (a label for the checks) and the FAULTS nextSiblingThrows, nextSiblingNull, firstChildThrows, offscreenReads, handleThrows (counts) and
 // childrenAfterMs (the children exist only that long after the first look at them), classThrows, nameThrows, typeThrows (counts of failing reads of that
@@ -85,12 +88,17 @@ public class MMNode {
 public static class MMSim {
   public static MMNode Root; public static MMNode Focus; public static int Fg; public static int NextId;
   public static int FocusNull; public static string FocusFirst; public static List<string> KeyLog = new List<string>();
+  public class Arrival { public double At; public MMNode Node; public System.Windows.Rect Rect; }
+  public static string HitMode, HitEstimate = "boxes", HitAs = "document"; public static int HitMs, HitWrong, HitCostMs; public static bool HitLog;
+  public static Stopwatch HitClock = Stopwatch.StartNew(); public static List<Arrival> Pending = new List<Arrival>(); public static Arrival Last;
+  public static bool HavePlace; public static double PlaceX, PlaceY; public static MMNode PrevReal, LastReal; public static int PlaceAsks;
+  public static bool InWeb(MMNode n) { for (MMNode m = n; m != null; m = m.Parent) if (m.Type == System.Windows.Automation.ControlType.Document && m.Framework == "Chrome") return true; return false; }
   public static SortedDictionary<string, long> Counts = new SortedDictionary<string, long>();
   public static void Count(string k) { long v; Counts.TryGetValue(k, out v); Counts[k] = v + 1; }
   public static void Add(string k, long n) { long v; Counts.TryGetValue(k, out v); Counts[k] = v + n; }
   public static string CountsJson() {
     StringBuilder sb = new StringBuilder("{"); bool first = true;
-    foreach (KeyValuePair<string, long> kv in Counts) { if (!first) sb.Append(","); first = false; sb.Append("\"").Append(kv.Key).Append("\":").Append(kv.Value); }
+    foreach (KeyValuePair<string, long> kv in Counts) { if (!first) sb.Append(","); first = false; sb.Append(JsonSerializer.Serialize(kv.Key)).Append(":").Append(kv.Value); }
     return sb.Append("}").ToString();
   }
   static string S(JsonElement e, string k, string d) { JsonElement v; if (e.TryGetProperty(k, out v) && v.ValueKind == JsonValueKind.String) return v.GetString(); return d; }
@@ -119,7 +127,11 @@ public static class MMSim {
   // The scenario: { "fg": <handle of the window in front>, "root": <the desktop element with its tree> }
   public static void Load(string json) {
     Counts.Clear(); NextId = 0; Focus = null; KeyLog.Clear();
+    HitMode = null; HitEstimate = "boxes"; HitAs = "document"; HitMs = 0; HitWrong = 0; HitCostMs = 0; HitLog = false; Pending.Clear(); Last = null; HavePlace = false; PrevReal = null; LastReal = null; PlaceAsks = 0; HitClock.Restart();
     using (JsonDocument d = JsonDocument.Parse(json)) {
+      JsonElement h;
+      if (d.RootElement.TryGetProperty("hit", out h) && h.ValueKind == JsonValueKind.Object) { HitMode = S(h, "mode", null); HitMs = (int)D(h, "ms", 0); HitEstimate = S(h, "estimate", "boxes"); HitWrong = (int)D(h, "wrong", 0); HitAs = S(h, "as", "document"); }
+      HitCostMs = (int)D(d.RootElement, "hitCostMs", 0); HitLog = B(d.RootElement, "hitLog", false);
       Fg = (int)D(d.RootElement, "fg", 0); FocusNull = (int)D(d.RootElement, "focusNull", 0); FocusFirst = S(d.RootElement, "focusFirst", null);
       Root = Build(d.RootElement.GetProperty("root"), null);
     }
@@ -293,14 +305,67 @@ namespace System.Windows.Automation {
       if (n == null) throw new ElementNotAvailableException("no window with that handle"); return new AutomationElement(n, null);
     }
     static bool Contains(MMNode c, Point p) { return !c.Offscreen && c.W > 0 && c.H > 0 && p.X >= c.X && p.X < c.X + c.W && p.Y >= c.Y && p.Y < c.Y + c.H; }
-    public static AutomationElement FromPoint(Point p) {
-      MMSim.Count("fromPoint"); MMNode cur = MMSim.Root;
+    static bool RectHas(Rect r, Point p) { return p.X >= r.X && p.X < r.X + r.Width && p.Y >= r.Y && p.Y < r.Y + r.Height; }
+    // the true answer: the deepest element whose box holds the point, among siblings the higher z (later when equal)
+    static MMNode RealAt(Point p) {
+      MMNode cur = MMSim.Root;
       while (true) {
         MMNode best = null;
         foreach (MMNode c in cur.Kids()) if (Contains(c, p) && (best == null || c.Z >= best.Z)) best = c;
         if (best == null) break; cur = best;
       }
-      return new AutomationElement(cur, null);
+      return cur;
+    }
+    // Chrome's estimate from the boxes of its accessibility tree, ignoring stacking: the deepest element by box, the FIRST sibling in tree order wins
+    static MMNode BoxesAt(Point p) {
+      MMNode cur = MMSim.Root;
+      while (true) {
+        MMNode best = null;
+        foreach (MMNode c in cur.Kids()) if (Contains(c, p)) { best = c; break; }
+        if (best == null) break; cur = best;
+      }
+      return cur;
+    }
+    static MMNode DocOf(MMNode a, MMNode b) {
+      for (MMNode m = a; m != null; m = m.Parent) if (m.Type == ControlType.Document && m.Framework == "Chrome") return m;
+      for (MMNode m = b; m != null; m = m.Parent) if (m.Type == ControlType.Document && m.Framework == "Chrome") return m;
+      return null;
+    }
+    // Scenario field hit (only for a point in web content: the true answer or the estimate lies inside a Chrome Document; other content answers directly):
+    //   { mode: 'async', ms, estimate: 'boxes'|'document'|'previous' }  Chrome's CachingAsyncHitTest: every call starts the true hit test, whose result arrives ms later
+    //       and is then kept as 'last' (element + box; a newer arrival replaces it); the call answers at once: last.element when last's box holds the point, else the estimate
+    //   { mode: 'count', wrong, as: 'document'|'previous' }  at every new pixel (different from the last one asked) the first 'wrong' answers are wrong, then right
+    // Scenario field hitCostMs: every FromPoint call lasts that long; hitLog: also count the calls per true element's name ('fp:<name>').
+    public static AutomationElement FromPoint(Point p) {
+      MMSim.Count("fromPoint");
+      MMNode real = RealAt(p), ans = real;
+      string mode = MMSim.HitMode;
+      if (MMSim.HitLog) { if (!string.IsNullOrEmpty(real.Name)) MMSim.Count("fp:" + real.Name); MMSim.Count("fpx:" + (int)p.X + "," + (int)p.Y); }
+      bool newPlace = !MMSim.HavePlace || MMSim.PlaceX != p.X || MMSim.PlaceY != p.Y;
+      if (newPlace) { MMSim.PrevReal = MMSim.LastReal; MMSim.PlaceAsks = 0; }
+      MMSim.HavePlace = true; MMSim.PlaceX = p.X; MMSim.PlaceY = p.Y; MMSim.LastReal = real;
+      int asked = MMSim.PlaceAsks++;
+      if (mode != null) {
+        MMNode est = BoxesAt(p), doc = DocOf(real, est);
+        bool web = MMSim.InWeb(real) || MMSim.InWeb(est);
+        if (web && mode == "count") {
+          if (asked < MMSim.HitWrong) { MMNode w = MMSim.HitAs == "previous" ? MMSim.PrevReal : doc; ans = w ?? doc ?? real; MMSim.Count("wrongAnswer"); }
+        } else if (web && mode == "async") {
+          double now = MMSim.HitClock.Elapsed.TotalMilliseconds;
+          while (MMSim.Pending.Count > 0 && MMSim.Pending[0].At <= now) { MMSim.Last = MMSim.Pending[0]; MMSim.Pending.RemoveAt(0); }
+          MMSim.Pending.Add(new MMSim.Arrival { At = now + MMSim.HitMs, Node = real, Rect = real.GetRect() });
+          if (MMSim.Last != null && RectHas(MMSim.Last.Rect, p)) ans = MMSim.Last.Node;
+          else {
+            if (MMSim.HitEstimate == "document") ans = doc ?? est;
+            else if (MMSim.HitEstimate == "previous") ans = MMSim.Last != null ? MMSim.Last.Node : (doc ?? est);
+            else ans = est;
+            MMSim.Count("estimate");
+          }
+          if (ans != real) MMSim.Count("wrongAnswer");
+        }
+      }
+      if (MMSim.HitCostMs > 0) Thread.Sleep(MMSim.HitCostMs);
+      return new AutomationElement(ans, null);
     }
     public AutomationElementInformation Current { get { MMSim.Count("current"); return new AutomationElementInformation(N, null); } }
     public AutomationElementInformation Cached { get { MMSim.Count("cached"); if (S == null) throw new InvalidOperationException("The element was not retrieved with a cache request"); return new AutomationElementInformation(N, S); } }
@@ -440,6 +505,13 @@ function pageControls(kind = 'full', links = 60) {
   return [search, go, { type: 'Edit', name: 'Password', value: 'do-not-show', password: true, x: 200, y: 200, w: 400, h: 30 }, list];
 }
 
+// n links 'Link 1'.. in 5 columns of 240 x 18 with 22 px pitch (20 rows fit the page), no overlap with the field, the button, the password field and the list.
+function linkGrid(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) out.push({ type: 'Hyperlink', name: `Link ${i + 1}`, x: 60 + (i % 5) * 300, y: 400 + Math.floor(i / 5) * 22, w: 240, h: 18 });
+  return out;
+}
+
 // A web Document with `groups` nameless Groups between it and its controls.
 function docNode({ name = DOC_NAME, value = DOC_URL, rect = PAGE, controls = pageControls(), groups = 10, tag = 'realDoc', ...extra } = {}) {
   return { type: 'Document', name, value, framework: 'Chrome', ...rect, tag, ...extra, children: nest(controls, groups, 'Group', 'deepGroup') };
@@ -545,5 +617,5 @@ function splitOutput(out) {
   return res;
 }
 
-module.exports = { simScript, simBatch, splitOutput, SIM_CS, SELF_CHECKS, realScript, realKeyScript, browserWindow, docNode, pageControls, pane, desktop, scenario, find, clone, nest,
+module.exports = { simScript, simBatch, splitOutput, SIM_CS, SELF_CHECKS, realScript, realKeyScript, browserWindow, docNode, pageControls, linkGrid, pane, desktop, scenario, find, clone, nest,
   PAGE, WINDOW_TITLE, DOC_NAME, DOC_URL, ps };

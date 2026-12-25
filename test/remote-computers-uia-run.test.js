@@ -96,6 +96,58 @@ add('X2', sim.scenario([sim.browserWindow(), { ...signIn, name: '' }], 510));
 add('Z1', sim.scenario([sim.browserWindow(), other], 600), { window: 'Woodworking' });
 add('Z2', sim.scenario([sim.browserWindow({ window: { handleThrows: 1 } }), other], 600), { window: 'Woodworking' });
 
+// ---- Chrome's asynchronous hit test (scenario field `hit`, see the simulator) ---------------------------------------------------------------------------------
+// HA-HG: the normal page and 60 links, limit 150, under a hit test that answers wrong first (counted or asynchronous); every page control must get a click point.
+const LINKS60 = () => pageControls('links', 60).slice(2);
+const hitPage = (o = {}) => ({ ...base({ real: { controls: [...pageControls('full'), ...LINKS60()] } }), ...o });
+const HIT_RUNS = [
+  ['HA', { mode: 'count', wrong: 1, as: 'document' }], ['HB', { mode: 'count', wrong: 1, as: 'previous' }], ['HC', { mode: 'count', wrong: 2, as: 'document' }],
+  ['HD', { mode: 'count', wrong: 2, as: 'previous' }], ['HE', { mode: 'async', ms: 4, estimate: 'boxes' }], ['HF', { mode: 'async', ms: 15, estimate: 'document' }],
+  ['HG', { mode: 'async', ms: 4, estimate: 'previous' }]];
+for (const [name, hit] of HIT_RUNS) add(name, hitPage({ hit }), { limit: 150 });
+// HH: a dialog Group of higher z inside the page covers the button 'Go' and two links completely and holds the button 'Accept'. The empty branch is taken out, so
+// that the estimate from the boxes (first sibling in tree order: the page's own controls, not the dialog) really names a covered control.
+const COVERED = [['Button', 'Go'], ['Hyperlink', 'Covered A'], ['Hyperlink', 'Covered B']];
+const FREE = [['Edit', 'Search'], ['Edit', 'Password'], ['Hyperlink', 'History'], ['ListItem', 'Tools and more'], ['Hyperlink', 'Tools'], ['ListItem', 'Plain item'],
+  ['Hyperlink', 'Free 1'], ['Hyperlink', 'Free 2'], ['Hyperlink', 'Free 3'], ['Hyperlink', 'Free 4']];
+function hhPage(o = {}) {
+  const controls = [...pageControls('full'),
+    { type: 'Hyperlink', name: 'Covered A', x: 690, y: 158, w: 100, h: 18 }, { type: 'Hyperlink', name: 'Covered B', x: 690, y: 190, w: 100, h: 18 },
+    ...[1, 2, 3, 4].map((i) => ({ type: 'Hyperlink', name: `Free ${i}`, x: 100 + (i - 1) * 300, y: 420, w: 240, h: 18 }))];
+  const sc = base({ real: { controls } });
+  const frame = sim.find(sc.root, 'frame');
+  frame.children = frame.children.filter((c) => c.tag !== 'branchE');
+  sim.find(sc.root, 'realDoc').children.push({ type: 'Group', name: 'Dialog', x: 610, y: 140, w: 200, h: 100, z: 5, tag: 'dialog',
+    children: [{ type: 'Button', name: 'Accept', x: 700, y: 210, w: 80, h: 24 }] });
+  return { ...sc, ...o };
+}
+add('HH1', hhPage({ hit: { mode: 'async', ms: 4, estimate: 'boxes' } }), { limit: 150 });
+add('HH2', hhPage({ hit: { mode: 'count', wrong: 1, as: 'previous' } }), { limit: 150 });
+add('HH3', hhPage(), { limit: 150 });
+add('HH4', hhPage({ hit: { mode: 'async', ms: 14, estimate: 'boxes' } }), { limit: 150 });   // a slower page
+// HI: 60 links under one dialog that covers the whole page
+function hiPage() {
+  const sc = hitPage({ hit: { mode: 'async', ms: 4, estimate: 'boxes' }, hitCostMs: 3 });
+  sim.find(sc.root, 'realDoc').children.push({ type: 'Group', name: 'Dialog', ...sim.PAGE, z: 5, tag: 'dialog', children: [] });
+  return sc;
+}
+add('HI', hiPage(), { limit: 150 });
+// HJ: small controls
+const smallPage = (hit) => ({ ...base({ real: { controls: [...pageControls('full'), { type: 'CheckBox', name: 'Agree', x: 300, y: 420, w: 12, h: 12 }, { type: 'Button', name: 'Tiny', x: 400, y: 420, w: 14, h: 14 }] } }), hit });
+add('HJ1', smallPage({ mode: 'count', wrong: 1, as: 'document' }));
+add('HJ2', smallPage({ mode: 'count', wrong: 2, as: 'document' }));
+// HK: the hit test is never right
+add('HK', hitPage({ hit: { mode: 'count', wrong: 99, as: 'document' } }), { limit: 150 });
+// HL: speed, 100 links; HL2: the small page
+add('HL', { ...base({ real: { controls: [...pageControls('full'), ...sim.linkGrid(100)] } }), hit: { mode: 'async', ms: 4, estimate: 'boxes' }, hitCostMs: 5, hitLog: true }, { limit: 150 });
+add('HL2', { ...base(), hit: { mode: 'async', ms: 4, estimate: 'boxes' }, hitCostMs: 5 }, { limit: 150 });
+// HM: a window that is no browser (class Demo, no web view), its controls in the top part so that the window's own middle is free; HN: a browser, the toolbar
+const demoControls = [{ type: 'Edit', name: 'Search', value: '', x: 150, y: 140, w: 400, h: 30 }, { type: 'Button', name: 'Go', x: 570, y: 140, w: 60, h: 30 },
+  { type: 'Button', name: 'Back', x: 650, y: 140, w: 60, h: 30 }, { type: 'Button', name: 'Reload', x: 730, y: 140, w: 60, h: 30 }];
+add('HM', { ...sim.scenario([{ type: 'Window', name: 'Demo App', className: 'Demo', framework: 'Win32', handle: 800, x: 100, y: 100, w: 1000, h: 700, tag: 'demo', children: demoControls }], 800),
+  hit: { mode: 'count', wrong: 1, as: 'document' }, hitLog: true });
+add('HN', { ...base(), hit: { mode: 'count', wrong: 1, as: 'document' }, hitLog: true });
+
 // ---- the key check (win.keyScript with a check) ---------------------------------------------------------------------------------------------------------
 // Each scenario: one window holding the focused control (tag 'foc'). Its runtime id is 42.<its place in the tree>: desktop 1, window 2, then in order.
 const keyTree = (nodes, extra = {}) => ({ fg: 500, root: sim.desktop([{ type: 'Window', name: 'Some window', className: 'Demo', framework: 'Win32', handle: 500, x: 0, y: 0, w: 800, h: 600, children: nodes }]), ...extra });
@@ -193,7 +245,7 @@ const t = (name, fn) => test(name, { skip: SKIP }, fn);
 // MM_UIA_SUMMARY=1: one line per scenario (page ms, all ms, lines, the simulator's counters of injected faults) on stderr
 if (process.env.MM_UIA_SUMMARY) {
   t('summary', () => {
-    for (const it of items) {
+    for (const it of items.filter((x) => !x.key)) {
       const r = get(it.name), c = r.count || {};
       process.stderr.write(`SUMMARY ${it.name} page=${r.parsed.ms && r.parsed.ms.page} all=${r.parsed.ms && r.parsed.ms.all} lines=${r.lines.length} pageEl=${(r.parsed.windows[0] || {}).page ? JSON.stringify(r.parsed.windows[0].page) : '-'} `
         + `injectedThrow=${c.injectedThrow || 0} injectedNull=${c.injectedNull || 0} pause=${c.pause || 0} fromPoint=${c.fromPoint || 0} first=${c.firstChild || 0} next=${c.nextSibling || 0}\n`);
@@ -391,6 +443,110 @@ for (const [name, what] of [['Z1', 'the browser window is not the one in front']
     never(r, 'Edit', 'Other field');
   });
 }
+
+// ---- Chrome's asynchronous hit test ----------------------------------------------------------------------------------------------------------------------
+const lineOf = (r, type, name) => { const w = where(r, type, name); return w.length ? r.lines[w[0]] : ''; };
+const hasPoint = (r, type, name) => / click \d+,\d+/.test(lineOf(r, type, name));
+const TOOLBAR = [['Edit', 'Address and search bar'], ['Button', 'Back'], ['Button', 'Reload'], ['Button', 'Minimize']];
+const LINK_NAMES = (n) => Array.from({ length: n }, (_, i) => ['Hyperlink', `Link ${i + 1}`]);
+const missing = (r, list) => list.filter(([ty, n]) => !hasPoint(r, ty, n));
+for (const [name, hit] of HIT_RUNS) {
+  t(`${name}: ${JSON.stringify(hit)}: every page control, every link and the toolbar's controls have a click point, none twice`, () => {
+    const r = get(name);
+    basics(r);
+    STRICT_PAGE(r);
+    const all = [...PAGE_CONTROLS, ...LINK_NAMES(60), ...TOOLBAR];
+    for (const [ty, n] of [...LINK_NAMES(60), ...TOOLBAR]) once(r, ty, n);
+    const lacking = missing(r, all);
+    ok(r, lacking.length === 0, `${lacking.length} of ${all.length} controls have no click point: ${lacking.slice(0, 8).map((x) => x.join(' ')).join('; ')}`);
+    ok(r, (r.count.wrongAnswer || 0) > 0, 'the simulator gave no wrong answer at all: the scenario does not test anything');
+    noDuplicates(r);
+  });
+}
+t('HH: a dialog of higher z covers "Go" and two links, whatever the hit test answers first: the covered ones have no click point, "Accept" and the others have one', () => {
+  for (const name of ['HH1', 'HH2', 'HH3', 'HH4']) {
+    const r = get(name);
+    basics(r);
+    for (const [ty, n] of COVERED) { once(r, ty, n); ok(r, !hasPoint(r, ty, n), `${name}: ${ty} "${n}" is covered and has a click point: ${lineOf(r, ty, n)}`); }
+    for (const [ty, n] of [['Button', 'Accept'], ...FREE]) { once(r, ty, n); ok(r, hasPoint(r, ty, n), `${name}: ${ty} "${n}" has no click point: ${lineOf(r, ty, n)}`); }
+    for (const [ty, n] of TOOLBAR) ok(r, hasPoint(r, ty, n), `${name}: ${ty} "${n}" has no click point`);
+    noDuplicates(r);
+  }
+  const c = get('HH1').count;
+  assert.ok((c.estimate || 0) > 0 && (c.wrongAnswer || 0) > 0, `HH1: no estimate was answered ${JSON.stringify(c)}`);
+});
+t('HI: 60 links under one page-wide dialog: none has a click point, all are listed, the script ends normally in at most 6000 ms', () => {
+  const r = get('HI');
+  basics(r);
+  const names = LINK_NAMES(60);
+  for (const [ty, n] of names) once(r, ty, n);
+  const withPoint = names.filter(([ty, n]) => hasPoint(r, ty, n));
+  ok(r, withPoint.length === 0, `${withPoint.length} covered links have a click point`);
+  for (const [ty, n] of PAGE_CONTROLS) ok(r, !hasPoint(r, ty, n), `${ty} "${n}" is covered and has a click point`);
+  ok(r, r.parsed.ms && r.parsed.ms.all <= 6000, `all ${r.parsed.ms && r.parsed.ms.all} ms`);
+  for (const [ty, n] of TOOLBAR) ok(r, hasPoint(r, ty, n), `${ty} "${n}" has no click point`);
+  process.stderr.write(`HI ms ${JSON.stringify(r.parsed.ms)} fromPoint=${r.count.fromPoint} pause=${r.count.pause} pauseMs=${r.count.pauseMs}\n`);
+});
+for (const name of ['HJ1', 'HJ2']) {
+  t(`${name}: a CheckBox of 12 x 12 and a Button of 14 x 14 under a hit test that is wrong ${name === 'HJ1' ? 'once' : 'twice'}: both have a click point`, () => {
+    const r = get(name);
+    basics(r);
+    for (const [ty, n] of [['CheckBox', 'Agree'], ['Button', 'Tiny'], ...PAGE_CONTROLS]) { once(r, ty, n); ok(r, hasPoint(r, ty, n), `${ty} "${n}" has no click point: ${lineOf(r, ty, n)}`); }
+    noDuplicates(r);
+  });
+}
+t('HK: the hit test is never right: no page control has a click point, no error, the toolbar keeps its points', () => {
+  const r = get('HK');
+  basics(r);
+  const given = [...PAGE_CONTROLS, ...LINK_NAMES(60)].filter(([ty, n]) => hasPoint(r, ty, n));
+  ok(r, given.length === 0, `${given.length} page controls have a click point: ${given.slice(0, 5).map((x) => x.join(' ')).join('; ')}`);
+  for (const [ty, n] of TOOLBAR) ok(r, hasPoint(r, ty, n), `${ty} "${n}" has no click point`);
+  ok(r, r.parsed.ms && r.parsed.ms.all <= 9500, `all ${r.parsed.ms && r.parsed.ms.all} ms`);
+  process.stderr.write(`HK ms ${JSON.stringify(r.parsed.ms)}\n`);
+});
+t('HL: 100 links, limit 150, async 4 ms, 5 ms per call: every control has a click point, at most 2.6 FromPoint calls per listed control, under 5000 ms', () => {
+  const r = get('HL');
+  basics(r);
+  const els = r.parsed.windows.flatMap((w) => w.elements);
+  const lacking = missing(r, [...PAGE_CONTROLS, ...LINK_NAMES(100)]);
+  ok(r, lacking.length === 0, `${lacking.length} controls have no click point: ${lacking.slice(0, 8).map((x) => x.join(' ')).join('; ')}`);
+  const per = r.count.fromPoint / els.length;
+  process.stderr.write(`HL fromPoint=${r.count.fromPoint} listed=${els.length} per=${per.toFixed(2)} ms=${JSON.stringify(r.parsed.ms)} pause=${r.count.pause} pauseMs=${r.count.pauseMs}\n`);
+  ok(r, per <= 2.6, `${r.count.fromPoint} FromPoint calls for ${els.length} listed controls: ${per.toFixed(2)} each`);
+  ok(r, r.parsed.ms && r.parsed.ms.all < 5000, `all ${r.parsed.ms && r.parsed.ms.all} ms`);
+  noDuplicates(r);
+});
+t('HL2: the small page with the same settings: every page control has a click point, under 2000 ms', () => {
+  const r = get('HL2');
+  basics(r);
+  STRICT_PAGE(r);
+  const lacking = missing(r, PAGE_CONTROLS);
+  ok(r, lacking.length === 0, `no click point: ${lacking.map((x) => x.join(' ')).join('; ')}`);
+  process.stderr.write(`HL2 fromPoint=${r.count.fromPoint} ms=${JSON.stringify(r.parsed.ms)}\n`);
+  ok(r, r.parsed.ms && r.parsed.ms.all < 2000, `all ${r.parsed.ms && r.parsed.ms.all} ms`);
+});
+t('HM: an ordinary window (class Demo, no web view): every control is asked exactly once, the hit test makes no pause (as in M)', () => {
+  const r = get('HM'), m = get('M');
+  basics(r);
+  const els = r.parsed.windows.flatMap((w) => w.elements);
+  ok(r, els.length === 5, `${els.length} listed controls`);
+  for (const e of els) ok(r, e.cx !== undefined, `"${e.name}" has no click point`);
+  for (const e of els) ok(r, r.count[`fp:${e.name}`] === 1, `"${e.name}" was asked ${r.count[`fp:${e.name}`]} times`);
+  ok(r, r.count.fromPoint === els.length, `${r.count.fromPoint} FromPoint calls for ${els.length} controls`);
+  ok(r, (r.count.wrongAnswer || 0) === 0, 'the simulator gave a wrong answer outside a web page');
+  ok(r, (r.count.pause || 0) === (m.count.pause || 0) && (r.count.pauseMs || 0) === (m.count.pauseMs || 0), `pause ${r.count.pause}/${r.count.pauseMs} ms, M has ${m.count.pause}/${m.count.pauseMs}`);
+  process.stderr.write(`HM fromPoint=${r.count.fromPoint} pause=${r.count.pause || 0} M pause=${m.count.pause || 0}\n`);
+});
+t('HN: a browser whose toolbar answers directly: each toolbar control is asked once (at its own middle pixel) and has a click point', () => {
+  const r = get('HN');
+  basics(r);
+  // the middle pixels of the toolbar's controls (the container "toolbar" is asked at its own middle too, and that lands on the address bar: so the pixel is counted, not the name)
+  const MID = { 'Address and search bar': '600,36', Back: '25,36', Reload: '65,36', Minimize: '1500,15' };
+  for (const [ty, n] of TOOLBAR) {
+    once(r, ty, n); ok(r, hasPoint(r, ty, n), `${ty} "${n}" has no click point`);
+    ok(r, r.count[`fpx:${MID[n]}`] === 1, `"${n}" was asked ${r.count[`fpx:${MID[n]}`]} times at ${MID[n]}`);
+  }
+});
 
 // ---- the key check ------------------------------------------------------------------------------------------------------------------------------------
 const kget = (name) => { const r = get(name); assert.ok(r.check, `${name}: no MMKEYF line in the output: ${r.raw.slice(0, 800)} (error ${r.simError})`); assert.ok(r.ended, `${name}: did not finish`); return r; };

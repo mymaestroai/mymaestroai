@@ -25,6 +25,7 @@ const NO_PROVIDERS = 'Windows did not load its descriptions of ordinary controls
 const WALK_MS = 9000;   // the walk stops by itself after this long: a window that answers slowly cannot hold the computer
 const PAGE_KEEP = 40;   // of a window's limit, the places a web page leaves for the window's own controls (the address bar, the tabs); at most half of the limit
 const PAGE_MS = 4500, PAGE_RETRY_MS = 2000;   // web pages: their share of the walk's time, and how long an empty web view inside another program is asked again (once per window)
+const ASK_MS = 1500;   // one window: the time for third and fourth questions about a point that end in a no
 const FIND_MS = 3000;   // a browser window: how long its page is looked for while no control of any page could be read
 
 // The Windows calls the control tree needs: the window in front, the taskbar's window and the z-order walk (the fallback when Windows names no window in front).
@@ -50,27 +51,42 @@ function filterData(text) {
 // and its neighbours within 1 px (each axis: 0, -1, +1; x outer, y inner), each projected to the screen with the click mapping (min(screen-1, floor(p * scale
 // + 0.5)), which is JavaScript's Math.round for these values; NOT [Math]::Round, which rounds half to even). The first candidate whose projection is inside
 // the box (clipped to the main screen) and whose screen point is the control itself or something inside it (AutomationElement.FromPoint, then up the parents,
-// at most 30 steps) is the point; a control another window covers there gets none. In a browser window ($mmwc.far) a control of at least 16 x 16 pixels is tested at the first
-// pixel only: its neighbours show the same thing, and each test costs a round trip. FromPoint failing means no point. The 9 s clock bounds it all.
+// at most 30 steps) is the point; a control another window covers there gets none. FromPoint failing means no point. The 9 s clock bounds it all.
+// Browsers: Chrome answers FromPoint at once with an estimate from the boxes (or with the element of its last real hit test) and starts the real hit test in the page; only a
+// later question gets that answer. So the first answer can be wrong both ways: a visible control refused, a covered one accepted. In a page ($web: the control's middle
+// lies in a page document's box, $mmwc.rs, or the window is a browser whose page is not known) the SAME pixel is asked again, and only an answer given after the first pause (20 ms;
+// 8 ms after 40 controls that all answered in time; spun, because a sleep takes up to 16 ms longer) can accept. A refusal needs the same answer twice after a pause, else a fourth question decides. Containers (which are never clicked by the helper) get
+// two questions. $mmwc.q is the window's time for longer pauses that
+// end in a no: a page covered by a dialog cannot use up the walk. A yes that came only after a longer pause keeps the first pause ($mmwc.s) at 20 ms for the rest of the window: this page answers slowly. The browser's own controls answer directly:
+// the first yes counts, a no is asked again. A control of at least 16 x 16 pixels is tested at one pixel, a smaller one also at its neighbours (two questions each).
+// In every other window each pixel is asked once, as ever.
 const PICK = '$mmpick = { param($e, $r) $x0 = [Math]::Max(0, [int]$r.X); $y0 = [Math]::Max(0, [int]$r.Y); $x1 = [Math]::Min($mmscw, [int]$r.X + [int]$r.Width); $y1 = [Math]::Min($mmsch, [int]$r.Y + [int]$r.Height); '
   + 'if ($x1 -le $x0 -or $y1 -le $y0) { return $null }; '
   + '$kx = [double]$mmshw / [double]$mmscw; $ky = [double]$mmshh / [double]$mmsch; '
   + '$ccx = [Math]::Max(0, [Math]::Min($mmshw - 1, [int][Math]::Floor(([double]($x0 + $x1) / 2) * $kx + 0.5))); $ccy = [Math]::Max(0, [Math]::Min($mmshh - 1, [int][Math]::Floor(([double]($y0 + $y1) / 2) * $ky + 0.5))); '
+  + '$web = $false; $mx = ($x0 + $x1) / 2; $my = ($y0 + $y1) / 2; foreach ($wr in @($mmwc.rs)) { if ($wr -ne $null -and $mx -ge $wr.X -and $mx -lt ($wr.X + $wr.Width) -and $my -ge $wr.Y -and $my -lt ($wr.Y + $wr.Height)) { $web = $true; break } }; '
+  + 'if ($mmwc.far -and @($mmwc.rs).Count -eq 0) { $web = $true }; $asks = 1; if ($web -or $mmwc.far) { $asks = 4 }; '
   + 'foreach ($dx in @(0, -1, 1)) { $px = $ccx + $dx; if ($px -lt 0 -or $px -ge $mmshw) { continue }; $sxp = [int][Math]::Min($mmscw - 1, [Math]::Floor([double]$px * $mmsx + 0.5)); if ($sxp -lt $x0 -or $sxp -ge $x1) { continue }; '
   + 'foreach ($dy in @(0, -1, 1)) { $py = $ccy + $dy; if ($py -lt 0 -or $py -ge $mmshh) { continue }; $syp = [int][Math]::Min($mmsch - 1, [Math]::Floor([double]$py * $mmsy + 0.5)); if ($syp -lt $y0 -or $syp -ge $y1) { continue }; '
   + 'if ($mmclock.ElapsedMilliseconds -ge ' + WALK_MS + ') { return $null }; '
+  + '$last = $null; $paid = 0; for ($ask = 0; $ask -lt $asks; $ask++) { '
+  + 'if ($ask -eq 1) { $till = $mmclock.ElapsedMilliseconds + $mmwc.s; while ($mmclock.ElapsedMilliseconds -lt $till) { [System.Threading.Thread]::SpinWait(2000) } } '
+  + 'elseif ($ask -gt 1) { if ($mmwc.q -le 0 -or $mmclock.ElapsedMilliseconds -ge ' + WALK_MS + ') { break }; $rest = 25; if ($ask -gt 2) { $rest = 60 }; $mmwc.q -= $rest; $paid += $rest; [MMIn]::Pause($rest) }; '
   + '$hit = $null; try { $hit = [System.Windows.Automation.AutomationElement]::FromPoint((New-Object System.Windows.Point($sxp, $syp))) } catch { $hit = $null }; '
-  + '$a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { return @($px, $py, $sxp, $syp) }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ }; if ($mmwc.far -and $hit -ne $null -and ($x1 - $x0) -ge 16 -and ($y1 - $y0) -ge 16) { return $null } } }; return $null }';
+  + '$mmok = $false; $a = $hit; $steps = 0; while ($a -ne $null -and $steps -lt 30) { if ([System.Windows.Automation.Automation]::Compare($a, $e)) { $mmok = $true; break }; try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ }; '
+  + 'if ($mmok -and ($ask -gt 0 -or -not $web)) { $mmwc.q += $paid; if ($web) { if ($ask -gt 1) { $mmwc.s = 20; $mmwc.k = -100000 } else { $mmwc.k++; if ($mmwc.k -eq 40) { $mmwc.s = 8 } } }; return @($px, $py, $sxp, $syp) }; '
+  + 'if ($ask -eq 1) { $box = $false; try { $box = @(\'ControlType.Pane\', \'ControlType.Group\', \'ControlType.Document\', \'ControlType.Window\') -contains [string]$e.Current.ControlType.ProgrammaticName } catch { $box = $false }; if ($box) { break } }; '
+  + 'if ($ask -gt 1 -and $hit -ne $null -and $last -ne $null) { $same = $false; try { $same = [System.Windows.Automation.Automation]::Compare($hit, $last) } catch { $same = $false }; if ($same) { break } }; $last = $hit }; '
+  + 'if ($asks -gt 1) { if (($x1 - $x0) -ge 16 -and ($y1 - $y0) -ge 16) { return $null }; $asks = 2 } } }; return $null }';
 
 // The exact variant (the hands helper only; option `exact`): a whitelist instead of the walk up. A candidate pixel is accepted only when the hit element IS the
 // control (Automation.Compare), or the hit element's control type is exactly Text or Image and its direct parent is the control. Nothing else, no further walk;
-// any exception or unreadable type rejects the candidate (the loop goes on to the next pixel). Constant text, no agent input.
-const WALK_FROM = '$a = $hit; $steps = 0; while (';
+// any exception or unreadable type rejects the candidate (it counts as no answer: asked again, or the next pixel). Constant text, no agent input.
+const WALK_FROM = '$mmok = $false; $a = $hit; $steps = 0; while (';
 const WALK_UP = 'try { $a = $mmwalker.GetParent($a) } catch { $a = $null }; $steps++ }';
 if (!PICK.includes(WALK_FROM) || !PICK.includes(WALK_UP)) throw new Error('uia.js: PICK changed');
 const EXACT_CHECK = '$mmok = $false; try { if ([System.Windows.Automation.Automation]::Compare($hit, $e)) { $mmok = $true } else { $mmht = [string]$hit.Current.ControlType.ProgrammaticName; '
-  + "if ($mmht -eq 'ControlType.Text' -or $mmht -eq 'ControlType.Image') { $mmpp = $mmwalker.GetParent($hit); if ([System.Windows.Automation.Automation]::Compare($mmpp, $e)) { $mmok = $true } } } } catch { $mmok = $false; $hit = $null }; "
-  + 'if ($mmok) { return @($px, $py, $sxp, $syp) }';
+  + "if ($mmht -eq 'ControlType.Text' -or $mmht -eq 'ControlType.Image') { $mmpp = $mmwalker.GetParent($hit); if ([System.Windows.Automation.Automation]::Compare($mmpp, $e)) { $mmok = $true } } } } catch { $mmok = $false; $hit = $null }";
 const PICK_EXACT = PICK.slice(0, PICK.indexOf(WALK_FROM)) + EXACT_CHECK + PICK.slice(PICK.indexOf(WALK_UP) + WALK_UP.length);
 
 // Web pages (Chrome, Edge and programs built on them): a page's fields lie far deeper than the ordinary walk goes, so the page's Document is walked by itself,
@@ -119,11 +135,11 @@ const PAGE_WALK = 'foreach ($mmsel in @($mmfc, $mmac)) { '
   + "if ($mmwr) { $mmseen[(($mme.GetRuntimeId()) -join '.')] = $true } } catch { $mmwr = $false } }; "
   + 'if ($mmy -ne $mmcty::Document -and -not $mmwr) { & $mmput $mme $false }; '
   + 'if ($mmkid -ne $null) { $mmsk.Push($mmkid) } } }';
-const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0; c = 0; w = 0; e = 0; far = $false }; $mmkeep = [Math]::Min(${PAGE_KEEP}, [int][Math]::Floor($mmlimit / 2)); ` + '$mmpage = { param($mmdoc, $mmpf, $mmdone, $mmonly) $mmst = $null; try { '
+const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0; c = 0; w = 0; e = 0; far = $false; s = 20; k = 0; q = ${ASK_MS}; rs = (New-Object System.Collections.ArrayList) }; $mmkeep = [Math]::Min(${PAGE_KEEP}, [int][Math]::Floor($mmlimit / 2)); ` + '$mmpage = { param($mmdoc, $mmpf, $mmdone, $mmonly) $mmst = $null; try { '
   + "$mmpw = & $mmrootof $mmdoc; $mmdid = (($mmdoc.GetRuntimeId()) -join '.'); if (-not $mmdid -or $mmseen.ContainsKey($mmdid)) { return }; "
   + '$mmae = [System.Windows.Automation.AutomationElement]; '
   + [PAGE_CACHE, PAGE_CONDITIONS, PAGE_PUT].join('; ') + '; '
-  + '$mmdc = $mmdoc.GetUpdatedCache($mmcr); if ($mmonly) { if ($mmdc.Cached.Name -and $mmwc.n -lt $mmlimit) { & $mmput $mmdc $true }; if ($mmwc.c -gt 0) { $mmseen[$mmdid] = $true }; return }; '
+  + '$mmdc = $mmdoc.GetUpdatedCache($mmcr); if (-not $mmonly) { [void]$mmwc.rs.Add($mmdc.Cached.BoundingRectangle) }; if ($mmonly) { if ($mmdc.Cached.Name -and $mmwc.n -lt $mmlimit) { & $mmput $mmdc $true }; if ($mmwc.c -gt 0) { $mmseen[$mmdid] = $true }; return }; '
   + '$mmst = @{ n = 0; v = 0; more = $false; d = [bool]$mmdone }; '
   + `$mmt0 = $mmclock.ElapsedMilliseconds; $mmend = [Math]::Min($mmt0 + ${PAGE_MS}, ${WALK_MS - 1500}); if ($mmwc.e -gt 0) { $mmend = [Math]::Min($mmend, $mmwc.e) }; `
   + 'while ($true) { ' + PAGE_WALK + '; '
@@ -137,7 +153,7 @@ const PAGE = `$mmseen = @{}; $mmwc = @{ n = 0; c = 0; w = 0; e = 0; far = $false
 // belong to this window. A document is left out only when it is known to belong to another window. $mmph 2: the documents that say they are off the screen, in $mmhd, are a last
 // resort: read only when the time is up and nothing else gave a control.
 const FIND_STEP = (to, call) => `$${to} = $null; foreach ($mmtr in 0, 1) { try { $${to} = ${call}; break } catch { $${to} = $null } }`;
-const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $mmwc.e = 0; $mmwc.far = $false; $mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName } catch { $mmcn = '' }; if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try { "
+const PAGE_FIND = "$mmwc.n = 0; $mmwc.c = 0; $mmwc.w = " + PAGE_RETRY_MS + "; $mmwc.e = 0; $mmwc.far = $false; $mmwc.s = 20; $mmwc.k = 0; $mmwc.q = " + ASK_MS + "; $mmwc.rs.Clear(); $mmcn = ''; try { $mmcn = [string]$mmroot.Current.ClassName } catch { $mmcn = '' }; if ($mmcn.StartsWith('Chrome_WidgetWin_')) { try { "
   + '$mmae = [System.Windows.Automation.AutomationElement]; $mmdt = [System.Windows.Automation.ControlType]::Document; $mmwc.far = $true; $mmwc.w = 0; $mmft = $mmclock.ElapsedMilliseconds; '
   + `$mmwc.e = [Math]::Min($mmft + ${PAGE_MS}, ${WALK_MS - 1500}); `
   + '$mmrn = 0; for ($mmtr = 0; $mmtr -lt 3 -and $mmrn -eq 0; $mmtr++) { $mmrn = [int]$mmroot.Current.NativeWindowHandle }; if ($mmrn -eq 0) { throw \'no handle\' }; $mmdw = New-Object System.Windows.Automation.TreeWalker((New-Object System.Windows.Automation.OrCondition(,[System.Windows.Automation.Condition[]]@((New-Object System.Windows.Automation.PropertyCondition($mmae::NativeWindowHandleProperty, $mmrn)), '

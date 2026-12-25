@@ -509,13 +509,17 @@ test('uia script: exact only switches constant text (the actionable-types check)
   assert.ok(exact.includes(uia.PICK_EXACT) && !exact.includes(uia.PICK));
   // the only difference is the constant text of the pick block: the same numbers, filter data and everything else
   assert.strictEqual(exact.split(uia.PICK_EXACT).join(uia.PICK).replace('$mmids = $true', '$mmids = $false'), base, 'the pick block and the ids flag are the only differences from the default script');
-  assert.ok(!uia.PICK_EXACT.includes(' while ') && !/\bwhile\b/.test(uia.PICK_EXACT) && !uia.PICK_EXACT.includes('$steps'), 'the exact block has no walk up');
+  assert.ok((uia.PICK_EXACT.match(/\bwhile\b/g) || []).length === 1 && uia.PICK_EXACT.includes('while ($mmclock.ElapsedMilliseconds -lt $till) {') && !uia.PICK_EXACT.includes('$steps'), 'the exact block has no walk up: its one loop is the first pause');
   assert.ok(!uia.PICK_EXACT.includes('$a ') && !uia.PICK_EXACT.includes('$mmact'), 'no blacklist either');
   // the whitelist: the hit is the control, or a Text/Image whose DIRECT parent is the control; anything else, or any failure, rejects the pixel
   assert.ok(uia.PICK_EXACT.includes('[System.Windows.Automation.Automation]::Compare($hit, $e)'));
   assert.ok(uia.PICK_EXACT.includes("if ($mmht -eq 'ControlType.Text' -or $mmht -eq 'ControlType.Image') { $mmpp = $mmwalker.GetParent($hit); if ([System.Windows.Automation.Automation]::Compare($mmpp, $e)) { $mmok = $true } }"));
   assert.strictEqual((uia.PICK_EXACT.match(/GetParent/g) || []).length, 1, 'one parent step only');
-  assert.match(uia.PICK_EXACT, /catch \{ \$mmok = \$false; \$hit = \$null \}; if \(\$mmok\) \{ return @\(\$px, \$py, \$sxp, \$syp\) \}; if \(\$mmwc\.far -and \$hit -ne \$null -and \(\$x1 - \$x0\) -ge 16 -and \(\$y1 - \$y0\) -ge 16\) \{ return \$null \} \} \}; return \$null \}$/, 'an exception rejects the candidate and the loop moves on');
+  assert.ok(uia.PICK_EXACT.includes('catch { $mmok = $false; $hit = $null }; if ($mmok -and ($ask -gt 0 -or -not $web)) { '), 'an exception is no answer; in a page the first answer never accepts');
+  for (const pick of [uia.PICK, uia.PICK_EXACT]) {
+    assert.strictEqual(occurs(pick, 'return @($px, $py, $sxp, $syp)'), 1, 'one way to accept');
+    assert.ok(pick.includes('$asks = 1; if ($web -or $mmwc.far) { $asks = 4 };'), 'other windows ask once');
+  }
   // still the same rules: one line, nothing forbidden, the numbers and the filter data the only variable parts
   const full = uia.uiaScript({ exact: true, window: 'a"b$(x)`c;\n', sx: 2.4, sy: 2.4, shotWidth: 1600, shotHeight: 900, screenWidth: 3840, screenHeight: 2160, depth: 3, limit: 50, taskbar: true });
   assert.strictEqual(skeleton(full), skeleton(uia.uiaScript({ exact: true })), 'only the numbers and data differ');
@@ -710,7 +714,7 @@ test('uia script, web page: one constant line with paired brackets and quotes, t
     assert.strictEqual(skeleton(full), skeleton(s), 'no call data in it');
     psBalance(full);
   }
-  assert.match(uia.PAGE, /^\$mmseen = @\{\}; \$mmwc = @\{ n = 0; c = 0; w = 0; e = 0; far = \$false \}; \$mmkeep = \[Math\]::Min\(40, \[int\]\[Math\]::Floor\(\$mmlimit \/ 2\)\); \$mmpage = \{ param\(\$mmdoc, \$mmpf, \$mmdone, \$mmonly\) \$mmst = \$null; try \{ .* \} catch \{ if \(\$mmst -ne \$null\) \{ \$mmst\.more = \$true \} \}; if \(\$mmst -ne \$null -and \(\$mmdone -or \$mmst\.n -gt 0\)\) \{ .* \}$/);
+  assert.match(uia.PAGE, /^\$mmseen = @\{\}; \$mmwc = @\{ n = 0; c = 0; w = 0; e = 0; far = \$false; s = 20; k = 0; q = 1500; rs = \(New-Object System\.Collections\.ArrayList\) \}; \$mmkeep = \[Math\]::Min\(40, \[int\]\[Math\]::Floor\(\$mmlimit \/ 2\)\); \$mmpage = \{ param\(\$mmdoc, \$mmpf, \$mmdone, \$mmonly\) \$mmst = \$null; try \{ .* \} catch \{ if \(\$mmst -ne \$null\) \{ \$mmst\.more = \$true \} \}; if \(\$mmst -ne \$null -and \(\$mmdone -or \$mmst\.n -gt 0\)\) \{ .* \}$/);
   assert.doesNotMatch(uia.PAGE, /\$(mmsx|mmsy|mmshw|mmshh|mmscw|mmsch|mmclock|mmwalker|mmids|mmlimit) = /i, 'no local hides what $mmpick and the walk read');
 });
 
