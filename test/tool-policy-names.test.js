@@ -79,11 +79,20 @@ test('a name that could be cut down to the bare word is not let through', () => 
     'echo reboot-check.mjs | sed \'s/-.*//e\'',
     'echo reboot-check.mjs | awk -F- \'{system($1)}\'',
     'eval reboot-check.mjs',
+    'lua -e "os.execute(string.sub(arg[1],1,6))" reboot-check.mjs',
+    'busybox reboot-check.mjs',
   ];
   for (const cmd of cases) {
     both(cmd, (x, c, b) => {
       assert.ok(['destroy', 'admin'].includes(x.cls), `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`);
     });
+  }
+});
+
+test('a pipe that goes on after a new line or into a group: the name does not pass on the way to a shell (word rules)', () => {
+  for (const cmd of ['echo reboot-check.mjs |\n\n cut -d- -f1 |\n\n sh', 'echo reboot-check.mjs | cut -d- -f1 | (head -c0; sh)', 'echo reboot-check.mjs | cut -d- -f1 | { cat f; bash; }']) {
+    const x = classify(cmd, false);
+    assert.strictEqual(x.cls, 'destroy', `${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
   }
 });
 
@@ -116,6 +125,7 @@ test('a real write inside or behind a substitution stays refused', () => {
     'cat <(echo x >/tmp/a2>/etc/passwd 2>/dev/null)',
     'echo x > "/dev/x)"',
     'cat <(echo x > /etc/a\\)b)',
+    'cat <(echo x >/dev/null)/../../etc/passwd >/etc/passwd',
     // a write glued to the word before it, in another part of the same command
     'cat <(echo $(ls 2>/dev/null))>&/etc/passwd',
     'cat <(echo "$(cat a >f)")&>"/dev/x)" <(ls 2>/dev/null)',
@@ -126,6 +136,26 @@ test('a real write inside or behind a substitution stays refused', () => {
       assert.ok(['admin', 'write_outside', 'destroy'].includes(x.cls), `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`);
     });
   }
+});
+
+test('a bracket inside an expansion does not hide the rest of the target: protected as with the bracket left out', () => {
+  for (const cmd of ['echo y > ${x/)/}/etc/passwd', 'echo y > ${x:-)}/etc/passwd', 'echo y >> ${x/)/}/etc/crontab', 'echo y > ${x#)}/var/spool/cron/crontabs/root']) {
+    both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+});
+
+test('the lockbox list: a closed /dev/null adds nothing, a real write inside a substitution is listed by its exact path', () => {
+  const opts = { cwd: WS, roots: [WS], agentName: 'worker' };
+  assert.deepStrictEqual(tp.pathsOf('grep x <(ls 2>/dev/null)', opts).writes, []);
+  assert.ok(tp.pathsOf('cat <(echo x >/etc/passwd)', opts).writes.includes('/etc/passwd'));
+});
+
+test('a file name that is only a part of a quoted word does not count as one', () => {
+  for (const cmd of ['node "a "reboot-check.mjs', 'node reboot-check.mjs"x y"']) {
+    const x = classify(cmd, false);   // by action such a word is data, as before
+    assert.strictEqual(x.cls, 'destroy', `${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
+  }
+  assert.strictEqual(classify('node --run="reboot-check.mjs"', true).cls, 'destroy');
 });
 
 test('an escaped or quoted bracket belongs to the file name', () => {
