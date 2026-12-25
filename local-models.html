@@ -55,7 +55,25 @@
   .cardline { color: var(--text-dim); font-size: 11px; margin-top: 2px; overflow-wrap: anywhere; }
   .cardwarn { color: var(--warning); font-size: 12.5px; line-height: 1.4; max-width: calc(100vw - 70px); }
   .noterow td { padding-top: 0; }
-  @media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } .opt { display: none; } }
+  @media (max-width: 720px) {
+    .grid2 { grid-template-columns: 1fr; } .opt { display: none; }
+    .kv { grid-template-columns: minmax(0, 1fr); gap: 0 12px; } .kv div { min-width: 0; overflow-wrap: anywhere; } .kv div:nth-child(even) { margin-bottom: 6px; }
+    /* the models table: each model is a block (id and state on top, engine and card, context and idle unload with small labels, then the buttons) */
+    .mtable, .mtable tbody { display: block; width: 100%; }
+    .mtable thead { display: none; }
+    .mtable tr { display: block; }
+    .mtable tr[data-id] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "id state" "engine engine" "ctx ttl" "btns btns"; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+    .mtable tr[data-id] > td { display: block; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere; }
+    .mtable .c-id { grid-area: id; } .mtable .c-state { grid-area: state; text-align: right; } .mtable .c-engine { grid-area: engine; }
+    .mtable td[data-label="Context"] { grid-area: ctx; } .mtable td[data-label="Idle unload"] { grid-area: ttl; }
+    .mtable td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--text-tertiary); }
+    .mtable tr[data-id] > td.c-btns { grid-area: btns; margin-top: 4px; display: flex; }
+    .mtable .c-btns button { flex: 1 1 auto; }
+    .mtable tr[data-id] > td.opt { display: none; }
+    .mtable tr:not([data-id]) > td { display: block; width: 100%; }
+    .noterow td { padding-top: 0; border-bottom: 1px solid var(--border); }
+    .cardwarn { max-width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -77,7 +95,7 @@
 
   <section id="models">
     <h2>Models <span class="spacer"></span><button id="btn-scan">Scan folders</button></h2>
-    <table><thead><tr><th>Id</th><th>Engine</th><th class="opt">File</th><th>Context</th><th>Idle unload</th><th>State</th><th></th></tr></thead><tbody id="model-rows"><tr><td colspan="7" class="dim">Loading…</td></tr></tbody></table>
+    <table class="mtable"><thead><tr><th>Id</th><th>Engine</th><th class="opt">File</th><th>Context</th><th>Idle unload</th><th>State</th><th></th></tr></thead><tbody id="model-rows"><tr><td colspan="7" class="dim">Loading…</td></tr></tbody></table>
     <div id="scan-box" class="hidden" style="margin-top:12px">
       <h2>Found in the model folders</h2>
       <table><thead><tr><th>File</th><th>Kind</th><th>Size</th><th></th></tr></thead><tbody id="scan-rows"></tbody></table>
@@ -186,12 +204,12 @@
     const loadedIds = new Set((status.loaded || []).map(x => String(x.model || x.id || x)));
     const rows = (status.models || []);
     $('model-rows').innerHTML = rows.length ? rows.map(m => `<tr data-id="${esc(m.id)}">
-      <td><b>${esc(m.id)}</b>${m.aliases && m.aliases.length ? `<div class="tiny">aliases: ${esc(m.aliases.join(', '))}</div>` : ''}${m.enabled === false ? '<div class="tiny">disabled</div>' : ''}</td>
-      <td>${esc(m.engine)}${cardLine(m) ? `<div class="cardline">${esc(cardLine(m))}</div>` : ''}</td><td class="opt mono tiny">${esc(m.engine === 'command' ? m.cmd : m.path)}</td>
-      <td>${m.ctx ? esc(m.ctx.toLocaleString()) : '<span class="dim">engine default</span>'}</td>
-      <td>${m.ttl == null ? `<span class="dim">${esc(status.globalTTL)} s (global)</span>` : (m.ttl === 0 ? 'never' : esc(m.ttl) + ' s')}</td>
-      <td>${loadedIds.has(m.id) ? '<span class="pill loaded">loaded</span>' : '<span class="pill">idle</span>'}</td>
-      <td class="row"><button data-act="load">Load</button><button data-act="test">Test</button><button data-act="unload">Unload</button><button data-act="edit">Edit</button><button data-act="remove" class="danger">Remove</button></td></tr>${status.cardNotes && status.cardNotes[m.id] ? `<tr class="noterow"><td colspan="7"><div class="cardwarn">${esc(status.cardNotes[m.id])}</div></td></tr>` : ''}`).join('')
+      <td class="c-id"><b>${esc(m.id)}</b>${m.aliases && m.aliases.length ? `<div class="tiny">aliases: ${esc(m.aliases.join(', '))}</div>` : ''}${m.enabled === false ? '<div class="tiny">disabled</div>' : ''}</td>
+      <td class="c-engine">${esc(m.engine)}${cardLine(m) ? `<div class="cardline">${esc(cardLine(m))}</div>` : ''}</td><td class="opt mono tiny">${esc(m.engine === 'command' ? m.cmd : m.path)}</td>
+      <td data-label="Context">${m.ctx ? esc(m.ctx.toLocaleString()) : '<span class="dim">engine default</span>'}</td>
+      <td data-label="Idle unload">${m.ttl == null ? `<span class="dim">${esc(status.globalTTL)} s (global)</span>` : (m.ttl === 0 ? 'never' : esc(m.ttl) + ' s')}</td>
+      <td class="c-state">${loadedIds.has(m.id) ? '<span class="pill loaded">loaded</span>' : '<span class="pill">idle</span>'}</td>
+      <td class="row c-btns"><button data-act="load">Load</button><button data-act="test">Test</button><button data-act="unload">Unload</button><button data-act="edit">Edit</button><button data-act="remove" class="danger">Remove</button></td></tr>${status.cardNotes && status.cardNotes[m.id] ? `<tr class="noterow"><td colspan="7"><div class="cardwarn">${esc(status.cardNotes[m.id])}</div></td></tr>` : ''}`).join('')
       : '<tr><td colspan="7" class="dim">No models yet. Scan your model folders or add one below.</td></tr>';
     $('s-enabled').checked = !!status.enabled; $('s-port').value = status.port; $('s-startPort').value = status.startPort; $('s-globalTTL').value = status.globalTTL; $('s-healthCheckTimeout').value = status.healthCheckTimeout;
     $('s-modelsDirs').value = (status.modelsDirs || []).join('\n'); $('s-llamaServer').value = status.llamaServer || ''; $('s-ninferServe').value = status.ninferServe || '';

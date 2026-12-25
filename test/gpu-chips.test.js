@@ -209,3 +209,33 @@ test('chipsOf / chipsOfSync on real files in a temp folder', async (t) => {
   assert.strictEqual(await chipsOf(path.join(appDir, 'no-such-file')), null);
   assert.strictEqual(chipsOfSync(path.join(appDir, 'no-such-file')), null);
 });
+// ---- LD_LIBRARY_PATH folders (libDirs) ----------------------------------------
+
+test('libDirs: a matching library with code there counts alone (sync and async); nothing there = the usual candidates; relative folders are ignored', async () => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'chips-libdirs-'));
+  const bin = path.join(root, 'bin'); const own = path.join(root, 'lib'); const other = path.join(root, 'other'); const empty = path.join(root, 'empty'); const noCode = path.join(root, 'nocode');
+  for (const d of [bin, own, other, empty, noCode]) fs.mkdirSync(d);
+  fs.writeFileSync(path.join(bin, 'prog'), container([elf(86)]));                // the program's own code
+  fs.writeFileSync(path.join(root, 'lib', 'libggml-cuda.so'), container([elf(75)]));   // ../lib of the program
+  fs.writeFileSync(path.join(other, 'libggml-cuda.so.1'), container([elf(120, true)]));
+  fs.writeFileSync(path.join(other, 'libm.so'), container([elf(61)]));         // not an engine library: never read
+  fs.writeFileSync(path.join(noCode, 'libggml-cuda.so'), Buffer.from('no code in here'));
+  const prog = path.join(bin, 'prog');
+  const key = (l) => l.map(c => `${c.kind}:${c.arch}:${c.exact}`).sort();
+  const usual = ['elf:75:false', 'elf:86:false'];
+  assert.deepStrictEqual(key(chipsOfSync(prog)), usual);
+  assert.deepStrictEqual(key(await chipsOf(prog)), usual);
+  for (const f of [(o) => chipsOfSync(prog, o), (o) => chipsOf(prog, o)]) {
+    assert.deepStrictEqual(key(await f({ libDirs: [other] })), ['elf:120:true'], 'that code alone: not the program, not ../lib');
+    assert.deepStrictEqual(key(await f({ libDirs: [empty, other] })), ['elf:120:true']);
+    assert.deepStrictEqual(key(await f({ libDirs: [empty] })), usual, 'nothing found there: as today');
+    assert.deepStrictEqual(key(await f({ libDirs: [noCode] })), usual, 'a library without code: as today');
+    assert.deepStrictEqual(key(await f({ libDirs: ['relative/dir', '', 5] })), usual, 'not absolute: ignored');
+    assert.deepStrictEqual(key(await f({ libDirs: [] })), usual);
+    assert.deepStrictEqual(key(await f({})), usual);
+    assert.deepStrictEqual(key(await f(undefined)), usual);
+    assert.deepStrictEqual(key(await f({ libDirs: [path.join(root, 'nowhere'), other] })), ['elf:120:true']);
+  }
+  assert.strictEqual(chipsOfSync(path.join(root, 'missing'), { libDirs: [other] }), null, 'a missing program stays unknown');
+  assert.strictEqual(await chipsOf(path.join(root, 'missing'), { libDirs: [other] }), null);
+});

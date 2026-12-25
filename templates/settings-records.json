@@ -20573,7 +20573,7 @@
      "selector": "#f-gpu"
     }
    ],
-   "facts": "stored as the card's UUID with its label in models[].gpuName, both absent = Automatic lib/local-models.js:98; the save resolves a name, number or UUID first server.js:806 and lib/local-models.js:394; one card per model through the proxy's matrix lib/local-models.js:457 and a check as the engine starts lib/on-card.sh; an engine without code for the card is refused lib/local-models.js:341; a model with its own CUDA_VISIBLE_DEVICES line ignores it lib/local-models.js:265; the drop-down shows only with two or more cards or a stored card local-models.html:246."
+   "facts": "stored as the card's UUID with its label in models[].gpuName, both absent = Automatic lib/local-models.js:148; the save resolves a name, number or UUID first server.js:806 and lib/local-models.js:534; one card per model through the proxy's matrix lib/local-models.js:597 and a check as the engine starts lib/on-card.sh; an engine without code for the card is refused lib/local-models.js:479; a model with its own CUDA_VISIBLE_DEVICES line ignores it lib/local-models.js:319; the drop-down shows only with two or more cards or a stored card local-models.html:264."
   },
   {
    "id": "OPT-0664",

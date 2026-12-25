@@ -93,14 +93,14 @@ test('labelOf names a card, and tells two equal cards apart by their ids', () =>
 test('list on macOS says there are no cards without running anything', async () => {
   const { run, calls } = scripted([]);
   const res = await createGpuCards({ run, platform: 'darwin' }).list();
-  assert.deepStrictEqual(res, { ok: true, cards: [] });
+  assert.deepStrictEqual(res, { ok: true, cards: [], installed: false }, 'a Mac: nvidia-smi is not on it');
   assert.deepStrictEqual(calls, []);
 });
 
 test('list when nvidia-smi is not installed', async () => {
   const { run, calls } = scripted([{ code: 'ENOENT', stdout: '' }]);
   const res = await createGpuCards({ run }).list();
-  assert.deepStrictEqual(res, { ok: false, cards: [] });
+  assert.deepStrictEqual(res, { ok: false, cards: [], installed: false });
   assert.strictEqual(calls.length, 1);
 });
 
@@ -160,7 +160,19 @@ test('list on macOS makes no chip query either', async () => {
 test('list time-out is not a crash', async () => {
   const { run } = scripted([{ code: 'TIMEOUT', stdout: '' }]);
   const res = await createGpuCards({ run }).list();
-  assert.deepStrictEqual(res, { ok: false, cards: [] });
+  assert.deepStrictEqual(res, { ok: false, cards: [], installed: true }, 'a time-out: it is installed');
+});
+
+test('list: installed is false only for ENOENT; an exit code (15 with cards, 6 without) and a thrown run still mean installed', async () => {
+  for (const code of [15, 6, 9, 'TIMEOUT', 'UNKNOWN', 0]) {
+    const { run } = scripted([{ code, stdout: '' }]);
+    assert.strictEqual((await createGpuCards({ run }).list()).installed, true, String(code));
+  }
+  const throwing = async () => { throw new Error('boom'); };
+  assert.deepStrictEqual(await createGpuCards({ run: throwing }).list(), { ok: false, cards: [], installed: true });
+  const { run } = scripted([{ code: 15, stdout: TWO_CARDS }]);
+  const partial = await createGpuCards({ run }).list();
+  assert.strictEqual(partial.ok, false); assert.strictEqual(partial.installed, true); assert.ok(partial.cards.length > 0);
 });
 
 test('list caches for 10 s, fresh skips the cache, two calls at once share one run', async () => {

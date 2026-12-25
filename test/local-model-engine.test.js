@@ -564,8 +564,8 @@ test('in-flight local requests: counted from the send until the answer is over; 
   assert.equal(b.ended(), 1);
   const src = fs.readFileSync(path.join(inst.lib, 'gateway-client.js'), 'utf8');
   // counted per local engine (local, ninfer, ollama, lmstudio) since model sharing; count() with no provider is still the 'local' count
-  assert.match(src, /LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/, 'counted for the local engines');
-  assert.equal((src.match(/LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/g) || []).length, 2, 'the plain call and the stream');
+  assert.match(src, /LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider, undefined, modelId, \{ linked: options\.linkedRun === true \}\)/, 'counted for the local engines');
+  assert.equal((src.match(/LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider, undefined, modelId, \{ linked: options\.linkedRun === true \}\)/g) || []).length, 2, 'the plain call and the stream');
   assert.ok(/LOCAL_INFLIGHT_PROVIDERS = new Set\(\[[^\]]*'local'/.test(src), "the 'local' provider is among them");
 });
 

@@ -55,6 +55,7 @@ function env(over = {}) {
   const deps = {
     listModels: async () => s.listed,
     localInflight: () => s.inflight,
+    sharesCard: () => true,   // never the install's own local-models registry (it would read data/)
     // a fake per-link transfer engine: files by id (receiver), results sent to the caller (sender)
     transfers: () => ({
       wire: { rpc: async () => ({}), sendChunk: () => true },   // the wiring's session wire; the fake sender ignores it
@@ -1385,4 +1386,116 @@ test('an inline request reserves with estBytes = the encoded request size, so a 
   await done(e, r.result.task.id);
   assert.strictEqual(e.s.reserves[0].estBytes, Buffer.byteLength(JSON.stringify(p)));
   assert.ok(Number.isSafeInteger(e.s.reserves[0].estBytes) && e.s.reserves[0].estBytes > 0);
+});
+
+// ---- owner first, per graphics card (a linked request waits only for requests of this install's own that share its card) ----
+const CARD_OF = { a: 1, b: 2, c: 1 };   // an id with no card (automatic, unknown) shares with everything
+const sameCard = (x, y) => CARD_OF[x] === undefined || CARD_OF[y] === undefined || CARD_OF[x] === CARD_OF[y];
+function cardEnv(sharesCard, provider = 'local', ids = ['a', 'b', 'c']) {
+  const li = require('../lib/local-inflight');
+  li.reset();
+  const models = ids.map((i) => provider + '/' + i);
+  const e = env({ share: { models, limits: { rpm: 30, queueMax: 3 }, modelLimits: {} }, listed: models });
+  const deps = Object.assign({}, e.deps, { localInflight: (p, matches) => li.ownCountFor(p, Date.now, matches) });
+  if (sharesCard) deps.sharesCard = sharesCard;
+  const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, now: () => e.s.clock, deps });
+  ms.setSession(e.session);
+  return { e, li, ms, ask: (id, step = 0) => ms.modelsChat(params({ model: provider + '/' + id, step }), { generation: 1 }) };
+}
+const stateOf = (r) => r.result.task.status.state;
+
+test('per card: a request of this install\'s own on the same card blocks a linked one, one on another card does not', async () => {
+  const k = cardEnv(sameCard);
+  const end = k.li.begin('local', undefined, 'c');   // same card as a
+  assert.strictEqual((await k.ask('a')).result.task.metadata.substate, 'queued');
+  end();
+  const end2 = k.li.begin('local', undefined, 'b');   // other card
+  const r = await k.ask('a', 1);
+  assert.strictEqual(stateOf(r), 'TASK_STATE_WORKING');
+  end2(); await done(k.e, r.result.task.id); k.ms.close && k.ms.close(); k.li.reset();
+});
+
+test('per card: an automatic model in use blocks (either side), and so does an entry in flight without a model', async () => {
+  const k = cardEnv(sameCard, 'local', ['a', 'b', 'c', 'auto-m']);
+  let end = k.li.begin('local', undefined, 'auto-m');   // an automatic model in use: on any card
+  assert.strictEqual((await k.ask('b')).result.task.metadata.substate, 'queued');
+  end();
+  end = k.li.begin('local', undefined, 'a');   // the asked model is automatic: shares with everything
+  assert.strictEqual((await k.ask('auto-m', 1)).result.task.metadata.substate, 'queued');
+  end();
+  end = k.li.begin('local');   // no model recorded: always counts
+  assert.strictEqual((await k.ask('b', 2)).result.task.metadata.substate, 'queued');
+  end(); k.li.reset(); k.ms.close && k.ms.close();
+});
+
+test('per card: its own marked (linked) requests never count, on any card; an unmarked one does', async () => {
+  // own task on b (card 2) + an outsider on c (card 1): asking a (card 1) still waits
+  let k = cardEnv(sameCard);
+  k.e.s.newGate();
+  const own = await k.ask('b');
+  assert.strictEqual(stateOf(own), 'TASK_STATE_WORKING');
+  await until(() => k.e.s.chatCalls.length === 1, 'the call');
+  const e1 = k.li.begin('local', undefined, 'b'); const e2 = k.li.begin('local', undefined, 'c');
+  assert.strictEqual((await k.ask('a', 1)).result.task.metadata.substate, 'queued', 'the task on another card is not subtracted');
+  e1(); e2(); k.e.s.gate.open(); await done(k.e, own.result.task.id); k.li.reset(); k.ms.close && k.ms.close();
+  // own task on c (card 1) is the only entry: asking a is not blocked by it
+  k = cardEnv(sameCard);
+  k.e.s.newGate();
+  const own2 = await k.ask('c');
+  assert.strictEqual(stateOf(own2), 'TASK_STATE_WORKING');
+  await until(() => k.e.s.chatCalls.length === 1, 'the call');
+  const e3 = k.li.begin('local', undefined, 'c', { linked: true });
+  const r = await k.ask('a', 1);
+  assert.strictEqual(stateOf(r), 'TASK_STATE_WORKING', 'its own task on the same card is not the owner\'s');
+  e3(); k.e.s.gate.open(); await done(k.e, r.result.task.id); await done(k.e, own2.result.task.id); k.li.reset(); k.ms.close && k.ms.close();
+});
+
+test('a linked task working in the database whose gateway request has ended does not hide the owner\'s request on the same card', async () => {
+  const k = cardEnv(sameCard);
+  k.e.s.newGate();
+  const own = await k.ask('b');   // working in the database; the fake chat never opened an in-flight entry (as if its request had ended)
+  assert.strictEqual(stateOf(own), 'TASK_STATE_WORKING');
+  await until(() => k.e.s.chatCalls.length === 1, 'the call');
+  const owner = k.li.begin('local', undefined, 'c');   // the owner's own request, same card as a
+  assert.strictEqual((await k.ask('a', 1)).result.task.metadata.substate, 'queued', 'the owner\'s request is no longer subtracted away');
+  owner(); k.e.s.gate.open(); await done(k.e, own.result.task.id); k.li.reset(); k.ms.close && k.ms.close();
+});
+
+test('a counter that throws blocks the linked task (it stays queued)', async () => {
+  const e = env({ inflight: 0 });
+  const deps = Object.assign({}, e.deps, { localInflight: () => { throw new Error('counter broken'); } });
+  const ms = createModelServe({ linkId: LINK, shares: e.shares, journal: e.journal, dataDir: e.s.dataDir, now: () => e.s.clock, deps });
+  ms.setSession(e.session);
+  const r = await ms.modelsChat(params(), { generation: 1 });
+  assert.strictEqual(r.result.task.metadata.substate, 'queued');
+  ms.close && ms.close();
+});
+
+test('a marked request alone does not block another linked task; the real counter leaves it out', async () => {
+  const k = cardEnv(sameCard);
+  const end = k.li.begin('local', undefined, 'c', { linked: true });
+  const r = await k.ask('a');
+  assert.strictEqual(stateOf(r), 'TASK_STATE_WORKING');
+  assert.strictEqual(k.li.ownCountFor('local'), 0);
+  assert.strictEqual(k.li.countFor('local'), 1, 'countFor (the engine update) still waits for it');
+  assert.strictEqual(k.li.count(), 1);
+  end(); await done(k.e, r.result.task.id); k.li.reset(); k.ms.close && k.ms.close();
+});
+
+test('per card: other providers are unchanged (no card test), and a sharesCard that throws or is missing blocks', async () => {
+  const k = cardEnv(() => false, 'ollama', ['x', 'y']);
+  const end = k.li.begin('ollama', undefined, 'x');
+  assert.strictEqual((await k.ask('y')).result.task.metadata.substate, 'queued', 'ollama: any request in flight blocks');
+  end(); k.li.reset(); k.ms.close && k.ms.close();
+  const t = cardEnv(() => { throw new Error('no cards'); });
+  const end2 = t.li.begin('local', undefined, 'b');
+  assert.strictEqual((await t.ask('a')).result.task.metadata.substate, 'queued', 'a throw counts as sharing');
+  end2(); t.li.reset(); t.ms.close && t.ms.close();
+  // the real counter: a filter that throws counts the entry; one that refuses skips it; no model always counts
+  const li = require('../lib/local-inflight'); li.reset();
+  li.begin('local', undefined, 'p'); li.begin('local');
+  assert.strictEqual(li.countFor('local', Date.now, () => false), 1);
+  assert.strictEqual(li.countFor('local', Date.now, () => { throw new Error('x'); }), 2);
+  assert.strictEqual(li.countFor('local'), 2);
+  li.reset();
 });

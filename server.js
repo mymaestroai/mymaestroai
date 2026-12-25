@@ -822,7 +822,7 @@ async function handleHttpRequest(req, res) {
           const id = String(b.id || ''); if (!lm.models.get(id)) return jsonResponse(res, 404, { error: 'no such model' });
           const test = pathname.endsWith('/test'); const t0 = Date.now();
           const why = await lm.cardProblem(id); if (why) return jsonResponse(res, 409, { error: why });   // before the count below: a refused load is never "in flight"
-          const endLocal = require('./lib/local-inflight').begin();   // a request to a local model: counted until its answer is read (the engine update waits for none)
+          const endLocal = require('./lib/local-inflight').begin('local', undefined, id);   // a request to a local model: counted until its answer is read (the engine update waits for none)
           let r, j;
           try {
             r = await fetch(`${lm.baseUrl()}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer local' }, body: JSON.stringify({ model: id, messages: [{ role: 'user', content: test ? String(b.prompt || 'Say hello in one short sentence.') : 'hi' }], max_tokens: test ? 1024 : 1, stream: false }), signal: AbortSignal.timeout((lm.state().healthCheckTimeout + 60) * 1000) });

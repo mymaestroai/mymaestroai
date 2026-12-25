@@ -150,7 +150,7 @@ test('server routes: save resolves the card first and keeps the stored one witho
 test('server: a load refused for a missing card is answered before the request is counted as in flight', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'server.js'), 'utf8');
   const route = src.slice(src.indexOf("pathname === '/api/local-models/load'"));
-  const check = route.indexOf('await lm.cardProblem(id)'), count = route.indexOf("require('./lib/local-inflight').begin()");
+  const check = route.indexOf('await lm.cardProblem(id)'), count = route.indexOf("require('./lib/local-inflight').begin('local', undefined, id)");
   assert.ok(check > 0 && count > 0 && check < count, 'counted first, a refused load would stay "in flight" and hold back an engine update for hours');
 });
 
@@ -163,4 +163,17 @@ test('source: the saving sentence is on the page once, by the Save model button;
   assert.match(html, /Build llama\.cpp compiles llama-server for this machine[^<]*built for every graphics card in this computer/);
   assert.match(html, /Build llama\.cpp from source in the background[^']*for every graphics card in this computer\?/);
   assert.match(html, /status\.cardNotes && status\.cardNotes\[m\.id\]/, 'the rows still show the card notes');
+});
+
+test('source: at 720 px and below each model is a block; the ids, data-act buttons and the warning row stay', () => {
+  const m = html.match(/@media \(max-width: 720px\) \{([\s\S]*?)\n  \}\n<\/style>/);
+  assert.ok(m, 'one media block for phones');
+  assert.match(m[1], /\.mtable tr\[data-id\]\s*\{[^}]*display:\s*grid/);
+  assert.match(m[1], /grid-template-areas:\s*"id state" "engine engine" "ctx ttl" "btns btns"/);
+  assert.match(m[1], /td\[data-label\]::before\s*\{[^}]*attr\(data-label\)/);
+  assert.match(m[1], /td\.opt\s*\{\s*display:\s*none/);
+  assert.match(html, /<table class="mtable">/);
+  assert.match(html, /data-label="Context"/); assert.match(html, /data-label="Idle unload"/);
+  for (const a of ['load', 'test', 'unload', 'edit', 'remove']) assert.ok(html.includes(`data-act="${a}"`), a);
+  assert.ok(html.includes('class="noterow"') && html.includes('id="model-rows"'));
 });
