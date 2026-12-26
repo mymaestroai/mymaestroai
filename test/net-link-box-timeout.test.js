@@ -118,6 +118,8 @@ test('link_glob on timeout or overflow is not a plain list', async () => {
     const out = await toolsFor(r).link_glob({ pattern: '**/*.md' });
     assert.match(out.split('\n').at(-1), /^\[(timed out|stopped)/);
   }
+  const cut = await toolsFor({ stdout: './a.md\n./b.txt\n./half.md', stderr: '', code: null, overflow: true, killed: true }).link_glob({ pattern: '*.md' });
+  assert.match(cut, /^\/work\/a\.md\n\[stopped[^\n]*$/, 'only matches, in the usual form, without the cut-off last line');
   assert.strictEqual(await toolsFor({ stdout: './a.md\n', stderr: '', code: 0 }).link_glob({ pattern: '*.md' }), '/work/a.md');
 });
 
