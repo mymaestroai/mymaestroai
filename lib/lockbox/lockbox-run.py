@@ -1034,8 +1034,8 @@ class Strace:
                 os.close(fd)
 
     def failed(self):
-        """True only when it is sure that strace gave up or was killed: it was gone before the command, or its own exit status
-        says so (0 whatever the command's status is)."""
+        """True when strace gave up or was killed. Its own exit status decides (0 after every normal end, whatever the command's
+        status is); only when that is not known, whether it was gone while the command still ran."""
         if self.status is None and self.pid is not None:
             try:
                 p, st = os.waitpid(self.pid, os.WNOHANG)
@@ -1043,13 +1043,13 @@ class Strace:
                     self.status = st
             except OSError:
                 pass   # not our child
-        return self.early or bool(self.status)
+        return self.early if self.status is None else self.status != 0
 
     def gave_up(self):
         """After failed(): True when strace ended by itself (status 1) or by a signal it handles; the kernel then kills what it
         traces. When strace was killed by signal 9 too (out of memory, say), or its status is not known, nobody can tell what
         ended the command: which of the two was gone first says nothing about who sent the signal."""
-        return self.status is not None and not (os.WIFSIGNALED(self.status) and os.WTERMSIG(self.status) == signal.SIGKILL)
+        return bool(self.status) and not (os.WIFSIGNALED(self.status) and os.WTERMSIG(self.status) == signal.SIGKILL)
 
 PUNCH_STEP = 1 << 20
 
