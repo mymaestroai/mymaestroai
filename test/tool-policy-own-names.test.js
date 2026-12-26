@@ -99,3 +99,11 @@ test('the rest of such a script is judged as before', () => {
     });
   });
 });
+
+test('a very long script keeps the word rule and is judged quickly', () => {
+  const script = (n) => `node -e '${'o.mail.a.b.c;'.repeat(n)}'`;
+  both(script(10), (x, c, b) => assert.strictEqual(x.cls, 'read', say(c, b, x)));
+  const t0 = Date.now();
+  both(script(20000), (x) => assert.strictEqual(x.cls, 'send'));   // 260,000 characters
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);   // reading it name by name took about 4 s
+});
