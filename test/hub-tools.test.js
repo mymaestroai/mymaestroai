@@ -255,7 +255,7 @@ test('Bash: runs in the cwd, reports exit codes and stderr, times out, caps outp
   assert.strictEqual((await t.call('Bash', { command: 'pwd' })).text, d);
   const r = await t.call('Bash', { command: 'echo out; echo err 1>&2; exit 3' });
   assert.strictEqual(r.text, 'Error (exit 3): out\nerr');
-  assert.match((await t.call('Bash', { command: 'sleep 3', timeout: 300 })).text, /timed out after 1000 ms/, 'timeouts have a 1 s floor');
+  assert.match((await t.call('Bash', { command: 'sleep 3', timeout: 1 })).text, /timed out after 1000 ms/, 'timeouts have a 1 s floor');
   const big = await t.call('Bash', { command: 'yes abcdefghij | head -c 200000' });
   assert.ok(big.text.length < 31000 && /characters omitted/.test(big.text));
   assert.strictEqual((await t.call('Bash', { command: 'true' })).text, '(no output)');
