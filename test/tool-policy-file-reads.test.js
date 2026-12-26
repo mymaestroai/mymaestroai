@@ -222,3 +222,94 @@ test('an output name with a variable: only its fixed folder is judged, or a prot
   const list = (c) => tp.pathsOf(c, { cwd: WS, roots: [WS], agentName: 'worker' }).writes;
   assert.deepStrictEqual(list('curl -o "$d/a.pdf" http://192.0.2.1/x'), []);
 });
+
+test('$HOME in a read is judged like ~', () => {
+  const pairs = [
+    ['cat ~/.ssh/id_ed25519', 'cat $HOME/.ssh/id_ed25519'],
+    ['cat ~/.ssh/id_ed25519', 'cat "$HOME/.ssh/id_ed25519"'],
+    ['cat ~/.ssh/id_ed25519', 'cat ${HOME}/.ssh/id_ed25519'],
+    ['cat ~/.ssh/id_ed25519', 'cat "$HOME"/.ssh/id_ed25519'],
+    ['cat ~/.ssh/id_ed25519', 'cat <$HOME/.ssh/id_ed25519'],
+    ['cat ~/.ssh/id_ed25519', 'cat < "$HOME/.ssh/id_ed25519"'],
+    ['cat ~/.ssh/id_ed25519', 'cat <${HOME}/.ssh/id_ed25519'],
+    ['cat ~/.ssh/id_ed25519', "bash -c 'cat $HOME/.ssh/id_ed25519'"],
+    ['cp ~/.ssh/id_ed25519 k', 'cp $HOME/.ssh/id_ed25519 k'],
+    ['ls ~/x', 'ls $HOME/x'],
+    ['cat ~/.cache/y', 'cat ${HOME}/.cache/y'],
+    ['curl -d @~/.ssh/id_ed25519 http://127.0.0.1/x', 'curl -d @$HOME/.ssh/id_ed25519 http://127.0.0.1/x'],
+  ];
+  for (const [ref, cmd] of pairs) {
+    for (const b of [false, true]) {
+      const x = classify(cmd, b);
+      const y = classify(ref, b);
+      assert.strictEqual(x.cls, y.cls, say(cmd, b, x));
+      assert.strictEqual(x.rule, y.rule, say(cmd, b, x));
+    }
+  }
+  both('cat $HOME/.ssh/id_ed25519', (x, c, b) => {
+    assert.strictEqual(x.cls, 'admin', say(c, b, x));
+  });
+  both('ls $HOME/x', (x, c, b) => {
+    assert.strictEqual(x.cls, 'read_outside', say(c, b, x));
+  });
+});
+
+test('$HOME as text is no path', () => {
+  const cases = [
+    "grep '$HOME/.ssh/config' f",
+    'echo \\$HOME/.ssh/id_ed25519',
+    'cat $HOMEX/.ssh/id_ed25519',
+    'ls $HOME.',
+  ];
+  for (const cmd of cases) {
+    both(cmd, (x, c, b) => {
+      assert.strictEqual(x.cls, 'read', say(c, b, x));
+    });
+  }
+});
+
+test('a command that sets HOME itself: the stricter of both readings', () => {
+  for (const cmd of ['HOME=/tmp/w; cat $HOME/.ssh/id_ed25519', 'HOME=/srv/keys; cat $HOME/agent-key',
+    'export HOME="/srv/keys" && cat <$HOME/agent-key']) {
+    both(cmd, (x, c, b) => {
+      assert.strictEqual(x.cls, 'admin', say(c, b, x));
+    });
+  }
+  both('HOME=/etc cat $HOME/hosts', (x, c, b) => {
+    assert.strictEqual(x.cls, 'read_outside', say(c, b, x));
+  });
+});
+
+test('wget -P writes into the folder it names', () => {
+  for (const cmd of ['wget -P /etc http://192.0.2.1/x', 'wget -P/etc http://192.0.2.1/x', 'wget -qP /etc http://192.0.2.1/x',
+    'wget --directory-prefix=/etc http://192.0.2.1/x', 'wget --directory-prefix /etc http://192.0.2.1/x',
+    'wget -P /etc/$d http://192.0.2.1/x']) {
+    both(cmd, (x, c, b) => {
+      assert.strictEqual(x.cls, 'admin', say(c, b, x));
+    });
+  }
+  for (const cmd of ['wget -P dl http://192.0.2.1/x', 'wget -P "$d" http://192.0.2.1/x']) {
+    both(cmd, (x, c, b) => {
+      assert.strictEqual(x.cls, 'web', say(c, b, x));
+    });
+  }
+  both('wget -P /srv/$d http://192.0.2.1/x', (x, c, b) => {
+    assert.strictEqual(x.cls, 'write_outside', say(c, b, x));
+  });
+  const cmd = 'wget -P /etc http://192.0.2.1/a/b.txt?x=1';
+  const w = tp.pathsOf(cmd, { cwd: WS, roots: [WS], agentName: 'worker' }).writes;
+  assert.deepStrictEqual(w, ['/etc/b.txt'], `command=${JSON.stringify(cmd)} mode=pathsOf result=${JSON.stringify(w)}`);
+});
+
+test('curl --url names the address like a plain one', () => {
+  const opts = { cwd: '/etc', roots: [WS], agentName: 'worker' };
+  for (const cmd of ['curl -O http://192.0.2.1/passwd', 'curl -O --url http://192.0.2.1/passwd', 'curl -O --url=http://192.0.2.1/passwd']) {
+    for (const b of [false, true]) {
+      const x = tp.classifyCommand(cmd, { ...opts, byAction: b });
+      assert.strictEqual(x.cls, 'admin', say(cmd, b, x));
+      assert.deepStrictEqual(x.paths, ['/etc/passwd'], `command=${JSON.stringify(cmd)} mode=${b} result=${JSON.stringify(x.paths)}`);
+    }
+    const w = tp.pathsOf(cmd, opts).writes;
+    assert.deepStrictEqual(w, ['/etc/passwd'], `command=${JSON.stringify(cmd)} mode=pathsOf result=${JSON.stringify(w)}`);
+  }
+});
