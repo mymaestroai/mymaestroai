@@ -57,7 +57,25 @@ test('sandbox timed out but did not confirm the kill: says it may still be runni
   assert.ok(!r.text.includes('were killed'), r.text);
 });
 
+test('sandbox output overflow: the note ends the text and the cut output is far shorter than the 1 MB stdout', async (t) => {
+  const tools = toolsWith({ stdout: 'x'.repeat(1000000), stderr: '', code: null, overflow: true, killed: true });
+  const r = await tools.call('Bash', { command: 'cat big', timeout: 1500 });
+  assert.ok(r.text.endsWith('[stopped: more than 1 MB of output; the command and its children were killed. Send long output to a file and read the part you need]'), r.text.slice(-160));
+  assert.ok(r.text.length < 1000000, `text is ${r.text.length} characters, expected far below 1,000,000`);
+});
+
+test('sandbox output overflow without a confirmed kill: says the command may still be running', async (t) => {
+  const tools = toolsWith({ stdout: 'so far', stderr: '', code: null, overflow: true, killed: false });
+  const r = await tools.call('Bash', { command: 'cat big', timeout: 1500 });
+  assert.match(r.text, /may still be running/);
+  assert.ok(!r.text.includes('were killed'), r.text);
+});
+
 test('sandbox results without timedOut are unchanged', async (t) => {
+  await t.test('code 3 with empty stdout and stderr: exactly the exit code note', async () => {
+    const tools = toolsWith({ stdout: '', stderr: '', code: 3 });
+    assert.strictEqual((await tools.call('Bash', { command: 'false' })).text, '[exit code 3]');
+  });
   await t.test('normal result', async () => {
     const tools = toolsWith({ stdout: 'fine\n', stderr: '', code: 0 });
     assert.strictEqual((await tools.call('Bash', { command: 'echo fine' })).text, 'fine');

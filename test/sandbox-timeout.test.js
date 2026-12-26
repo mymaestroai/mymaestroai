@@ -149,19 +149,62 @@ test('Stop before the limit works as before and no timeout kill follows; Stop du
   s2.cleanup();
 });
 
-test('a rejected run before the limit is as before: maxBuffer error, exit code', async () => {
-  let mode = 'buffer';
+test('a run that went over 1 MB of output: overflow, one kill of the same pid file, killed only when confirmed; Stop during that wait answers at once', async () => {
+  const over = () => Promise.reject(Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout: 'big', stderr: '' }));
+  for (const confirmed of [true, false]) {
+    const s = setup((c) => isCmd(c) ? over() : isKill(c) ? ok(confirmed ? 'hub-kill-done\n' : '') : ok());
+    const r = await s.sb.exec(s.agent, 'yes', { timeoutMs: 5000 });
+    assert.deepStrictEqual(r, { stdout: 'big', stderr: '', code: null, overflow: true, killed: confirmed });
+    const cmd = s.calls.find(isCmd), kills = s.calls.filter(isKill);
+    assert.strictEqual(kills.length, 1, 'exactly one kill call');
+    const pidFile = cmd.args[cmd.args.indexOf('-c') + 1].match(/echo \$\$ > (\/tmp\/\.hub-exec-[0-9a-f]+\.pid)/)[1];
+    assert.ok(kills[0].args[4].includes(pidFile), 'the kill names the same pid file');
+    s.cleanup();
+  }
+  // Stop while the kill after an overflow is still running: answered at once
+  const s2 = setup((c) => isCmd(c) ? over() : isKill(c) ? new Promise(() => {}) : ok(), { timeoutGraceMs: 5000 });
+  const ac = new AbortController();
+  const p = s2.sb.exec(s2.agent, 'yes', { timeoutMs: 5000, signal: ac.signal });
+  assert.ok(await until(() => s2.calls.some(isKill)), 'the kill started');
+  const t0 = Date.now();
+  ac.abort();
+  const r2 = await p;
+  assert.ok(Date.now() - t0 < 500);
+  assert.deepStrictEqual([r2.aborted, r2.code], [true, null]);
+  assert.strictEqual(s2.calls.filter(isKill).length, 1, 'one kill call only');
+  s2.cleanup();
+});
+
+test('a rejected run before the limit: the exit code is kept, a rejection without one is code 1 with a message that hides the docker line', async () => {
+  let mode = 'exit';
   const s = setup((c) => {
     if (!isCmd(c)) return ok();
-    if (mode === 'buffer') return Promise.reject(Object.assign(new Error('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', stdout: 'big', stderr: '' }));
-    return Promise.reject(Object.assign(new Error('Command failed'), { code: 3, stdout: 'o', stderr: 'bad' }));
+    if (mode === 'exit') return Promise.reject(Object.assign(new Error('Command failed'), { code: 3, stdout: 'o', stderr: 'bad' }));
+    if (mode === 'empty') return Promise.reject(Object.assign(new Error('Command failed: docker exec secret-args'), { code: 3, stdout: '', stderr: '' }));
+    if (mode === 'enoent') return Promise.reject(Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }));
+    return Promise.reject(Object.assign(new Error('Command failed: docker exec secret-args'), { code: null, signal: 'SIGKILL', stdout: 'some', stderr: '' }));
   });
-  const a = await s.sb.exec(s.agent, 'yes', { timeoutMs: 5000 });
-  assert.deepStrictEqual([a.code, a.stdout, a.stderr, a.timedOut], [1, 'big', 'stdout maxBuffer length exceeded', undefined]);
-  mode = 'exit';
   const b = await s.sb.exec(s.agent, 'exit 3', { timeoutMs: 5000 });
   assert.deepStrictEqual([b.code, b.stdout, b.stderr, b.timedOut], [3, 'o', 'bad', undefined]);
+  mode = 'empty';
+  const c = await s.sb.exec(s.agent, 'exit 3', { timeoutMs: 5000 });
+  assert.deepStrictEqual(c, { stdout: '', stderr: '', code: 3 });
+  mode = 'enoent';
+  const d = await s.sb.exec(s.agent, 'echo', { timeoutMs: 5000 });
+  assert.deepStrictEqual(d, { stdout: '', stderr: 'spawn docker ENOENT', code: 1 });
+  mode = 'signal';
+  const e = await s.sb.exec(s.agent, 'echo', { timeoutMs: 5000 });
+  assert.deepStrictEqual([e.code, e.stdout], [1, 'some']);
+  assert.ok(e.stderr && !e.stderr.includes('docker exec') && !e.stderr.includes('secret-args'), e.stderr);
+  assert.deepStrictEqual(Object.keys(e).sort(), ['code', 'stderr', 'stdout']);
   assert.ok(!s.calls.some(isKill));
+  s.cleanup();
+});
+
+test('a docker that throws synchronously: exec does not reject, it gives code 1 and the message', async () => {
+  const s = setup((c) => { if (isCmd(c)) throw new Error('docker gone'); return ok(); });
+  const r = await s.sb.exec(s.agent, 'echo', { timeoutMs: 5000 });
+  assert.deepStrictEqual(r, { stdout: '', stderr: 'docker gone', code: 1 });
   s.cleanup();
 });
 
@@ -195,6 +238,35 @@ test('the real kill script on this host: the command\'s group dies, an unrelated
     assert.ok(alive(other.pid), 'the unrelated process still runs');
   } finally {
     try { process.kill(other.pid, 'SIGKILL'); } catch {}
+    s.cleanup();
+  }
+});
+
+test('real execFile with maxBuffer 1 MB: `yes` is overflow, killed, and nothing of its group is left', { skip: !HAS_SETSID && 'needs Linux setsid' }, async () => {
+  const { execFile } = require('child_process');
+  // a docker stand-in that really runs what comes after the container name, through execFile with the caller's own options
+  const real = (c) => {
+    const a = c.args;
+    if (a[0] !== 'exec') return ok();
+    let i = 1, cwd = process.cwd();
+    while (a[i] === '-w' || a[i] === '-e') { if (a[i] === '-w') cwd = a[i + 1]; i += 2; }
+    const rest = a.slice(i + 1);
+    return new Promise((resolve, reject) => {
+      execFile(rest[0], rest.slice(1), { cwd, maxBuffer: c.opts.maxBuffer, timeout: c.opts.timeout }, (err, stdout, stderr) => err ? reject(Object.assign(err, { stdout, stderr })) : resolve({ stdout, stderr }));
+    });
+  };
+  const s = setup(real);
+  const bg = path.join(s.dir, 'bg.pid'), sh = path.join(s.dir, 'sh.pid');
+  try {
+    const r = await s.sb.exec(s.agent, `echo $$ > ${sh}; sleep 30 & echo $! > ${bg}; yes 0123456789`, { timeoutMs: 20000 });
+    assert.deepStrictEqual([r.overflow, r.killed, r.code, r.timedOut], [true, true, null, undefined], JSON.stringify({ ...r, stdout: r.stdout.length }));
+    assert.ok(r.stdout.startsWith('0123456789\n'));
+    for (const f of [sh, bg]) {
+      const pid = Number(fs.readFileSync(f, 'utf8').trim());
+      assert.ok(pid > 1);
+      assert.ok(await until(() => !alive(pid), 2000), `${f}: gone`);
+    }
+  } finally {
     s.cleanup();
   }
 });
