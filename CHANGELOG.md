@@ -71,6 +71,12 @@ All notable changes to My Maestro AI are recorded here. The format follows
 - **An agent's cursor now walks to where it clicks instead of jumping there.** Before a click, the cursor travels through one to three short, randomly offset intermediate points on its way to the target, each with a brief pause, so a website sees real mouse movements the way it sees a human hand moving, not a single jump. The click still lands on the chosen place. This applies to every agent that controls a computer; set "Click randomisation (pixels)" to 0 to go back to plain jumps.
 - **Fixed: a click with randomisation on could fail with "did not confirm the input".** The script that walks the cursor asked Windows for the cursor's position before the part of PowerShell that loads the screen library had run, so on the computer it stopped at the first line and the click never happened; typing and key presses were unaffected, which is why only clicks failed. The library is now loaded at the front of every click and positioned scroll.
 - **A module's changed code can now be put into use from the Modules page.** When a module's files change after its server has started, the agents would keep running the old code until a whole restart of My Maestro. The Modules page now shows "Apply new code" on such a module: pressing it restarts only that module (a session on the computer ends), so the new code reaches the agents without a full restart.
+## [5.13.1] - 2026-12-22
+
+A small fix release: your Maestro no longer fills its log with calendar errors or starts background programs it doesn't need.
+
+- **Meeting alerts only work when a calendar is set up.** Without one, your Maestro no longer tries to reach the calendar every minute or fills its log with errors; it says once at start that meeting alerts are off.
+- **Plan usage is only read when you're signed in to Claude.** Without a Claude sign-in, your Maestro no longer starts a Claude program every few minutes to read plan usage; it starts reading as soon as you sign in.
 
 ## [5.13.0] - 2026-12-17
 
@@ -1774,7 +1780,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.0...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.1...dev
+[5.13.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.1
 [5.13.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.0
 [5.12.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.1
 [5.12.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.0
