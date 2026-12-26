@@ -321,8 +321,18 @@ test('many HOME values in one command: none is forgotten', () => {
   }
 });
 
+test('more HOME values than are read: refused, also through .., and never milder than the rest', () => {
+  const pre = Array.from({ length: 40 }, (_, i) => `HOME=/srv/h${i}`).join('; ');
+  for (const [tail, cls] of [['cat $HOME/../x/notes.txt', 'admin'], ['cat $HOME/notes.txt', 'admin'], ['rm -rf $HOME/x', 'destroy']]) {
+    for (const b of [false, true]) { const x = classify(`${pre}; ${tail}`, b); assert.strictEqual(x.cls, cls, `by action ${b}: 40 values; ${tail} -> ${JSON.stringify(x).slice(0, 200)}`); }
+  }
+  // without a $HOME in it such a command is judged as before
+  for (const b of [false, true]) assert.strictEqual(classify(`${pre}; cat notes.txt`, b).cls, classify('HOME=/srv/h0; cat notes.txt', b).cls);
+});
+
 test('wget -P: an address without a file name is saved as index.html', () => {
   const opts = { cwd: WS, roots: [WS], agentName: 'worker' };
   assert.deepStrictEqual(tp.pathsOf('wget -P /srv/x http://192.0.2.1/a/', opts).writes, ['/srv/x/index.html']);
   assert.deepStrictEqual(tp.pathsOf('wget -P /srv/x http://192.0.2.1/a/b.txt http://192.0.2.1/', opts).writes, ['/srv/x/b.txt', '/srv/x/index.html']);
+  for (const u of ['http://192.0.2.1', 'https://example.com', 'https://example.com?a=/b', 'https://example.com/?a=/b']) assert.deepStrictEqual(tp.pathsOf(`wget -P /srv/x '${u}'`, opts).writes, ['/srv/x/index.html'], u);
 });
