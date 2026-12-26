@@ -1036,6 +1036,112 @@ test('cleanup: a rebuild of the same release is newer than its first build; the 
   assert.equal(engine.summaryOf(bin(c)), 'build b12001-r2');
 });
 
+// ── a command entry that starts its llama-server from an old build keeps that folder ────────────────────────────────────────────────────────
+/** A cleanup set-up: b11000 and b11500 are old, b12000 was running, b12001 is new; models is what the stand-in state lists (changeable through the returned object). */
+function cleanupSet(models) {
+  const dd = fresh('cu'); const root = path.join(dd, 'local-models'); fs.mkdirSync(root, { recursive: true });
+  const mk = (n) => { const d = path.join(root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); fs.writeFileSync(path.join(d, 'build', 'bin', 'llama-server'), ''); engine.addToManifest(dd, d); return d; };
+  const o = { dd, root, a: mk('llama.cpp-b11000'), b: mk('llama.cpp-b11500'), prev: mk('llama.cpp-b12000'), cur: mk('llama.cpp-b12001'), models, logs: [] };
+  const bin = (d) => path.join(d, 'build', 'bin', 'llama-server');
+  const lm = { files: { dir: root }, state: () => ({ llamaServer: bin(o.cur), models: o.models }) };
+  o.run = () => engine.cleanupOld({ dataDir: dd, lm, newDir: o.cur, previousBin: bin(o.prev), log: (l) => o.logs.push(l) });
+  o.names = () => engine.readManifest(dd).map((x) => path.basename(x.dir)).sort();
+  return o;
+}
+const cmdOf = (dir) => `${path.join(dir, 'build', 'bin', 'llama-server')} --port \${PORT} -m /m/x.gguf`;
+
+test('cleanup: an old build a command entry starts from is kept on disk and in the manifest (a switched-off entry too); another old build goes; once no entry names it, the next cleanup removes it', () => {
+  const o = cleanupSet([]);
+  o.models = [{ id: 'mine', engine: 'command', cmd: cmdOf(o.a), enabled: false }];
+  const gone = o.run();
+  assert.deepEqual(gone, [o.b], 'only the other old build goes');
+  assert.ok(fs.existsSync(o.a) && !fs.existsSync(o.b));
+  assert.deepEqual(o.names(), ['llama.cpp-b11000', 'llama.cpp-b12000', 'llama.cpp-b12001'], 'still in the manifest');
+  assert.ok(o.logs.some((l) => l.includes(o.a) && l.includes('mine')), o.logs.join('\n'));
+  // the entry names something else now: the kept folder goes and leaves the manifest
+  o.models = [{ id: 'mine', engine: 'command', cmd: cmdOf(o.cur) }];
+  assert.deepEqual(o.run(), [o.a]);
+  assert.equal(fs.existsSync(o.a), false);
+  assert.deepEqual(o.names(), ['llama.cpp-b12000', 'llama.cpp-b12001']);
+  // unreadable entries: nothing is deleted
+  const p = cleanupSet([]);
+  const lm2 = { files: { dir: p.root }, state: () => { throw new Error('unreadable'); } };
+  assert.deepEqual(engine.cleanupOld({ dataDir: p.dd, lm: lm2, newDir: p.cur, previousBin: path.join(p.prev, 'build', 'bin', 'llama-server') }), []);
+  assert.ok(fs.existsSync(p.a) && fs.existsSync(p.b));
+});
+
+test('cleanup: llama.cpp-b12000-r2 is another folder than llama.cpp-b12000, both ways; every occurrence in the text counts', () => {
+  const dd = fresh('cr'); const root = path.join(dd, 'local-models'); fs.mkdirSync(root, { recursive: true });
+  const mk = (n) => { const d = path.join(root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); engine.addToManifest(dd, d); return d; };
+  const plain = mk('llama.cpp-b12000'), r2 = mk('llama.cpp-b12000-r2'), cur = mk('llama.cpp-b12002');
+  const run = (models, newDir, prev) => engine.cleanupOld({ dataDir: dd, lm: { files: { dir: root }, state: () => ({ llamaServer: '', models }) }, newDir, previousBin: path.join(prev, 'build', 'bin', 'llama-server') });
+  const cmd = (...ds) => `${ds.map((d) => `${d}/build/bin/llama-server`).join(' ; ')} --port \${PORT}`;
+  // an entry naming the -r2 folder does not keep the plain one (the plain one is older: it goes)
+  assert.equal(engine.entryUsing({ state: () => ({ models: [{ id: 'x', engine: 'command', cmd: cmd(r2) }] }) }, plain), null);
+  assert.equal(engine.entryUsing({ state: () => ({ models: [{ id: 'x', engine: 'command', cmd: cmd(plain) }] }) }, r2), null);
+  // naming the -r2 folder first and the plain one later keeps the plain one
+  assert.equal(engine.entryUsing({ state: () => ({ models: [{ id: 'x', engine: 'command', cmd: cmd(r2, plain) }] }) }, plain), 'x');
+  assert.deepEqual(run([{ id: 'x', engine: 'command', cmd: cmd(r2, plain) }], cur, cur), [], 'both are named: both stay');
+  assert.ok(fs.existsSync(plain) && fs.existsSync(r2));
+  assert.deepEqual(run([{ id: 'x', engine: 'command', cmd: cmd(r2) }], cur, cur), [plain], 'only -r2 is named: the plain build goes');
+});
+
+test('entryUsing: an env line, a quoted path, a path at the end of the text; an entry of another engine does not count; no models list is none', () => {
+  const dir = '/x/llama.cpp-b12987';
+  const of = (...models) => engine.entryUsing({ state: () => ({ models }) }, dir);
+  assert.equal(of({ id: 'e', engine: 'command', cmd: 'serve --port ${PORT}', env: ['A=1', `LD_LIBRARY_PATH=${dir}/build/bin`] }), 'e');
+  assert.equal(of({ id: 'q', engine: 'command', cmd: `cd '${dir}' && ./build/bin/llama-server --port \${PORT}` }), 'q');
+  assert.equal(of({ id: 'z', engine: 'command', cmd: `serve --port \${PORT} --dir ${dir}` }), 'z');
+  assert.equal(of({ id: 'r', engine: 'command', cmd: `${dir}-r2/build/bin/llama-server --port \${PORT}` }), null);
+  assert.equal(of({ id: 'd', engine: 'command', cmd: `${dir}.bak/llama-server --port \${PORT}` }), null);
+  assert.equal(of({ id: 'l', engine: 'llama.cpp', cmd: `${dir}/build/bin/llama-server`, env: [`LD_LIBRARY_PATH=${dir}/build/bin`] }), null, 'only a command entry');
+  assert.equal(of({ id: 'first', engine: 'command', cmd: `${dir}/a ${'${PORT}'}` }, { id: 'second', engine: 'command', cmd: `${dir}/b ${'${PORT}'}` }), 'first');
+  assert.equal(engine.entryUsing({ state: () => ({}) }, dir), null, 'no models list');
+  assert.equal(of(), null);
+});
+
+test('a real registry: a command entry with the folder in its command (and one in an env line) keeps that build through a cleanup; the field names are the real ones', () => {
+  const env = newEnv({ old: 12000, models: [] });
+  const mk = (n) => { const d = path.join(env.root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); fs.writeFileSync(path.join(d, 'build', 'bin', 'llama-server'), ''); engine.addToManifest(env.data, d); return d; };
+  const a = mk('llama.cpp-b11000'), b = mk('llama.cpp-b11500'), prev = mk('llama.cpp-b12000'), cur = mk('llama.cpp-b12001');
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: `${a}/build/bin/llama-server --port \${PORT} -m /models/x.gguf`, enabled: false });
+  assert.equal(engine.entryUsing(env.lm, a), 'cmdmodel');
+  assert.equal(engine.entryUsing(env.lm, b), null);
+  assert.deepEqual(engine.cleanupOld({ dataDir: env.data, lm: env.lm, newDir: cur, previousBin: path.join(prev, 'build', 'bin', 'llama-server') }), [b]);
+  assert.ok(fs.existsSync(a));
+  // the same through an env line of a command entry
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: 'serve --port ${PORT}', env: [`LD_LIBRARY_PATH=${a}/build/bin`] });
+  assert.equal(engine.entryUsing(env.lm, a), 'cmdmodel');
+  assert.deepEqual(engine.cleanupOld({ dataDir: env.data, lm: env.lm, newDir: cur, previousBin: path.join(prev, 'build', 'bin', 'llama-server') }), []);
+  assert.ok(fs.existsSync(a));
+});
+
+test('a build folder a command entry starts from is not replaced: refused by the tool before any card, and by the script with the folder still there', async () => {
+  const env = newEnv();
+  const dest = path.join(env.root, 'llama.cpp-b12000');
+  fs.mkdirSync(dest, { recursive: true }); engine.addToManifest(env.data, dest);   // an unfinished build of an earlier try (no program in it)
+  // no entry names it: the card says it is replaced, and the job starts
+  const t = makeTool(env);
+  const ok = await call(t, {}, { answer: 'Cancel' });
+  assert.equal(row(ok.cards[0], 'Builds into'), `${dest} (replaces the unfinished build of an earlier try)`);
+  // an entry names it: refused before any card and any job
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: `cd '${dest}' && ./build/bin/llama-server --port \${PORT}` });
+  const t2 = makeTool(env);
+  const r = await call(t2, {});
+  assert.equal(r.cards.length, 0); assert.equal(t2.jobs.length, 0);
+  assert.match(r.out, new RegExp(`the folder ${dest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} would be built again, but the local model cmdmodel uses it\\. Change that model's command first, then ask again\\.`));
+  // the script: a spec that asks for the replace (made before the entry was written) is stopped, the folder stays
+  env.lm.models.remove('cmdmodel');
+  const t3 = makeTool(env);
+  await call(t3, {});
+  const specFile = specFileOf(t3);
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: `${dest}/build/bin/llama-server --port \${PORT}` });
+  const run = await runScript(specFile);
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stdout, /is used by the local model cmdmodel: it is not removed\. Change that model's command first\./);
+  assert.ok(fs.existsSync(dest), 'the folder is still there');
+});
+
 test('the new build must hold code for every listed card: a build without the second chip throws, names the card, runs no test and switches nothing', async () => {
   const env = newEnv({ models: [] });
   addModel(env, 'good', 5);
