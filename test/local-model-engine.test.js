@@ -57,11 +57,18 @@ fs.appendFileSync(path.join(__dirname, 'args.log'), a.join(' ') + '\\n');
 fs.appendFileSync(path.join(__dirname, 'pids.log'), process.pid + '\\n');
 const port = Number(a[a.indexOf('--port') + 1]); const model = a[a.indexOf('-m') + 1] || '';
 process.stdout.write('fake llama-server loading ' + model + '\\n');
-// a run with CUDA_VISIBLE_DEVICES set (a card run) is logged in env.log; a model file with "crashcard" in its name dies on a card, "nokernel" loads
-// there but answers its request with HTTP 500, "slowcard" never answers the request
+// a run with CUDA_VISIBLE_DEVICES defined (a card run has the card's UUID, a run without a card an empty value) is logged in env.log; a model file
+// with "crashcard" in its name dies on a card (a non-empty value), "nokernel" loads there but answers its request with HTTP 500, "slowcard" never
+// answers the request; "longtrace" fails at once with an out-of-memory line and then 80 lines of backtrace (exit 134)
 if (process.env.CUDA_VISIBLE_DEVICES !== undefined) {
   fs.appendFileSync(path.join(__dirname, 'env.log'), ['CVD=' + process.env.CUDA_VISIBLE_DEVICES, 'CDO=' + process.env.CUDA_DEVICE_ORDER, 'FOO=' + process.env.FOO, 'ARGS=' + a.join(' ')].join(' | ') + '\\n');
-  if (/crashcard/.test(model)) { process.stderr.write('CUDA error: no kernel image is available for execution on the device\\n'); process.exit(139); }
+  if (process.env.CUDA_VISIBLE_DEVICES !== '' && /crashcard/.test(model)) { process.stderr.write('CUDA error: no kernel image is available for execution on the device\\n'); process.exit(139); }
+}
+if (/longtrace/.test(model)) {
+  let t = 'ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate: out of memory\\n';
+  for (let i = 1; i <= 80; i++) t += '/lib/libggml-base.so(frame_' + i + '+0x10) [0x7f00]\\n';
+  process.stderr.write(t, () => process.exit(134));
+  return;
 }
 http.createServer((q, r) => {
   if (q.url === '/health') { if (/stuck/.test(model)) { r.statusCode = 503; return r.end('{"error":"loading"}'); } r.statusCode = 200; return r.end('{"status":"ok"}'); }
@@ -1067,10 +1074,12 @@ test('a run on each card: the smallest enabled model file, its path only, -ngl 9
   assert.match(args[2], new RegExp(`^-m ${path.join(env.dir, 'small.gguf').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -ngl 99 --jinja -fa on -c 512 -ngl 99 -c 512 --port \\d+ --host 127\\.0\\.0\\.1$`), args[2]);
   assert.doesNotMatch(args[2], /mmproj|-md|no-warmup/, 'no projector, draft or extra arguments');
   const envLines = readLog(path.join(dir, 'env.log'));
-  assert.equal(envLines.length, 2, 'the entry\'s own CUDA_VISIBLE_DEVICES line made the first no-card test a run with device 7');
-  const runLine = envLines.find((l) => l.includes(roomy.uuid));
-  assert.ok(runLine, envLines.join('\n'));
+  assert.equal(envLines.length, 3, 'every run is logged: the two runs without a card (an empty CUDA_VISIBLE_DEVICES) and the run on the card');
+  assert.match(envLines[0], /^CVD= \| CDO=undefined \| FOO=undefined \|/, 'the first no-card run sees no card');
+  assert.match(envLines[1], /^CVD= \| CDO=FASTEST_FIRST \| FOO=bar \|/, 'the entry\'s CUDA_VISIBLE_DEVICES=7 does not reach a run without a card; its other env lines are kept');
+  const runLine = envLines[2];
   assert.match(runLine, new RegExp(`^CVD=${roomy.uuid} \\| CDO=PCI_BUS_ID \\| FOO=bar \\|`), 'the entry\'s other env lines are kept, its CUDA_VISIBLE_DEVICES one is not');
+  assert.equal(envLines.filter((l) => l.includes(roomy.uuid)).length, 1);
   assert.equal(readLog(path.join(dir, 'req.log')).length, 1);
   assert.deepEqual(JSON.parse(readLog(path.join(dir, 'req.log'))[0]).n_predict, 1);
   assert.ok(p.logs.includes(`no room on RTX 3090 for a test run; its chip is in the build`));
@@ -1092,6 +1101,45 @@ test('a run on a card that crashes, loads but cannot compute, or never answers i
     assert.equal(engine.readReady(env.data), null); assert.equal(env.lm.state().llamaServer, env.oldBin);
     assert.ok(p.logs.some((l) => /Smoke test 1 of 1/.test(l)), 'the test without a card passed first');
   }
+});
+
+test('a run without a card gets an empty CUDA_VISIBLE_DEVICES, whatever the entry\'s env says; its other env lines are kept', async () => {
+  const env = newEnv({ models: [] });
+  addModel(env, 'withline', 5, { env: ['FOO=bar', 'CUDA_VISIBLE_DEVICES=7'] });
+  addModel(env, 'noline', 5);
+  const p = await inProcess(env, { cards: NO_CARDS });
+  await p.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]) });
+  const lines = readLog(path.join(env.root, 'llama.cpp-b12000', 'build', 'bin', 'env.log'));
+  assert.equal(lines.length, 2, lines.join('\n'));
+  assert.match(lines[0], /^CVD= \| CDO=undefined \| FOO=bar \|/, 'the entry\'s own CUDA_VISIBLE_DEVICES=7 is overridden, FOO stays');
+  assert.match(lines[1], /^CVD= \| CDO=undefined \| FOO=undefined \|/, 'an entry without such a line gets the empty value too');
+});
+
+test('a failed smoke test: a long crash trace keeps the early error line and the last lines, bounded, no line twice; without an early error the text is as before', async () => {
+  const env = newEnv({ models: [] }); addModel(env, 'longtrace', 5);
+  const p = await inProcess(env, { cards: NO_CARDS });
+  await assert.rejects(p.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]) }), (e) => {
+    assert.match(e.message, /^the smoke test failed for the model longtrace: the new llama-server stopped \(exit code 134\)\./);
+    assert.match(e.message, /\nFirst error lines of its output:\nggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate: out of memory\nLast lines of its output:\n/);
+    assert.match(e.message, /frame_80\+0x10\) \[0x7f00\]\nNothing was switched$/, 'the last lines are there');
+    const ls = e.message.split('\n');
+    assert.ok(ls.length <= 30, `bounded: ${ls.length} lines`);
+    assert.equal(new Set(ls).size, ls.length, 'no line twice');
+    assert.equal(e.message.split('out of memory').length - 1, 1, 'the error line is shown once');
+    return true;
+  });
+  // no early error: exactly today's text
+  const env2 = newEnv({ models: [] }); addModel(env2, 'stuck', 5);
+  const p2 = await inProcess(env2, { cards: NO_CARDS }); p2.spec.healthMs = 400; p2.spec.pollMs = 50;
+  await assert.rejects(p2.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]) }), (e) => {
+    assert.doesNotMatch(e.message, /First error lines/);
+    assert.match(e.message, /^the smoke test failed for the model stuck: \/health did not answer ok within \d+ seconds\.\nLast lines of its output:\nfake llama-server loading .*stuck\.gguf\nNothing was switched$/);
+    return true;
+  });
+  // a crash on a card: its one error line is among the last lines, so it is not shown twice
+  const env3 = newEnv({ models: [] }); addModel(env3, 'crashcard', 5);
+  const p3 = await inProcess(env3, { cards: cardsOf(CARD_A) });
+  await assert.rejects(p3.run({ gpuChips: chipsOfBuild([120]) }), (e) => { assert.doesNotMatch(e.message, /First error lines/); assert.equal(e.message.split('no kernel image').length - 1, 1); return true; });
 });
 
 test('the script as a process: no card (the stand-in nvidia-smi fails) is said in the log and the update goes on as before', async () => {
