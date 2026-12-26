@@ -11,6 +11,7 @@ import errno
 import json
 import os
 import re
+import select
 import signal
 import stat
 import struct
@@ -39,6 +40,7 @@ SKIP_ERRNOS = (errno.EACCES, errno.EPERM, errno.ENOTCONN, errno.ESTALE, errno.EL
 O_PATH = getattr(os, "O_PATH", 0o10000000)
 
 PR_GET_SECCOMP, PR_SET_NO_NEW_PRIVS, PR_SET_SECCOMP, SECCOMP_MODE_FILTER = 21, 38, 22, 2
+PR_SET_CHILD_SUBREAPER = 36
 RET_ALLOW = 0x7FFF0000
 RET_ERRNO = 0x00050000
 ARCHES = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}  # audit arch, __NR_socket
@@ -176,7 +178,7 @@ def validate_client_env(ce):
 
 # Test-only switches: they come ONLY from the profile (built by tests; the hub never sets it), never from the environment,
 # because in watch mode the command runs with the agent's own environment.
-TEST_BOOLS = ("noSeccomp", "forceProbe", "noReader")
+TEST_BOOLS = ("noSeccomp", "forceSeccomp", "forceProbe", "noReader")
 TEST_INTS = ("graceMs", "slowJudgeMs", "pausePublishMs", "ctimeGraceMs")
 
 def validate_test(t):
@@ -809,6 +811,44 @@ def trace_bin(prof):
     """The strace to run; the profile's test.strace (test-only) replaces it."""
     return prof["test"].get("strace") or STRACE
 
+# strace before 7.4 gives up in the middle of a run when a thread that is taking a signal ends with its process at that moment
+# ("ptrace(PTRACE_LISTEN,...): Input/output error", strace issue 433). With --seccomp-bpf the kernel then kills everything strace
+# traces; without it strace lets go and the command runs on, unwatched. So the faster mode is only used from 7.4 on.
+SECCOMP_SAFE = (7, 4)
+
+def strace_version(sbin):
+    """(major, minor) as `strace -V` says it, or None."""
+    r = w = None
+    try:
+        r, w = os.pipe()
+        pid = os.posix_spawn(sbin, [sbin, "-V"], os.environ, file_actions=[
+            (os.POSIX_SPAWN_OPEN, 0, "/dev/null", os.O_RDONLY, 0), (os.POSIX_SPAWN_DUP2, w, 1), (os.POSIX_SPAWN_OPEN, 2, "/dev/null", os.O_WRONLY, 0)])
+        os.close(w)
+        w = None
+        out = b""
+        while len(out) < 4096:
+            b = os.read(r, 4096)
+            if not b:
+                break
+            out += b
+        os.close(r)
+        r = None
+        os.waitpid(pid, 0)
+        m = re.search(rb"\bversion (\d+)\.(\d+)", out)
+        return (int(m.group(1)), int(m.group(2))) if m else None
+    except Exception:
+        return None
+    finally:
+        for fd in (r, w):
+            if fd is not None:
+                os.close(fd)
+
+def wants_seccomp(prof):
+    if prof["test"].get("noSeccomp") or prof["test"].get("forceSeccomp"):
+        return True   # test-only switches: as with an strace that is new enough
+    v = strace_version(trace_bin(prof))
+    return v is not None and v >= SECCOMP_SAFE
+
 def strace_works(prof, seccomp=True):
     if seccomp and prof["test"].get("noSeccomp"):
         return False   # test-only switch: pretend --seccomp-bpf does not work here
@@ -880,6 +920,8 @@ class Strace:
         self.pid = None
         self.start = None
         self.tracee = "unknown"   # what from_tracee found: 'traced', 'untraced' or 'unknown'
+        self.early = False        # strace was gone while the command still ran
+        self.status = None        # strace's own exit status, once known (only when it became our child, see run_watch)
         self.exe = os.path.realpath(sbin)
         self.py = os.path.realpath(sys.executable)
 
@@ -955,6 +997,53 @@ class Strace:
             return False
         st = proc_start(self.pid)
         return bool(st) and st[0] == self.start and st[1] not in ("Z", "X")
+
+    def adopted(self, limit=0.05):
+        """Wait (briefly) until strace is our child: its own parent, the process between us and it, ends at the start."""
+        end = time.monotonic() + limit
+        while self.pid is not None and time.monotonic() < end:
+            try:
+                with open("/proc/%d/stat" % self.pid, "rb") as f:
+                    if int(f.read().rsplit(b")", 1)[1].split()[1]) == os.getpid():
+                        return True
+            except (OSError, ValueError, IndexError):
+                return False
+            time.sleep(0.0005)
+        return False
+
+    def wait_command(self, pid, pidfd):
+        """Block until the command has ended, and notice when strace ends before it. Reaps nothing."""
+        fd = None
+        try:
+            if pidfd is None or self.pid is None:
+                return
+            fd = os.pidfd_open(self.pid)
+            st = proc_start(self.pid)
+            if not st or st[0] != self.start:
+                return   # gone already (or its pid is another process now): its exit status tells the rest
+            poll = select.poll()
+            poll.register(pidfd, select.POLLIN)
+            poll.register(fd, select.POLLIN)
+            ready = [f for f, _ in poll.poll()]
+            if pidfd not in ready:
+                self.early = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
+        except Exception:
+            pass
+        finally:
+            if fd is not None:
+                os.close(fd)
+
+    def failed(self):
+        """True only when it is sure that strace gave up or was killed: it was gone before the command, or its own exit status
+        says so (0 whatever the command's status is)."""
+        if self.status is None and self.pid is not None:
+            try:
+                p, st = os.waitpid(self.pid, os.WNOHANG)
+                if p == self.pid:
+                    self.status = st
+            except OSError:
+                pass   # not our child
+        return self.early or bool(self.status)
 
 PUNCH_STEP = 1 << 20
 
@@ -1194,6 +1283,31 @@ def remove_trace(trace_path, tmpdir):
         except OSError:
             pass
 
+def tracee_ids(spid):
+    """(pid, start time) of every process strace traces."""
+    out = set()
+    try:
+        for name in os.listdir("/proc"):
+            if name.isdigit():
+                try:
+                    with open("/proc/%s/status" % name, "rb") as f:
+                        if b"\nTracerPid:\t%d\n" % spid in f.read():
+                            st = proc_start(int(name))
+                            if st:
+                                out.add((int(name), st[0]))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return out
+
+def still_running(ids):
+    for pid, start in ids:
+        st = proc_start(pid)
+        if st and st[0] == start and st[1] not in ("Z", "X"):
+            return True
+    return False
+
 NOT_REVIEWED = "the job's command ended; these processes are still running; their later actions are not reviewed"
 
 def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gate, leftovers=True, logged=0, more0=0):
@@ -1217,12 +1331,19 @@ def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gat
         # for the whole command. What the helper already judged is not judged again: start where it stopped
         th = threading.Thread(target=tail_trace, args=(trace_path, judge, finish, now, {}, start), daemon=True)
         th.start()
+        ids, n = set(), 0
         while strace.alive():
+            if n % 50 == 0:   # every 10 s: who is traced now
+                ids = tracee_ids(strace.pid) or ids
+            n += 1
             time.sleep(0.2)
         finish.set()
         th.join()   # strace is gone, so the file is finite
         write_log(prof, list(judge.entries[logged:]), max(0, judge.more - more0), judge)
-        if leftovers:
+        if leftovers and still_running(ids):
+            write_log(prof, [{"op": "watch", "path": "", "rule": "watch-stopped", "count": count,
+                              "reason": "the watch's tracer (strace) stopped too early: the processes the job left running go on unwatched"}], 0)
+        elif leftovers:
             write_log(prof, [{"op": "watch", "path": "", "rule": "watch-leftovers-ended", "count": count}], 0)
         remove_trace(trace_path, tmpdir)
     except BaseException:
@@ -1248,10 +1369,11 @@ def run_watch(prof, argv):
     if prof["clientEnv"]:
         env.update(prof["clientEnv"])   # on top of today's environment: the agent's own client folders
     fallback = False
-    seccomp = strace_works(prof, True)
+    wanted = wants_seccomp(prof)
+    seccomp = wanted and strace_works(prof, True)
     if not seccomp:
         if strace_works(prof, False):
-            fallback = True
+            fallback = wanted   # said only where the faster mode should have worked; an older strace always runs without it
         else:
             write_log(prof, [{"op": "watch", "path": "", "rule": "watch-unavailable"}], 0)
             run_unwatched(argv, env)
@@ -1283,12 +1405,19 @@ def run_watch(prof, argv):
         for s in sigs:
             signal.signal(s, forward)
         # -DDD: strace in a session of its own, so a cancel that signals the command's process group cannot reach it
-        # (with seccomp-bpf, strace ending ends everything it traces)
+        # (with seccomp-bpf, strace ending ends everything it traces; without it the command runs on)
         sbin = trace_bin(prof)
         cmd = [sbin, "-DDD", "-I2"] + (["--seccomp-bpf"] if seccomp else []) + [
             "-f", "-qq", "-y", "-s", "4096", "-e", "signal=none", "-e", "trace=" + TRACE_SET, "-o", trace_path, "--"] + argv
+        # strace starts as a grandchild whose parent ends at once: for that moment orphans come to us, so that its exit status
+        # can be read at the end. Switched off again as soon as strace is found
+        libc().prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
         pid = os.fork()
     except Exception as ex:
+        try:
+            libc().prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0)   # it would outlive the exec of the unwatched command
+        except Exception:
+            pass
         if tmpdir:
             remove_trace(trace_path, tmpdir)
         write_log(prof, [{"op": "watch", "path": "", "rule": "watch-failed",
@@ -1343,8 +1472,15 @@ def run_watch(prof, argv):
     try:
         if strace is not None:
             strace.tracee = strace.from_tracee(pid)
+            strace.adopted()
     except Exception:
         pass
+    try:
+        libc().prctl(PR_SET_CHILD_SUBREAPER, 0, 0, 0, 0)
+    except Exception:
+        pass
+    if strace is not None:
+        strace.wait_command(pid, pidfd)
     status = 1 << 8
     if pidfd is None:
         # without a pidfd: keep the ended child unreaped until forwarding by pid is switched off, so a reused pid is never hit
@@ -1369,7 +1505,8 @@ def run_watch(prof, argv):
     try:
         if strace is None:
             raise RuntimeError("no strace lookup")
-        watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, state, sigstate)
+        watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, state, sigstate,
+                  seccomp and os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL)
     except Exception:
         # whatever went wrong, the folder does not stay (unlinking is safe even while strace still writes)
         remove_trace(trace_path, tmpdir)
@@ -1381,7 +1518,7 @@ def run_watch(prof, argv):
             pass
     exit_like(status)
 
-def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, state, sigstate):
+def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, state, sigstate, killed=False):
     # strace is found once, now that the command has ended: alive means leftovers keep it running (with -D the command
     # only starts after strace attached, so a strace that was there and has gone is simply finished)
     deadline = time.monotonic() + watch_grace(prof)
@@ -1396,6 +1533,15 @@ def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, stat
     if strace.tracee == "untraced" and strace.pid is None:
         failed = [{"op": "watch", "path": "", "rule": "watch-failed",
                    "reason": "strace could not attach (the job may already be traced), so this job ran unwatched"}]
+    if not leftovers and strace.failed():
+        # with seccomp-bpf the kernel kills what strace traces when strace goes: only then can the watch have ended the command
+        ended = killed and not sigstate["hit"]
+        failed = [{"op": "watch", "path": "", "rule": "watch-stopped", "reason": "the watch's tracer (strace) stopped too early" + (
+            " and that ended this command" if ended else ": the rest of this command was not watched")}]
+        if ended:
+            sys.stderr.write("lockbox: the watch ended this command, not the command itself: its tracer (strace) failed. "
+                             "What the command did before that stays done. Check that, then run it again.\n")
+            sys.stderr.flush()
     if not leftovers:
         # strace is gone: the reader reads the trace to its end
         finish.set()
