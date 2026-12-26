@@ -184,10 +184,41 @@ test('curl --next forgets the --output-dir before it: the second file is judged 
     const cmd = `curl --output-dir ${WS} -o a http://192.0.2.1/a ${n} -o passwd http://192.0.2.1/b`;
     for (const byAction of [false, true]) {
       const x = tp.classifyCommand(cmd, { ...opts, byAction });
-      assert.ok(x.cls === 'admin' && x.paths.includes('/etc/passwd') && x.paths.includes(path.join(WS, 'a')), `by action ${byAction}: ${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
+      assert.ok(x.cls === 'admin' && JSON.stringify(x.paths) === JSON.stringify([path.join(WS, 'a'), '/etc/passwd']), `by action ${byAction}: ${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
     }
     assert.ok(tp.pathsOf(cmd, opts).writes.includes('/etc/passwd'));
   }
   const one = `curl --output-dir ${WS} -o a http://192.0.2.1/a`;
   for (const byAction of [false, true]) assert.strictEqual(tp.classifyCommand(one, { ...opts, byAction }).cls, 'web', one);
+});
+
+test('curl: an option value never starts a new transfer; the paths are exact', () => {
+  const opts = { cwd: '/srv/x', roots: [WS], agentName: 'worker' };
+  const paths = (c) => tp.classifyCommand(c, opts).paths;
+  assert.deepStrictEqual(paths(`curl -HAccept:application/json --output-dir ${WS}/d -o out http://127.0.0.1/a`), [path.join(WS, 'd', 'out')]);
+  assert.deepStrictEqual(paths(`curl --output-dir ${WS} -o a http://127.0.0.1/a -s: -O http://127.0.0.1/b/c.txt?x=1`), [path.join(WS, 'a'), '/srv/x/c.txt']);
+  assert.deepStrictEqual(paths(`curl -o --next --output-dir ${WS} http://127.0.0.1/a`), [path.join(WS, '--next')]);
+  assert.deepStrictEqual(paths('curl --max-redirs 5 -LO http://127.0.0.1/b/c.txt'), ['/srv/x/c.txt']);
+});
+
+test('an output name with a variable: only its fixed folder is judged, or a protected name', () => {
+  const D = (c) => [`curl -o ${c} http://192.0.2.1/x`, `wget -O ${c} http://192.0.2.1/x`];
+  // no fixed folder, or one inside the own folders: the class of the download alone
+  for (const f of ['v$s.html', '"$d/a.pdf"', '"${d}/a.pdf"', '$(date).html', `${WS}/v$s.html`, 'sub/$n.md', './sub/../$n.md', `../${path.basename(WS)}/$n.md`]) {
+    for (const cmd of D(f)) both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'web', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+    both(`dd of=${f}`, (x, c, b) => { assert.ok(['read', 'read_outside'].includes(x.cls), `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+  // a fixed folder outside, also through ..
+  for (const f of ['/srv/x/$n.md', '"/srv/x/v$s.html"', `${WS}/../../../out/$n.md`]) {
+    for (const cmd of [...D(f), `dd of=${f}`]) both(cmd, (x, c, b) => { assert.strictEqual(['write_outside', 'admin'].includes(x.cls), true, `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+  // a protected folder or name
+  for (const f of ['/etc/$x', '"/etc/cron.d/$x"', '"$HOME/.ssh/authorized_keys"']) {
+    for (const cmd of [...D(f), `dd of=${f}`]) both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+  both('cd /etc && curl -o p$x http://192.0.2.1/x', (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  // a redirection to such a name stays as it was
+  both('curl http://192.0.2.1/x > "$d/a.pdf"', (x, c, b) => { assert.strictEqual(x.cls, 'write_outside', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  const list = (c) => tp.pathsOf(c, { cwd: WS, roots: [WS], agentName: 'worker' }).writes;
+  assert.deepStrictEqual(list('curl -o "$d/a.pdf" http://192.0.2.1/x'), []);
 });
