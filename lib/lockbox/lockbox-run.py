@@ -1045,6 +1045,11 @@ class Strace:
                 pass   # not our child
         return self.early or bool(self.status)
 
+    def gave_up(self):
+        """After failed(): True when strace was surely the first to go: the command still ran, or strace ended by itself. When
+        both were killed by signal 9 (out of memory, say), nobody can tell what ended the command."""
+        return self.early or not (self.status is not None and os.WIFSIGNALED(self.status) and os.WTERMSIG(self.status) == signal.SIGKILL)
+
 PUNCH_STEP = 1 << 20
 
 def punch_hole(fd, upto, start=0):
@@ -1331,11 +1336,16 @@ def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gat
         # for the whole command. What the helper already judged is not judged again: start where it stopped
         th = threading.Thread(target=tail_trace, args=(trace_path, judge, finish, now, {}, start), daemon=True)
         th.start()
-        ids, n = set(), 0
+        ids, size, last = set(), -1, 0.0
         while strace.alive():
-            if n % 50 == 0:   # every 10 s: who is traced now
+            # who is traced now: looked up again when the trace grew (a new process is a line in it), at most once a second
+            try:
+                grown = os.stat(trace_path).st_size
+            except OSError:
+                grown = size
+            if grown != size and time.monotonic() - last >= 1.0:
+                size, last = grown, time.monotonic()
                 ids = tracee_ids(strace.pid) or ids
-            n += 1
             time.sleep(0.2)
         finish.set()
         th.join()   # strace is gone, so the file is finite
@@ -1535,9 +1545,15 @@ def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, stat
                    "reason": "strace could not attach (the job may already be traced), so this job ran unwatched"}]
     if not leftovers and strace.failed():
         # with seccomp-bpf the kernel kills what strace traces when strace goes: only then can the watch have ended the command
-        ended = killed and not sigstate["hit"]
+        killed = killed and not sigstate["hit"]
+        ended = killed and strace.gave_up()
         failed = [{"op": "watch", "path": "", "rule": "watch-stopped", "reason": "the watch's tracer (strace) stopped too early" + (
-            " and that ended this command" if ended else ": the rest of this command was not watched")}]
+            " and that ended this command" if ended else ", killed like the command itself; what ended the command is not known" if killed
+            else ": the rest of this command was not watched")}]
+        if killed and not ended:
+            sys.stderr.write("lockbox: this command and the watch's tracer (strace) were both killed (signal 9). "
+                             "Check what the command did before you run it again.\n")
+            sys.stderr.flush()
         if ended:
             sys.stderr.write("lockbox: the watch ended this command, not the command itself: its tracer (strace) failed. "
                              "What the command did before that stays done. Check that, then run it again.\n")

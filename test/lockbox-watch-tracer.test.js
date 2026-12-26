@@ -55,7 +55,8 @@ const alive = (pid) => { try { return !/^State:\s+[ZX]/m.test(fs.readFileSync(`/
 const ENDED = /lockbox: the watch ended this command, not the command itself/;
 // the command ends its own tracer, and waits until it is really gone
 const TRACER = "t=$(awk '/^TracerPid:/{print $2}' /proc/self/status); ";
-const END_TRACER = TRACER + 'test "$t" -gt 1 || exit 90; kill -9 $t; while kill -0 $t 2>/dev/null && ! grep -q "^State:.Z" /proc/$t/status 2>/dev/null; do :; done; ';
+const endTracer = (sig) => TRACER + 'test "$t" -gt 1 || exit 90; kill -' + sig + ' $t; while kill -0 $t 2>/dev/null && ! grep -q "^State:.Z" /proc/$t/status 2>/dev/null; do :; done; ';
+const END_TRACER = endTracer(9);
 
 describe('lockbox watch: the tracer fails', { skip }, () => {
   it('the command runs on with its own exit code; one line says the rest was not watched; the trace folder goes', async () => {
@@ -100,12 +101,22 @@ describe('lockbox watch: the tracer fails', { skip }, () => {
 
   it('where the end of the tracer ends the command (seccomp-bpf), the result says so, and nothing is started again', async () => {
     const fx = fixture();
-    const r = await run(fx, 'echo start >> started; ' + END_TRACER + 'sleep 5; echo end >> ended', { forceSeccomp: true });
+    const r = await run(fx, 'echo start >> started; ' + endTracer('TERM') + 'sleep 5; echo end >> ended', { forceSeccomp: true });
     assert.strictEqual(r.sig, 'SIGKILL', JSON.stringify(r));
     assert.match(r.err, ENDED);
     assert.deepStrictEqual([lines(fx, 'started'), lines(fx, 'ended')], [['start'], []]);
     assert.deepStrictEqual(watchLines(fx).map((e) => e.rule), ['watch-stopped']);
     assert.match(watchLines(fx)[0].reason, /that ended this command/);
+  });
+
+  it('tracer and command both killed by signal 9: the result names the watch only when the command was seen to outlive it', async () => {
+    const fx = fixture();
+    const r = await run(fx, 'echo start >> started; ' + END_TRACER + 'sleep 5', { forceSeccomp: true });
+    assert.strictEqual(r.sig, 'SIGKILL', JSON.stringify(r));
+    const why = watchLines(fx).map((e) => e.reason).join();
+    if (/that ended this command/.test(why)) assert.match(r.err, ENDED);
+    else { assert.match(why, /what ended the command is not known/); assert.match(r.err, /were both killed \(signal 9\)/); assert.doesNotMatch(r.err, ENDED); }
+    assert.deepStrictEqual(lines(fx, 'started'), ['start']);
   });
 
   it('a command that is killed by its own signal 9, or simply fails, is not blamed on the watch', async () => {
@@ -118,6 +129,18 @@ describe('lockbox watch: the tracer fails', { skip }, () => {
         assert.ok(!watchLines(fx).some((e) => e.rule === 'watch-stopped'), script + JSON.stringify(log(fx)));
       }
     }
+  });
+
+  it('a process left running that hands over to a new one is not taken for ended when the tracer then fails', async () => {
+    const fx = fixture();
+    const r = await run(fx, TRACER + 'echo $t > tracer; sh -c "sleep 1.5; (exec sleep 8) & echo \\$! > next" & exit 0', { graceMs: 200 });
+    assert.strictEqual(r.code, 0, JSON.stringify(r));
+    assert.ok(await until(() => lines(fx, 'next').length, 6000));
+    await sleep(1600);
+    process.kill(Number(lines(fx, 'tracer')[0]), 'SIGKILL');
+    assert.ok(await until(() => watchLines(fx).some((e) => e.rule === 'watch-stopped'), 3000), JSON.stringify(log(fx)));
+    assert.ok(alive(lines(fx, 'next')[0]));
+    assert.ok(!watchLines(fx).some((e) => e.rule === 'watch-leftovers-ended'));
   });
 
   it('processes left running outlive a tracer that fails later, and the log does not say they ended', async () => {
