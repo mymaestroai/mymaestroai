@@ -153,7 +153,8 @@ test("a pipe into a shell over a new line or in a group, and a shell reading a s
 
 test('two subshells written ((a);(b)) are no arithmetic: a write in them is seen', () => {
   for (const cmd of ['((echo y>/etc/passwd);(echo))', '((:);echo y>/etc/passwd;(:))', '((echo y>/etc/passwd)&&(echo))', 'echo $((echo y>/etc/passwd);(echo))',
-    'if ((echo y>/etc/passwd);(echo)); then :; fi', "bash -c '((echo y>/etc/passwd);(echo))'", '((tee /etc/passwd);(echo))', '((ls)>/etc/passwd)']) {
+    'if ((echo y>/etc/passwd);(echo)); then :; fi', "bash -c '((echo y>/etc/passwd);(echo))'", '((tee /etc/passwd);(echo))', '((ls)>/etc/passwd)',
+    'echo "$((echo y>/etc/passwd);(:))"', 'x="$((echo y>/etc/passwd)|(:))"', 'cat <<E\n$((echo y>/etc/passwd);(:))\nE', 'echo "$((echo y>&/etc/passwd);(:))"', '((echo \'a\'>/etc/passwd);(:))']) {
     both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
   }
   for (const cmd of ['(( (a>3) + (b>2) ))', '(((a>3)))', '((a>(3)))']) {
@@ -175,6 +176,20 @@ test('comparisons in a function or coproc body, and /dev/null as a file to write
   for (const cmd of ['function f { [[ a>b ]]; }', 'coproc { [[ a>b ]]; }', 'f() { [[ a>b ]]; }', 'sort -o /dev/null f', 'ls | /usr/bin/tee /dev/null', '/bin/cp a /dev/null']) {
     both(cmd, (x, c, b) => { assert.ok(['read', 'read_outside'].includes(x.cls), `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
   }
+});
+
+test('a glued /dev/null or standard stream before the closing bracket is no write', () => {
+  for (const cmd of ['x=$(ls>/dev/null)', 'echo $(echo a>/dev/stderr)', 'diff <(ls>/dev/null) <(ls)', 'for f in $(ls>/dev/null); do echo; done', 'n=$(ls | wc -l>/dev/null)', 'x=`ls>/dev/null`']) {
+    both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'read', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+  for (const cmd of ['x=$(ls>/dev/null)>/etc/passwd', 'x=$(ls>/dev/null; echo y>/etc/passwd)', 'cat <(ls>/dev/null)2>/etc/passwd', 'x=`ls>/dev/null`>/etc/passwd', 'x=`ls>/dev/null; echo y>/etc/passwd`']) {
+    both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+});
+
+test('a command the lexer can not read for sure: the blanks go in outside quotes only', () => {
+  assert.strictEqual(spaceRedirects(`((a) ;(b)) 'x'>f ">report" "y"2>g z\u00a0>h`), `((a) ;(b)) 'x' >f ">report" "y" 2>g z\u00a0 >h`);
+  assert.ok(tp.pathsOf('((ls);(ls)); tee "/etc/>report"', { cwd: WS, roots: [WS], agentName: 'worker' }).writes.every(p => !p.includes(' >')));
 });
 
 test('spaceRedirects', () => {
