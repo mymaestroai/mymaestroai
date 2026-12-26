@@ -1046,9 +1046,10 @@ class Strace:
         return self.early or bool(self.status)
 
     def gave_up(self):
-        """After failed(): True when strace was surely the first to go: the command still ran, or strace ended by itself. When
-        both were killed by signal 9 (out of memory, say), nobody can tell what ended the command."""
-        return self.early or not (self.status is not None and os.WIFSIGNALED(self.status) and os.WTERMSIG(self.status) == signal.SIGKILL)
+        """After failed(): True when strace ended by itself (status 1) or by a signal it handles; the kernel then kills what it
+        traces. When strace was killed by signal 9 too (out of memory, say), or its status is not known, nobody can tell what
+        ended the command: which of the two was gone first says nothing about who sent the signal."""
+        return self.status is not None and not (os.WIFSIGNALED(self.status) and os.WTERMSIG(self.status) == signal.SIGKILL)
 
 PUNCH_STEP = 1 << 20
 
@@ -1306,6 +1307,10 @@ def tracee_ids(spid):
         pass
     return out
 
+def boot_ticks():
+    """Now, in the unit of a process's start time."""
+    return int(time.clock_gettime(time.CLOCK_BOOTTIME) * os.sysconf("SC_CLK_TCK"))
+
 def still_running(ids):
     for pid, start in ids:
         st = proc_start(pid)
@@ -1336,7 +1341,7 @@ def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gat
         # for the whole command. What the helper already judged is not judged again: start where it stopped
         th = threading.Thread(target=tail_trace, args=(trace_path, judge, finish, now, {}, start), daemon=True)
         th.start()
-        ids, size, last = set(), -1, 0.0
+        ids, size, last, since = set(), -1, 0.0, 0
         while strace.alive():
             # who is traced now: looked up again when the trace grew (a new process is a line in it), at most once a second
             try:
@@ -1345,11 +1350,17 @@ def continue_watching(prof, judge, trace_path, tmpdir, strace, count, start, gat
                 grown = size
             if grown != size and time.monotonic() - last >= 1.0:
                 size, last = grown, time.monotonic()
+                since = boot_ticks() - os.sysconf("SC_CLK_TCK")
                 ids = tracee_ids(strace.pid) or ids
             time.sleep(0.2)
         finish.set()
         th.join()   # strace is gone, so the file is finite
         write_log(prof, list(judge.entries[logged:]), max(0, judge.more - more0), judge)
+        # and those born after the last look: the trace names every new process
+        for p in list(judge.cwds):
+            st = proc_start(p)
+            if st and int(st[0]) >= since:
+                ids.add((p, st[0]))
         if leftovers and still_running(ids):
             write_log(prof, [{"op": "watch", "path": "", "rule": "watch-stopped", "count": count,
                               "reason": "the watch's tracer (strace) stopped too early: the processes the job left running go on unwatched"}], 0)
@@ -1548,10 +1559,10 @@ def watch_end(prof, judge, strace, finish, now, reader, trace_path, tmpdir, stat
         killed = killed and not sigstate["hit"]
         ended = killed and strace.gave_up()
         failed = [{"op": "watch", "path": "", "rule": "watch-stopped", "reason": "the watch's tracer (strace) stopped too early" + (
-            " and that ended this command" if ended else ", killed like the command itself; what ended the command is not known" if killed
+            " and that ended this command" if ended else " and this command was killed (signal 9); what ended it is not known" if killed
             else ": the rest of this command was not watched")}]
         if killed and not ended:
-            sys.stderr.write("lockbox: this command and the watch's tracer (strace) were both killed (signal 9). "
+            sys.stderr.write("lockbox: this command was killed (signal 9) and the watch's tracer (strace) failed; which came first is not known. "
                              "Check what the command did before you run it again.\n")
             sys.stderr.flush()
         if ended:

@@ -109,13 +109,14 @@ describe('lockbox watch: the tracer fails', { skip }, () => {
     assert.match(watchLines(fx)[0].reason, /that ended this command/);
   });
 
-  it('tracer and command both killed by signal 9: the result names the watch only when the command was seen to outlive it', async () => {
+  it('tracer and command both killed by signal 9: the result says that, and does not name the watch as the cause', async () => {
     const fx = fixture();
     const r = await run(fx, 'echo start >> started; ' + END_TRACER + 'sleep 5', { forceSeccomp: true });
     assert.strictEqual(r.sig, 'SIGKILL', JSON.stringify(r));
-    const why = watchLines(fx).map((e) => e.reason).join();
-    if (/that ended this command/.test(why)) assert.match(r.err, ENDED);
-    else { assert.match(why, /what ended the command is not known/); assert.match(r.err, /were both killed \(signal 9\)/); assert.doesNotMatch(r.err, ENDED); }
+    assert.deepStrictEqual(watchLines(fx).map((e) => e.rule), ['watch-stopped']);
+    assert.match(watchLines(fx)[0].reason, /what ended it is not known/);
+    assert.match(r.err, /this command was killed \(signal 9\) and the watch's tracer \(strace\) failed/);
+    assert.doesNotMatch(r.err, ENDED);
     assert.deepStrictEqual(lines(fx, 'started'), ['start']);
   });
 
@@ -131,12 +132,11 @@ describe('lockbox watch: the tracer fails', { skip }, () => {
     }
   });
 
-  it('a process left running that hands over to a new one is not taken for ended when the tracer then fails', async () => {
+  it('a process left running that hands over to a new one is not taken for ended when the tracer fails right then', async () => {
     const fx = fixture();
     const r = await run(fx, TRACER + 'echo $t > tracer; sh -c "sleep 1.5; (exec sleep 8) & echo \\$! > next" & exit 0', { graceMs: 200 });
     assert.strictEqual(r.code, 0, JSON.stringify(r));
     assert.ok(await until(() => lines(fx, 'next').length, 6000));
-    await sleep(1600);
     process.kill(Number(lines(fx, 'tracer')[0]), 'SIGKILL');
     assert.ok(await until(() => watchLines(fx).some((e) => e.rule === 'watch-stopped'), 3000), JSON.stringify(log(fx)));
     assert.ok(alive(lines(fx, 'next')[0]));
