@@ -21113,16 +21113,22 @@ async function uploadFileForChat(file) {
     toast(`Could not upload ${file.name}: ${e.message}`);
   }
 }
-// ── Save / Share sheet: the phone's Download ──
-// A download card's button and the Files rows open this sheet. "Save / Share" fetches the file with the app's own session
-// (never an open URL), then hands it to the phone's share sheet as a File (or, where files cannot be shared, saves the blob
-// through a temporary link). The private URL is never shared and never put in a link. A folder's zip comes through here too
-// (up to 100 MiB; its size is shown as "about N" because the zip is compressed): the phone never navigates to the zip URL.
+// ── Download sheet: the phone's Download ──
+// A download card's button and the Files rows open this sheet. "Save to this phone" and "Share" both fetch the file with the
+// app's own session (never an open URL), once: the other button reuses it. Save puts the blob in the phone's Downloads through a
+// temporary link and never opens the share sheet, which on Android has no way to save to the phone. Only on an iPhone or iPad
+// Save opens the share sheet, for its "Save to Files" (an installed web app there does not reliably save through a link).
+// Share hands the phone's share sheet the File. The private URL is never shared and never put in a link. A folder's zip comes
+// through here too (up to 100 MiB; its size is shown as "about N" because the zip is compressed): the phone never navigates to
+// the zip URL.
 const DL_MAX_BYTES = 100 * 1024 * 1024;
 const DL_TIMEOUT_MS = 120000;
 const DL_TOO_BIG = 'This file is larger than 100 MB. Open your Maestro on a computer to download it.';
 const DL_ZIP_TOO_BIG = 'This folder is larger than 100 MB. Download it as a zip on a computer.';
 const DL_FAILED = "The download didn't finish. Try again.";
+const DL_CANT_SHARE = "This phone can't share this kind of file. You can save it instead.";
+const DL_SHARE_FAILED = "The share list didn't open. Try again.";
+const DL_FILES_HINT = 'choose "Save to Files" in the list that opens.';
 // The File's type without MIME parameters ("text/plain; charset=utf-8" -> "text/plain"): iOS canShare refuses a type with parameters.
 function dlFileType(mime, blobType) {
   const t = String(mime || blobType || '').split(';')[0].trim();
@@ -21137,14 +21143,23 @@ function dlStatusMessage(status) {
 function dlProgressText(done, total) {
   return total > 0 ? `Preparing… ${humanSize(done)} of ${humanSize(total)}` : `Preparing… ${humanSize(done)}`;
 }
-// What to do next. Before sharing: { canShareFiles } -> 'share' or 'fallback'. After navigator.share threw: { errorName }
-// -> 'tap' (the tap went stale while the file was prepared: ask for a fresh one), 'close' (the person cancelled: not an error)
-// or 'failed'.
-function dlNextStep({ canShareFiles, errorName } = {}) {
+// An iPhone, iPod or iPad; an iPad may report itself as a Mac, but no Mac has a touch screen.
+function dlIsApple(nav) {
+  const ua = String((nav && nav.userAgent) || '');
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && Number(nav.maxTouchPoints) > 1);
+}
+// What a press does with the fetched file: 'share' (the share sheet), 'link' (save through a link) or 'cant' (Share, but this
+// file cannot be shared here).
+function dlNextStep({ action, apple, canShareFiles } = {}) {
+  if (action === 'share') return canShareFiles ? 'share' : 'cant';
+  return apple && canShareFiles ? 'share' : 'link';
+}
+// After navigator.share threw: 'close' (the person cancelled: not an error), 'tap' (the tap went stale while the file was
+// prepared: ask for a fresh one), 'cant' (a fresh tap was refused too: this kind of file is not allowed) or 'failed'.
+function dlShareErrorStep(errorName, freshTap) {
   if (errorName === 'AbortError') return 'close';
-  if (errorName === 'NotAllowedError') return 'tap';
-  if (errorName) return 'failed';
-  return canShareFiles ? 'share' : 'fallback';
+  if (errorName === 'NotAllowedError') return freshTap ? 'cant' : 'tap';
+  return 'failed';
 }
 // The inline (preview) address of a download URL, only for pictures and PDFs; the hub serves no inline form of an svg.
 function dlPreviewUrl(url, name) {
@@ -21203,7 +21218,12 @@ function dlShareFiles(nav, file) {
 function dlCanShareFile(nav, file) {
   try { return !!(nav.canShare && nav.canShare({ files: [file] }) && nav.share); } catch { return false; }
 }
-// No file sharing here: the blob's own object URL through a temporary link, revoked after a minute.
+// Before the fetch: can this browser share files at all? With a type we know, this file's; else a plain text file, which every
+// browser that shares files takes (an unknown type would be refused, and hide Share for a file that can be shared).
+function dlCanShareAny(nav, name, mime) {
+  try { return dlCanShareFile(nav, mime ? new File([], name, { type: dlFileType(mime) }) : new File([], 'file.txt', { type: 'text/plain' })); } catch { return false; }
+}
+// Save on the phone itself: the blob's own object URL through a temporary link, revoked after a minute.
 function dlSaveViaLink(file, env) {
   const doc = (env && env.document) || document, U = (env && env.URL) || URL, later = (env && env.setTimeout) || setTimeout;
   const href = U.createObjectURL(file);
@@ -21212,30 +21232,31 @@ function dlSaveViaLink(file, env) {
   doc.body.appendChild(a); a.click(); a.remove();
   later(() => U.revokeObjectURL(href), 60000);
 }
-const dlState = { ctl: null, file: null, tap: false, busy: false, url: '', name: '', size: 0, mime: '', approx: false, blocked: '' };
+const dlState = { ctl: null, file: null, tap: '', busy: false, url: '', name: '', size: 0, mime: '', approx: false, blocked: '' };
 function dlSay(text, kind) {
   const el = $('dl-msg');
   if (el) { el.textContent = text || ''; el.className = 'dl-msg' + (kind ? ' ' + kind : ''); }
 }
 function dlGoPaint() {
-  const b = $('dl-go');
-  if (!b) return;
-  b.disabled = !!dlState.busy || !!dlState.blocked;
-  b.textContent = dlState.tap ? 'Tap to save' : 'Save / Share';
+  const off = !!dlState.busy || !!dlState.blocked;
+  const b = $('dl-go'), sh = $('dl-share');
+  if (b) { b.disabled = off; b.textContent = dlState.tap === 'save' ? 'Tap to save' : 'Save to this phone'; }
+  if (sh) { sh.disabled = off; sh.textContent = dlState.tap === 'share' ? 'Tap to share' : 'Share'; }
 }
 function dlClose() {
   if (dlState.ctl) { try { dlState.ctl.abort(); } catch { /* already over */ } dlState.ctl = null; }   // closing stops the fetch
   const sh = $('dl-sheet');
   if (sh) { if (sh.open) sh.close(); dialogGuard.closed(sh); }
-  dlState.file = null; dlState.tap = false; dlState.busy = false;
+  dlState.file = null; dlState.tap = ''; dlState.busy = false;
 }
 function openDownloadSheet(o) {
   const url = o && typeof o.url === 'string' && o.url.startsWith('/api/files/') ? o.url : '';
   const sh = $('dl-sheet');
   if (!url || !sh) { toast('That file cannot be downloaded'); return; }
   if (dlState.ctl) { try { dlState.ctl.abort(); } catch { /* already over */ } }
-  Object.assign(dlState, { ctl: null, file: null, tap: false, busy: false, url, name: String(o.name || 'file'), size: Number(o.size) || 0, mime: String(o.mime || ''), approx: !!o.approx, blocked: typeof o.blocked === 'string' ? o.blocked : '' });
+  Object.assign(dlState, { ctl: null, file: null, tap: '', busy: false, url, name: String(o.name || 'file'), size: Number(o.size) || 0, mime: String(o.mime || ''), approx: !!o.approx, blocked: typeof o.blocked === 'string' ? o.blocked : '' });
   const preview = dlPreviewUrl(url, dlState.name);
+  const canShare = dlCanShareAny(navigator, dlState.name, dlState.mime);
   sh.setAttribute('role', 'dialog');
   sh.setAttribute('aria-modal', 'true');
   sh.setAttribute('aria-labelledby', 'dl-title');
@@ -21244,19 +21265,28 @@ function openDownloadSheet(o) {
     <div class="dl-size">${dlState.size ? esc((dlState.approx ? 'about ' : '') + humanSize(dlState.size)) : ''}</div>
     <div class="dl-msg" id="dl-msg" role="status" aria-live="polite"></div>
     <div class="dl-btns">
-      <button type="button" class="go" id="dl-go">Save / Share</button>
+      <button type="button" class="go" id="dl-go">Save to this phone</button>
+      ${canShare ? '<button type="button" id="dl-share">Share</button>' : ''}
       ${preview ? '<button type="button" id="dl-preview">Preview</button>' : ''}
       <button type="button" id="dl-close">Close</button>
     </div>`;
-  $('dl-go').addEventListener('click', () => { if (dlState.tap && dlState.file) dlTapSave(); else dlStart(); });
+  $('dl-go').addEventListener('click', () => dlPress('save'));
+  if (canShare) $('dl-share').addEventListener('click', () => dlPress('share'));
   if (preview) $('dl-preview').addEventListener('click', () => window.open(preview, '_blank', 'noopener'));
   $('dl-close').addEventListener('click', () => dialogRequestClose(sh, 'close'));
   if (!sh.open) sh.showModal();
   dialogGuard.open(sh, { close: dlClose });   // Back, Escape and Close all come here
-  if (dlState.blocked) { dlSay(dlState.blocked, 'err'); dlGoPaint(); }   // e.g. a folder too big for the phone: the message, no Save / Share
+  if (dlState.blocked) { dlSay(dlState.blocked, 'err'); dlGoPaint(); }   // e.g. a folder too big for the phone: the message, no Save, no Share
+  else if (canShare && dlIsApple(navigator)) dlSay(`To save, ${DL_FILES_HINT}`);
   $('dl-go').focus();
 }
-async function dlStart() {
+// Save or Share was pressed. A file already fetched in this sheet is used right here, in the click handler, before anything is
+// awaited (navigator.share needs a fresh tap); else it is fetched first.
+function dlPress(action) {
+  if (dlState.busy || dlState.blocked) return;
+  if (dlState.file) dlDeliver(action, dlState.file, true); else dlStart(action);
+}
+async function dlStart(action) {
   if (dlState.busy || dlState.blocked) return;
   dlState.busy = true; dlGoPaint();
   const sizeHint = dlState.approx ? 0 : dlState.size;   // a compressed zip's size is only a guess: no "of N"
@@ -21277,30 +21307,43 @@ async function dlStart() {
   }
   dlState.ctl = null;
   dlState.file = file;
-  const step = dlNextStep({ canShareFiles: dlCanShareFile(navigator, file) });
-  if (step === 'share') {
-    dlSay('Opening the share sheet…');
-    dlShareFiles(navigator, file).then(() => dlClose(), dlOnShareError);
-  } else {
-    try { dlSaveViaLink(file); dlState.busy = false; dlGoPaint(); dlSay('Saved. Look in your downloads.', 'ok'); }
-    catch { dlState.busy = false; dlGoPaint(); dlSay(DL_FAILED, 'err'); }
-  }
+  dlDeliver(action, file, false);
 }
-function dlOnShareError(e) {
-  const step = dlNextStep({ canShareFiles: true, errorName: e && e.name });
+function dlDeliver(action, file, freshTap) {
+  const step = dlNextStep({ action, apple: dlIsApple(navigator), canShareFiles: dlCanShareFile(navigator, file) });
+  dlState.tap = '';
+  if (step === 'share') {
+    const p = dlShareFiles(navigator, file);
+    dlState.busy = true; dlGoPaint();
+    dlSay(action === 'save' ? `To save, ${DL_FILES_HINT}` : 'Opening the share list…');
+    // a late answer for a sheet that was closed or reopened for another file changes nothing
+    p.then(() => { if (dlState.file === file) dlClose(); }, (e) => { if (dlState.file === file) dlOnShareError(e, action, freshTap); });
+    return;
+  }
+  dlState.busy = false; dlGoPaint();
+  if (step === 'cant') dlCantShare(); else dlSaveHere(file);
+}
+function dlSaveHere(file) {
+  try { dlSaveViaLink(file); } catch { dlSay(DL_FAILED, 'err'); return; }
+  dlSay('Saved. Look in the Downloads folder.', 'ok');
+}
+function dlCantShare() {
+  const sh = $('dl-share');
+  if (sh) sh.hidden = true;
+  dlSay(DL_CANT_SHARE, 'err');
+}
+function dlOnShareError(e, action, freshTap) {
+  const step = dlShareErrorStep(e && e.name, freshTap);
   if (step === 'close') { dlClose(); return; }   // the person cancelled the share sheet
   dlState.busy = false;
-  if (step === 'tap') { dlState.tap = true; dlGoPaint(); dlSay('Ready. Tap to save.'); return; }   // the first tap went stale while preparing
+  if (step === 'tap') {   // the first tap went stale while preparing: the same button again, for the same action
+    dlState.tap = action; dlGoPaint();
+    dlSay(action === 'save' ? `Ready. Tap to save, then ${DL_FILES_HINT}` : 'Ready. Tap to share.');
+    return;
+  }
   dlGoPaint();
-  dlSay(DL_FAILED, 'err');
-}
-// The fresh tap: share is called right here, in the click handler, before anything is awaited.
-function dlTapSave() {
-  const file = dlState.file;
-  if (!file) return;
-  const p = dlShareFiles(navigator, file);
-  dlState.busy = true; dlGoPaint();
-  p.then(() => dlClose(), dlOnShareError);
+  if (step === 'cant') { if (action === 'save') dlSaveHere(dlState.file); else dlCantShare(); return; }
+  dlSay(action === 'save' ? DL_FAILED : DL_SHARE_FAILED, 'err');
 }
 // A card's Download button (phone form of lib/ui-file-card.js).
 document.addEventListener('click', (e) => {
@@ -21354,7 +21397,7 @@ function onFilesRecentClick(e) {
   if (f) openDownloadSheet({ url: f.download, name: f.name, size: f.size, mime: f.mime || '' });
 }
 // A folder as one zip. The same URL with &check=1 first: the hub refuses a too-big folder in plain words (its JSON error is
-// shown on the sheet's message line). An ok answer up to 100 MiB opens the Save / Share sheet on the zip URL (the app's own
+// shown on the sheet's message line). An ok answer up to 100 MiB opens the download sheet on the zip URL (the app's own
 // session fetches it; the page never navigates to the zip URL, which in the installed iPhone app opens an out-of-scope Safari
 // view that asks to sign in again); a larger folder shows DL_ZIP_TOO_BIG on the sheet's message line.
 async function filesZip(rel) {
