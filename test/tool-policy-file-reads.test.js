@@ -177,3 +177,17 @@ test('an answer from this computer: a file its options name, or a protected one,
     ['curl -d a http://127.0.0.1/x -o out', 'write_inside'], ['curl -d a http://127.0.0.1/x', 'write_inside'], ['curl -d a http://127.0.0.1/x -o /dev/null', 'write_inside']];
   for (const [cmd, cls] of want) for (const b of [false, true]) { const x = classify(cmd, b); assert.strictEqual(x.cls, cls, `by action ${b}: ${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`); }
 });
+
+test('curl --next forgets the --output-dir before it: the second file is judged in the working folder', () => {
+  const opts = { cwd: '/etc', roots: [WS], agentName: 'worker' };
+  for (const n of ['--next', '-:']) {
+    const cmd = `curl --output-dir ${WS} -o a http://192.0.2.1/a ${n} -o passwd http://192.0.2.1/b`;
+    for (const byAction of [false, true]) {
+      const x = tp.classifyCommand(cmd, { ...opts, byAction });
+      assert.ok(x.cls === 'admin' && x.paths.includes('/etc/passwd') && x.paths.includes(path.join(WS, 'a')), `by action ${byAction}: ${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
+    }
+    assert.ok(tp.pathsOf(cmd, opts).writes.includes('/etc/passwd'));
+  }
+  const one = `curl --output-dir ${WS} -o a http://192.0.2.1/a`;
+  for (const byAction of [false, true]) assert.strictEqual(tp.classifyCommand(one, { ...opts, byAction }).cls, 'web', one);
+});
