@@ -313,3 +313,16 @@ test('curl --url names the address like a plain one', () => {
     assert.deepStrictEqual(w, ['/etc/passwd'], `command=${JSON.stringify(cmd)} mode=pathsOf result=${JSON.stringify(w)}`);
   }
 });
+
+test('many HOME values in one command: none is forgotten', () => {
+  const many = (n, last) => `${Array.from({ length: n }, (_, i) => `HOME=/srv/h${i}`).join('; ')}; HOME=${last}; cat $HOME/agent-key`;
+  for (const n of [0, 8, 31, 40, 3000]) {
+    for (const b of [false, true]) { const x = classify(many(n, '/srv/keys'), b); assert.strictEqual(x.cls, 'admin', `by action ${b}: ${n} values -> ${JSON.stringify(x).slice(0, 200)}`); }
+  }
+});
+
+test('wget -P: an address without a file name is saved as index.html', () => {
+  const opts = { cwd: WS, roots: [WS], agentName: 'worker' };
+  assert.deepStrictEqual(tp.pathsOf('wget -P /srv/x http://192.0.2.1/a/', opts).writes, ['/srv/x/index.html']);
+  assert.deepStrictEqual(tp.pathsOf('wget -P /srv/x http://192.0.2.1/a/b.txt http://192.0.2.1/', opts).writes, ['/srv/x/b.txt', '/srv/x/index.html']);
+});
