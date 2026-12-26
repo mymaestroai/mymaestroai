@@ -89,18 +89,23 @@ test('kill with empty stdout, a rejection or a synchronous throw: still timedOut
   }
 });
 
-test('the kill script confirms only what it can know: an empty pid file (a full /tmp in the box) is not confirmed', { skip: process.platform !== 'linux' && 'needs Linux' }, async () => {
+test('the kill script confirms only what it can know: no usable pid (a full /tmp in the box) is not confirmed', { skip: process.platform !== 'linux' && 'needs Linux' }, async () => {
   const s = setup((c) => isCmd(c) ? new Promise(() => {}) : ok(), { timeoutGraceMs: 50 });
   await s.sb.exec(s.agent, 'sleep 100', { timeoutMs: 50 });
   const script = s.calls.find(isKill).args[4];
   const run = (dir) => spawnSync('bash', ['-c', script.split('/tmp/.hub-exec-').join(`${dir}/.hub-exec-`)], { encoding: 'utf8' }).stdout;
   const none = path.join(s.dir, 'none'), empty = path.join(s.dir, 'empty');
   fs.mkdirSync(none); fs.mkdirSync(empty);
-  assert.strictEqual(run(none), 'hub-kill-done\n', 'no pid file: it already ended, or the marker keeps it from starting');
+  assert.strictEqual(run(none), '', 'no pid file: nothing was signalled');
   assert.ok(fs.readdirSync(none).some(f => f.endsWith('.cancel')), 'the marker stays for a wrapper that starts late');
   fs.writeFileSync(path.join(empty, script.match(/\.hub-exec-[0-9a-f]+\.pid/)[0]), '');
   assert.strictEqual(run(empty), '', 'empty pid file: nothing was killed, so nothing is confirmed');
-  assert.strictEqual(run(path.join(s.dir, 'missing')), '', 'no marker and no pid: not confirmed');
+  for (const bad of ['1', '0', '-5', 'x', '12 34']) {
+    fs.writeFileSync(path.join(empty, script.match(/\.hub-exec-[0-9a-f]+\.pid/)[0]), bad + '\n');
+    // kill is replaced by a function that reports the call: a wrong pid must never be signalled
+    const r = spawnSync('bash', ['-c', 'kill() { echo SIGNALLED; }; ' + script.split('/tmp/.hub-exec-').join(`${empty}/.hub-exec-`)], { encoding: 'utf8' });
+    assert.strictEqual(r.stdout, '', `pid file "${bad}": no signal, not confirmed`);
+  }
   s.cleanup();
 });
 
