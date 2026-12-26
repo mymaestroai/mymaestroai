@@ -100,12 +100,15 @@ test('the kill script confirms only what it can know: no usable pid (a full /tmp
   assert.ok(fs.readdirSync(none).some(f => f.endsWith('.cancel')), 'the marker stays for a wrapper that starts late');
   fs.writeFileSync(path.join(empty, script.match(/\.hub-exec-[0-9a-f]+\.pid/)[0]), '');
   assert.strictEqual(run(empty), '', 'empty pid file: nothing was killed, so nothing is confirmed');
-  for (const bad of ['1', '0', '-5', 'x', '12 34']) {
-    fs.writeFileSync(path.join(empty, script.match(/\.hub-exec-[0-9a-f]+\.pid/)[0]), bad + '\n');
+  for (const bad of ['1\n', '0\n', '-5\n', 'x\n', '12 34\n', '123']) {   // the last one: cut off before its newline
+    fs.writeFileSync(path.join(empty, script.match(/\.hub-exec-[0-9a-f]+\.pid/)[0]), bad);
     // kill is replaced by a function that reports the call: a wrong pid must never be signalled
     const r = spawnSync('bash', ['-c', 'kill() { echo SIGNALLED; }; ' + script.split('/tmp/.hub-exec-').join(`${empty}/.hub-exec-`)], { encoding: 'utf8' });
-    assert.strictEqual(r.stdout, '', `pid file "${bad}": no signal, not confirmed`);
+    assert.strictEqual(r.stdout, '', `pid file ${JSON.stringify(bad)}: no signal, not confirmed`);
   }
+  fs.writeFileSync(path.join(empty, script.match(/\.hub-exec-[0-9a-f]+\.pid/)[0]), '123\n');
+  const good = spawnSync('bash', ['-c', 'kill() { echo "$*"; }; ' + script.split('/tmp/.hub-exec-').join(`${empty}/.hub-exec-`)], { encoding: 'utf8' });
+  assert.strictEqual(good.stdout, '-TERM -- -123\n-KILL -- -123\nhub-kill-done\n', 'a whole pid: that group only, then confirmed');
   s.cleanup();
 });
 
