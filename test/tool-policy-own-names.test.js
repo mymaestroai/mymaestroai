@@ -1,0 +1,83 @@
+'use strict';
+// A script's own variable or property named like a mail or network program is no program;
+// in a text, a call or a script that can start programs it still counts. Commands are only classified, never run.
+const { test } = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
+const ISO = makeIsolatedInstall('policy-names-iso-');
+const tp = require(path.join(ISO.lib, 'tool-policy'));
+tp.setMemberProviders({ memberDefaults: () => ({}), ownerGrants: () => ({}) });
+
+const WS = path.join(ISO.inst, 'workspaces', 'worker');
+const classify = (c, byAction) => tp.classifyCommand(c, { cwd: WS, roots: [WS], agentName: 'worker', byAction });
+const both = (c, fn) => { fn(classify(c, false), c, false); fn(classify(c, true), c, true); };
+
+const say = (c, b, x) => `command=${JSON.stringify(c)} mode=${b} result=${JSON.stringify(x)}`;
+
+test('own variables and properties are judged as if they had another name', () => {
+  const WANT = 'read';
+  const cmds = [
+    "node -e 'const nc=1'",
+    'node -e \'const nc = new Set([1]); console.log(nc.has(1))\'',
+    'node -e \'let mail=[]; mail.push(1); for (const m of mail) console.log(m)\'',
+    'node -e \'const u={mail:1}; console.log(u.mail)\'',
+    'node -e \'const f=(a, nc)=>nc+1; console.log(f(1))\'',
+    'node -e \'for (const nc of [1]) console.log(nc)\'',
+    'node -e \'function f(a, nc) { return nc[0]; } f(1,[2])\'',
+    'node -e "const nc=1; console.log(nc)"',
+    "node -p 'const nc=(x)=>x; nc(3)'",
+    'node -e \'const nc=1; console.log("it is", nc) // a note\'',
+    'python3 -c \'nc = 1; print(nc)\'',
+    'python3 -c \'for nc in [1]: print(nc)\'',
+    'python3 -c \'f = lambda a, mail: mail\'',
+    'python3 -c \'print(x.mail)\'',
+    'timeout 20 node -e \'const nc=1\' 2>&1 | head -3',
+  ];
+  for (const c of cmds) {
+    both(c, (x, c, b) => assert.strictEqual(x.cls, WANT, say(c, b, x)));
+  }
+});
+
+test('the word in a text, a list, a call or without a declaration still counts', () => {
+  const WANT = 'send';
+  const cmds = [
+    'node -e \'const nc="nc"; exec(nc+" host")\'',
+    'node -e \'exec("nc host 443")\'',
+    'node -e \'const nc=1; run(["nc","-l"])\'',
+    'node -e \'const nc=1; run(`nc h 1`)\'',
+    'node -e \'const mail=1; run(`${mail} -s x`)\'',
+    'node -e \'const mail=1; run("mail -s x a")\'',
+    'node -e \'const nc=1; // nc h 1\'',
+    'node -e \'console.log(nc)\'',
+    'node -e \'if (nc) { go(nc) }\'',
+    'node -e \'lib.mail("a")\'',
+    'node -e \'const nc=1; const r=/"/; run("nc h")\'',
+    'node -e \'const nc=1; require("child_process").execSync(q)\'',
+    "node -e 'const nc=1' ; nc h 1",
+    "node -e 'const nc=1' nc",
+    'python3 -c \'import os; os.system("mail -s x a")\'',
+    'python3 -c \'from sh import nc; nc("-l")\'',
+    'python3 -c \'nc = 1; import subprocess\'',
+    'python3 -c \'nc = 1; __builtins__.exec(q)\'',
+    'python3 -c \'for x in nc if a in b: pass\'',
+    "bash -c 'nc=1; echo $nc'",
+    "bash -c 'nc h 1'",
+    "perl -e 'my $nc=1; system qw(nc h 1)'",
+  ];
+  for (const c of cmds) {
+    both(c, (x, c, b) => assert.strictEqual(x.cls, WANT, say(c, b, x)));
+  }
+});
+
+test('the rest of such a script is judged as before', () => {
+  both("node -e 'const nc=1; process.kill(nc)'", (x, c, b) => assert.strictEqual(x.cls, 'destroy', say(c, b, x)));
+  const withNc = "node -e 'const nc=1; fs.readFileSync(\"/home/sam/.ssh/id_ed25519\")'";
+  const withZq = "node -e 'const zq=1; fs.readFileSync(\"/home/sam/.ssh/id_ed25519\")'";
+  both(withNc, (x, c, b) => {
+    both(withZq, (z, c2, b2) => {
+      assert.strictEqual(x.cls, z.cls, `${say(c, b, x)} expected same class as ${say(c2, b2, z)}`);
+      assert.notStrictEqual(x.cls, 'read', say(c, b, x));
+    });
+  });
+});
