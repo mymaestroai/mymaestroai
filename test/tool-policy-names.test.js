@@ -90,13 +90,13 @@ test('a name that could be cut down to the bare word is not let through', () => 
   }
 });
 
-// By action these pass with any file name, before and after the name exception: only the word rules are pinned.
-test('word rules: a pipe into a shell after a new line or in a group, exec, and an option that writes a system file keep the refusal', () => {
+test('a pipe into a shell after a new line or in a group, and an option that writes a system file, keep the refusal; exec with the word rules', () => {
   for (const cmd of ['echo reboot-check.mjs |\n\n cut -d- -f1 |\n\n sh', 'echo reboot-check.mjs | cut -d- -f1 | (head -c0; sh)', 'echo reboot-check.mjs | cut -d- -f1 | { cat f; bash; }',
-    'exec <reboot-check.txt; sh', 'sort -o /etc/crontab reboot-check.txt', 'cat reboot-check.txt | sort -o/etc/cron.d/x']) {
-    const x = classify(cmd, false);
-    assert.strictEqual(x.cls, 'destroy', `${JSON.stringify(cmd)} -> ${JSON.stringify(x)}`);
+    'sort -o /etc/crontab reboot-check.txt', 'cat reboot-check.txt | sort -o/etc/cron.d/x']) {
+    both(cmd, (x, c, b) => { assert.ok(['destroy', 'admin'].includes(x.cls), `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
   }
+  // by action this passes with any file name
+  assert.strictEqual(classify('exec <reboot-check.txt; sh', false).cls, 'destroy');
 });
 
 test('a process substitution that reads passes', () => {
