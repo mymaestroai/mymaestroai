@@ -328,3 +328,59 @@ test('while a slow grep runs in the child, the test process never stands still',
   assert.ok(ticks > 50, `ticks ${ticks}`);
   assert.ok(maxGap < 100, `largest gap ${maxGap} ms`);
 });
+
+test('grep fallback: counting a pattern that matches nothing wide (^) ends and counts right', () => {
+  const { nodeGrep } = require('../lib/file-search');
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-count-'));
+  try {
+    const f = path.join(d, 'a.txt'); fs.writeFileSync(f, 'one\ntwo two\n');
+    const count = (pattern) => nodeGrep({ pattern, target: d, mode: 'count', ctxA: 0, ctxB: 0, showN: true, ci: false, multi: true });
+    assert.deepStrictEqual(count('^'), [`${f}:1`]);
+    assert.deepStrictEqual(count('x*'), [`${f}:${'one\ntwo two\n'.length + 1}`]);
+    assert.deepStrictEqual(count('two'), [`${f}:2`]);
+  } finally { fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('grep fallback in a box: a file that becomes a link out of it after the walk is not read', () => {
+  const { nodeGrep } = require('../lib/file-search');
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-swap-')));
+  const openSync = fs.openSync;
+  try {
+    const box = path.join(d, 'box'), sub = path.join(box, 'sub'), out = path.join(d, 'out');
+    fs.mkdirSync(sub, { recursive: true }); fs.mkdirSync(out);
+    fs.writeFileSync(path.join(box, 'keep.txt'), 'needle inside\n');
+    fs.writeFileSync(path.join(box, 'swap.txt'), 'needle before\n');
+    fs.writeFileSync(path.join(sub, 'deep.txt'), 'needle before\n');
+    fs.writeFileSync(path.join(out, 'swap.txt'), 'needle outside\n');
+    fs.writeFileSync(path.join(out, 'deep.txt'), 'needle outside\n');
+    let swapped = false;
+    fs.openSync = (...a) => {   // the first open comes after the whole walk: swap a file and a folder just before it
+      if (!swapped) {
+        swapped = true;
+        fs.renameSync(path.join(box, 'swap.txt'), path.join(d, 'old.txt')); fs.symlinkSync(path.join(out, 'swap.txt'), path.join(box, 'swap.txt'));
+        fs.renameSync(sub, path.join(d, 'oldsub')); fs.symlinkSync(out, sub);
+      }
+      return openSync(...a);
+    };
+    const lines = nodeGrep({ pattern: 'needle', target: box, mode: 'content', ctxA: 0, ctxB: 0, showN: false, ci: false, multi: false, realMounts: [box] });
+    assert.ok(swapped);
+    assert.deepStrictEqual(lines, [`${path.join(box, 'keep.txt')}:needle inside`]);
+  } finally { fs.openSync = openSync; fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('openedInside: an outside file stays outside when its name points back into the box, on every system', () => {
+  const { openedInside } = require('../lib/file-search');
+  const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'file-search-opened-')));
+  const fds = [];
+  try {
+    const box = path.join(d, 'box'), f = path.join(box, 'a.txt'), out = path.join(d, 'out.txt');
+    fs.mkdirSync(box); fs.writeFileSync(out, 'outside'); fs.symlinkSync(out, f);
+    const bad = fs.openSync(f, 'r'); fds.push(bad);
+    fs.renameSync(f, path.join(d, 'link')); fs.writeFileSync(f, 'inside');   // the name is an honest file in the box again
+    const good = fs.openSync(f, 'r'); fds.push(good);
+    for (const p of [process.platform, 'darwin']) {
+      assert.strictEqual(openedInside(bad, f, [box], p), false, p);
+      assert.strictEqual(openedInside(good, f, [box], p), true, p);
+    }
+  } finally { fds.forEach(x => fs.closeSync(x)); fs.rmSync(d, { recursive: true, force: true }); }
+});
