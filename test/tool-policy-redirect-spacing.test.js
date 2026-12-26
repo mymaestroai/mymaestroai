@@ -179,16 +179,17 @@ test('comparisons in a function or coproc body, and /dev/null as a file to write
 });
 
 test('a glued /dev/null or standard stream before the closing bracket is no write', () => {
-  for (const cmd of ['x=$(ls>/dev/null)', 'echo $(echo a>/dev/stderr)', 'diff <(ls>/dev/null) <(ls)', 'for f in $(ls>/dev/null); do echo; done', 'n=$(ls | wc -l>/dev/null)', 'x=`ls>/dev/null`']) {
+  for (const cmd of ['x=$(ls>/dev/null)', 'echo $(echo a>/dev/stderr)', 'diff <(ls>/dev/null) <(ls)', 'for f in $(ls>/dev/null); do echo; done', 'n=$(ls | wc -l>/dev/null)', 'x=`ls>/dev/null`', "sh -c 'echo $(ls>/dev/null)'"]) {
     both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'read', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
   }
-  for (const cmd of ['x=$(ls>/dev/null)>/etc/passwd', 'x=$(ls>/dev/null; echo y>/etc/passwd)', 'cat <(ls>/dev/null)2>/etc/passwd', 'x=`ls>/dev/null`>/etc/passwd', 'x=`ls>/dev/null; echo y>/etc/passwd`']) {
+  for (const cmd of ['x=$(ls>/dev/null)>/etc/passwd', 'x=$(ls>/dev/null; echo y>/etc/passwd)', 'cat <(ls>/dev/null)2>/etc/passwd', 'x=`ls>/dev/null`>/etc/passwd', 'x=`ls>/dev/null; echo y>/etc/passwd`', "sh -c 'echo $(ls>/dev/null)>/etc/passwd'", "sh -c 'echo $(ls>/dev/null)'>/etc/passwd"]) {
     both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
   }
 });
 
 test('a command the lexer can not read for sure: the blanks go in outside quotes only', () => {
-  assert.strictEqual(spaceRedirects(`((a) ;(b)) 'x'>f ">report" "y"2>g z\u00a0>h`), `((a) ;(b)) 'x' >f ">report" "y" 2>g z\u00a0 >h`);
+  assert.strictEqual(spaceRedirects(`((a) ;(b)) 'x'>f ">report" "y"2>g z\u00a0>h`), `((a) ;(b)) 'x' >f ">report" "y"2 >g z\u00a0 >h`);
+  assert.strictEqual(spaceRedirects(`((a);(b)); printf '%s' 'part'2026>out x7>y 2>z a\\ 3>w`), `((a);(b)); printf '%s' 'part'2026 >out x7 >y 2>z a\\ 3 >w`);
   assert.ok(tp.pathsOf('((ls);(ls)); tee "/etc/>report"', { cwd: WS, roots: [WS], agentName: 'worker' }).writes.every(p => !p.includes(' >')));
 });
 
