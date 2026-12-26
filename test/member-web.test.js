@@ -152,7 +152,11 @@ test('the downloader is found by command position; options and their values are 
   // a program named by its path is also a read of that path (outside the folders for /usr/bin); the download is still flagged
   assert.strictEqual(clsOf('/usr/bin/curl https://example.com/x').web, 'example.com');
   for (const cmd of ['https example.com', 'curl -O example.com/f.tar', 'wget -d example.com', 'curl --url=example.com', 'curl --url example.com', 'curl "$U"', 'curl -sSo out.html https://example.com/x', 'http GET example.com name=value']) {
-    assert.strictEqual(clsOf(cmd).cls, 'web', cmd);
+    assert.strictEqual(P.classifyCommand(cmd, { cwd: '/tmp/kid-home', roots: ['/tmp/kid-home'], agentName: 'kidbot' }).cls, 'web', cmd);
+  }
+  // saved in a working folder outside the agent's folders it is a write there, and still web access
+  for (const cmd of ['curl -O example.com/f.tar', 'curl -sSo out.html https://example.com/x']) {
+    assert.deepStrictEqual([clsOf(cmd).cls, clsOf(cmd).web], ['write_outside', 'example.com'], cmd);
   }
   for (const cmd of ['grep -n http package.json', 'grep -rn curl README.md', 'echo wget install.sh', 'git log -S curl -- app.js',
     'curl -sSo out.html http://127.0.0.1:8790/x', 'curl -b cookies.txt http://127.0.0.1:8790/api', 'curl http://nas/share', 'curl http://printer.local/', 'curl -H "Referer: https://example.com" http://127.0.0.1:8790/x']) {
