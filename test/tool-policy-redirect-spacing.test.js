@@ -151,6 +151,32 @@ test("a pipe into a shell over a new line or in a group, and a shell reading a s
   }
 });
 
+test('two subshells written ((a);(b)) are no arithmetic: a write in them is seen', () => {
+  for (const cmd of ['((echo y>/etc/passwd);(echo))', '((:);echo y>/etc/passwd;(:))', '((echo y>/etc/passwd)&&(echo))', 'echo $((echo y>/etc/passwd);(echo))',
+    'if ((echo y>/etc/passwd);(echo)); then :; fi', "bash -c '((echo y>/etc/passwd);(echo))'", '((tee /etc/passwd);(echo))', '((ls)>/etc/passwd)']) {
+    both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'admin', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+  for (const cmd of ['(( (a>3) + (b>2) ))', '(((a>3)))', '((a>(3)))']) {
+    both(cmd, (x, c, b) => { assert.strictEqual(x.cls, 'read', `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+});
+
+test('an odd blank (no-break space) belongs to the word: glued and spaced get the same class', () => {
+  for (const cmd of ['tee /etc/passwd\u00a0>/dev/null', 'reboot\u00a0>/dev/null', 'echo x\u00a0>/etc/passwd', '/bin/cp a /etc/x\u00a0>/dev/null']) {
+    const spaced = cmd.replace('\u00a0>', '\u00a0 >');
+    for (const b of [false, true]) assert.strictEqual(classify(cmd, b).cls, classify(spaced, b).cls, `by action ${b}: ${JSON.stringify(cmd)}`);
+  }
+  const list = (c) => tp.pathsOf(c, { cwd: WS, roots: [WS], agentName: 'worker' }).writes;
+  const want = list('tee /etc/x\u00a0 >/dev/null');
+  assert.ok(want.length === 1 && list('tee /etc/x\u00a0>/dev/null').includes(want[0]), JSON.stringify(want));
+});
+
+test('comparisons in a function or coproc body, and /dev/null as a file to write, raise nothing', () => {
+  for (const cmd of ['function f { [[ a>b ]]; }', 'coproc { [[ a>b ]]; }', 'f() { [[ a>b ]]; }', 'sort -o /dev/null f', 'ls | /usr/bin/tee /dev/null', '/bin/cp a /dev/null']) {
+    both(cmd, (x, c, b) => { assert.ok(['read', 'read_outside'].includes(x.cls), `by action ${b}: ${JSON.stringify(c)} -> ${JSON.stringify(x)}`); });
+  }
+});
+
 test('spaceRedirects', () => {
   const cases = [
     ['a>b', 'a >b'],
