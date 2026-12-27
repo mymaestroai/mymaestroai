@@ -17,9 +17,9 @@ after(() => { for (const d of tmps) fs.rmSync(d, { recursive: true, force: true 
 const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 
 /** Builds a tar.gz holding { 'a/b.txt': 'text' } with the system tar. */
-function makeTgz(files) {
+function makeTgz(files, modes = {}) {
   const src = mk('voice-src-'); const out = path.join(mk('voice-out-'), 'a.tgz');
-  for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true }); fs.writeFileSync(path.join(src, rel), text); }
+  for (const [rel, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(src, rel)), { recursive: true }); fs.writeFileSync(path.join(src, rel), text); if (modes[rel]) fs.chmodSync(path.join(src, rel), modes[rel]); }
   execFileSync('tar', ['-czf', out, '-C', src, ...fs.readdirSync(src)]);   // names without ./ like the real archives
   return fs.readFileSync(out);
 }
@@ -171,7 +171,7 @@ test('a failed HTTP status or a broken archive fails cleanly', async () => {
   await assert.rejects(() => a.e.install({}), /HTTP 404/);
   assert.match(a.e.status().error, /HTTP 404/);
   // an archive that is not a tar: sha matches the manifest but extraction fails
-  const w2 = fakeWorld(); const m = w2.manifest.MODELS['whisper-tiny.en']; const junk = Buffer.from('not a tar'); w2.blobs.set(m.url, junk); m.sha256 = sha(junk);
+  const w2 = fakeWorld(); const m = w2.manifest.MODELS['whisper-tiny.en']; const junk = Buffer.from('not a tar'); w2.blobs.set(m.url, junk); m.sha256 = sha(junk); m.bytes = junk.length;
   const b = engineWith({ opts: { manifest: w2.manifest }, fetchImpl: fakeFetch(w2.blobs) });
   await assert.rejects(() => b.e.install({ sttModel: 'tiny.en' }), /extract failed/);
   assert.deepStrictEqual(fs.readdirSync(path.join(b.dir, 'downloads')), []);
@@ -271,4 +271,89 @@ test('a changed pin forces a re-install: the marker remembers the sha256 it was 
   const e2 = createVoiceEngine({ dir, fetchImpl: fakeFetch(w.blobs), manifest: { ...w.manifest, MODELS: { ...w.manifest.MODELS, 'piper-en_GB-alba-medium': { ...alba, sha256: 'f'.repeat(64) } } }, platform: 'linux', arch: 'x64' });
   assert.strictEqual(e2.status().ready, false);
   assert.strictEqual(e.status().ready, true);
+});
+
+// ── alsoGood: earlier archives of the same files, each size belonging to its own sha256 ──
+const KOKORO = 'kokoro-multi-lang-v1_0';
+const withKokoro = (w, patch) => ({ ...w.manifest, MODELS: { ...w.manifest.MODELS, [KOKORO]: { ...w.manifest.MODELS[KOKORO], alsoGood: undefined, ...patch } } });
+const kokoroFiles = (extra = {}) => {
+  const d = realManifest.MODELS[KOKORO]; const files = {};
+  for (const f of d.files) files[`${d.top}/${f}${f === 'espeak-ng-data' ? '/voices.txt' : ''}`] = 'x ' + f;
+  return { ...files, ...extra };
+};
+const marker = (dir, id) => path.join(dir, '.done', id + '.json');
+
+test('alsoGood: an install whose marker carries an alsoGood sha256 is ready, and install() fetches nothing', async () => {
+  const { e, w, dir } = engineWith();
+  await e.install({});
+  const k = w.manifest.MODELS[KOKORO];
+  const calls = [];
+  const e2 = createVoiceEngine({ dir, fetchImpl: fakeFetch(w.blobs, { calls }), manifest: withKokoro(w, { bytes: k.bytes + 9, sha256: 'f'.repeat(64), alsoGood: [{ bytes: k.bytes, sha256: k.sha256 }] }), platform: 'linux', arch: 'x64' });
+  assert.strictEqual(e2.status().ready, true);
+  await e2.install({});
+  assert.strictEqual(calls.length, 0, 'zero fetches');
+  // and a marker whose sha256 is on no pair is not done
+  const e3 = createVoiceEngine({ dir, fetchImpl: fakeFetch(w.blobs), manifest: withKokoro(w, { bytes: k.bytes + 9, sha256: 'f'.repeat(64), alsoGood: [{ bytes: k.bytes, sha256: 'e'.repeat(64) }] }), platform: 'linux', arch: 'x64' });
+  assert.strictEqual(e3.status().ready, false);
+});
+
+test('alsoGood: a download with the alsoGood size and sha256 is accepted and the marker records that sha256', async () => {
+  const w = fakeWorld(); const k = w.manifest.MODELS[KOKORO];
+  const manifest = withKokoro(w, { bytes: k.bytes + 100, sha256: 'a'.repeat(64), alsoGood: [{ bytes: k.bytes, sha256: k.sha256 }] });
+  const { e, dir } = engineWith({ fetchImpl: fakeFetch(w.blobs), opts: { manifest } });
+  await e.install({});
+  assert.strictEqual(e.status().ready, true);
+  assert.strictEqual(JSON.parse(fs.readFileSync(marker(dir, 'model_' + KOKORO), 'utf8')).sha256, k.sha256);
+  assert.ok(fs.existsSync(path.join(dir, 'models', KOKORO, 'model.onnx')));
+});
+
+test('alsoGood: a file whose sha256 is on no pair is refused, deleted and not marked done', async () => {
+  const w = fakeWorld(); const k = w.manifest.MODELS[KOKORO];
+  const manifest = withKokoro(w, { sha256: 'a'.repeat(64), alsoGood: [{ bytes: k.bytes, sha256: 'b'.repeat(64) }] });
+  const { e, dir } = engineWith({ fetchImpl: fakeFetch(w.blobs), opts: { manifest } });
+  await assert.rejects(() => e.install({}), /checksum mismatch/);
+  assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'downloads')), []);
+  assert.ok(!fs.existsSync(path.join(dir, 'models', KOKORO)));
+  assert.ok(!fs.existsSync(marker(dir, 'model_' + KOKORO)));
+});
+
+test('alsoGood: the size belongs to its hash; a right sha256 with another pair\'s or a wrong byte count is refused', async () => {
+  const w = fakeWorld(); const k = w.manifest.MODELS[KOKORO];
+  for (const wrong of [k.bytes + 5, k.bytes - 5 > 0 ? k.bytes - 5 : 1]) {
+    const manifest = withKokoro(w, { bytes: k.bytes + 5, sha256: 'a'.repeat(64), alsoGood: [{ bytes: wrong, sha256: k.sha256 }] });
+    const { e, dir } = engineWith({ fetchImpl: fakeFetch(w.blobs), opts: { manifest } });
+    await assert.rejects(() => e.install({}), /checksum mismatch|more data than expected/);
+    assert.deepStrictEqual(fs.readdirSync(path.join(dir, 'downloads')), []);
+    assert.ok(!fs.existsSync(path.join(dir, 'models', KOKORO)));
+    assert.ok(!fs.existsSync(marker(dir, 'model_' + KOKORO)));
+  }
+  // pin's size with another pair's sha256 is mixed nowhere: pin sha wrong, pin bytes right, alsoGood sha right with a wrong size
+  const manifest = withKokoro(w, { sha256: 'a'.repeat(64), alsoGood: [{ bytes: k.bytes + 1, sha256: k.sha256 }] });
+  const { e } = engineWith({ fetchImpl: fakeFetch(w.blobs), opts: { manifest } });
+  await assert.rejects(() => e.install({}), /checksum mismatch/);
+});
+
+test('extract: members beyond the wanted files (dict/*.py, another .py, lexicon-zh.txt) never reach the model folder', async () => {
+  const w = fakeWorld(); const top = realManifest.MODELS[KOKORO].top;
+  const buf = makeTgz(kokoroFiles({
+    [`${top}/dict/generate_user_dict.py`]: 'print(1)', [`${top}/tool.py`]: 'print(2)', [`${top}/lexicon-zh.txt`]: 'zh',
+  }), { [`${top}/dict/generate_user_dict.py`]: 0o755 });
+  const url = w.manifest.MODELS[KOKORO].url; w.blobs.set(url, buf);
+  const manifest = withKokoro(w, { bytes: buf.length, sha256: sha(buf), files: realManifest.MODELS[KOKORO].files });
+  const { e, dir } = engineWith({ fetchImpl: fakeFetch(w.blobs), opts: { manifest } });
+  await e.install({});
+  const target = path.join(dir, 'models', KOKORO);
+  const all = []; const walk = (d) => { for (const n of fs.readdirSync(d)) { const p = path.join(d, n); all.push(path.relative(target, p)); if (fs.statSync(p).isDirectory()) walk(p); } };
+  walk(target);
+  assert.ok(all.includes('model.onnx') && all.includes('lexicon-us-en.txt') && all.includes(path.join('espeak-ng-data', 'voices.txt')));
+  assert.ok(!all.some(p => p === 'dict' || p.startsWith('dict' + path.sep)), 'no dict/');
+  assert.ok(!all.some(p => p.endsWith('.py')), 'no .py file');
+  assert.ok(!all.includes('lexicon-zh.txt'));
+});
+
+test('manifest: the kokoro alsoGood entry is a distinct 64-hex sha256 with a size, and no extracted file is a dict or a .py', () => {
+  const k = realManifest.MODELS[KOKORO];
+  assert.ok(Array.isArray(k.alsoGood) && k.alsoGood.length >= 1);
+  for (const g of k.alsoGood) { assert.match(g.sha256, /^[a-f0-9]{64}$/); assert.notStrictEqual(g.sha256, k.sha256); assert.ok(g.bytes > 0); }
+  for (const d of Object.values(realManifest.MODELS)) for (const f of d.files || []) assert.ok(!f.startsWith('dict') && !f.endsWith('.py'), `${d.id}: ${f}`);
 });
