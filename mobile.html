@@ -246,6 +246,11 @@
     .view-switch button, .sa-switch button { flex: 1; min-height: 40px; padding: 0 12px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--text-dim); }
     .view-switch button.on, .sa-switch button.on { background: var(--accent-fill); color: var(--on-accent); }
     .sa-switch { flex: none; margin: 0 0 8px; }
+    /* "New agent" for a member with full control of their own agents (lib/ui-own-agents.js; the row is shown only for them) */
+    #own-new-row { margin: 8px 14px 0; }
+    #own-new-row[hidden] { display: none; }
+    .own-new-agent { display: block; width: 100%; min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); color: var(--accent); font-size: 15px; font-weight: 600; text-align: left; }
+    .own-new-agent::before { content: '+ '; }
     /* Teams view: indent by depth, fold button, small labels, notes */
     /* Teams list (phone), as designed in teams-list-design.md. Rows are flat: a boss (main 60px / 16px name; a shared or Other agent 48px / 14px), its
        people one step in (leader 48px / 14px, worker 36px / 13px grey), a leader's workers one more step. Page x at 390px: main icon 14-50, name 62, dot centre 366;
@@ -1621,6 +1626,9 @@ html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
 @media (max-width: 430px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
 /* The Tasks screen has its own bar and is about every agent, not the chat's agent: while it shows, the 'Talking to' pill is not drawn, so nothing sits over or above its first row (row 1 of the top bar stays) */
 html.mm-simple.on-tasks #simple-top .st-pill { display: none; }
+/* a member with full control, on an agent of their own: the model picker under the "Talking to" pill (mobile.js simpleTopPaint) */
+html.mm-simple #simple-top #simple-model-pick { order: 7; flex: 1 1 100%; width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); color: var(--text); font: inherit; font-size: 16px; }
+html.mm-simple.on-tasks #simple-top #simple-model-pick { display: none; }
 
 /* Agent list screen (only reached when there is no chat to open) */
 html.mm-simple #screen-agents .view-switch { display: none; }
@@ -1907,6 +1915,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
     <div id="chip-row"><button id="working-chip" title="Tap to show only the agents that are working"></button><button id="bg-chip" title="Tap to open the first of these agents with its background work"></button><button type="button" id="chip-tasks" aria-label="Open Tasks: what your agents are working on">Tasks &rarr;</button></div>
     <div class="view-switch" role="tablist" aria-label="Agent list view"><button type="button" data-view="all" role="tab" aria-selected="true">All Agents</button><button type="button" data-view="teams" role="tab" aria-selected="false">Teams</button></div>
+    <div id="own-new-row" hidden><button type="button" id="own-new-agent" class="own-new-agent">New agent</button></div>
     <div class="scroll" id="agents-list"></div>
   </section>
 
@@ -2062,6 +2071,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div id="menu-credit" hidden></div>
     <div id="menu-2fa-note" hidden>Two-factor is required for admins: set it up under Security</div>
     <button id="menu-simple">Switch to Simple</button>
+    <button id="menu-new-agent" hidden>&#x2795; New agent</button>
     <button id="menu-files">&#x1F4C1; Files</button>
     <button id="menu-reload">&#x21BB; Reload app</button>
     <button id="menu-profile">&#x1F464; Profile</button>
@@ -2172,6 +2182,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-card-header.js"></script>
   <script src="/ui-recommend.js"></script>
   <script src="/ui-confirm.js"></script>
+  <script src="/ui-own-agents.js"></script>
   <script src="/ui-refusals.js"></script>
   <script src="/ui-step-up-card.js"></script>
   <script src="/ui-agent-card.js"></script>

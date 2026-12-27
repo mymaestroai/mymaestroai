@@ -36,6 +36,7 @@ function sandbox({ on = { 'ask-lead-for-workers': true }, virtual = [], agents =
       throw new Error('unexpected ' + p);
     },
     temporalWorkers: { isVirtual: (n) => virtual.includes(n) },
+    ownPersonAskText: () => null,   // a person with their own lead agent hears something else (test/personal-lead-wiring)
     isIsolatedTurn: () => false,   // isolated agents (lib/isolation) get no text at all; none of these test agents is kept to itself
     getAgents: async () => agents,
     adminIdSet: () => new Set(['u-admin']),
@@ -103,7 +104,8 @@ test('independent of the team guidance: either one on without the other', async 
 
 test('the line is appended at the gateway, SDK and Codex sites, after the team guidance', () => {
   // isolated agents (lib/isolation) add: an early `if (isIsolatedTurn(agentName)) return '';` before the try
-  assert.strictEqual((SDK.match(/\(await teamGuidanceTextFor\(agentName\)\) \+ \(await askLeadTextFor\(agentName\)\)/g) || []).length, 3);
+  // updated on purpose (personal lead): personalLeadTextFor(agentName) sits between the two, in the same three places
+  assert.strictEqual((SDK.match(/\(await teamGuidanceTextFor\(agentName\)\) \+ personalLeadTextFor\(agentName\) \+ \(await askLeadTextFor\(agentName\)\)/g) || []).length, 3);
   assert.strictEqual((SDK.match(/await askLeadTextFor\(agentName\)/g) || []).length, 3);
   assert.match(grab('async function askLeadTextFor('), /^async function askLeadTextFor\(agentName\) \{\n\s+if \(isIsolatedTurn\(agentName\)\) return '';[^\n]*\n\s+try \{\n\s+if \(!require\('\.\/behaviour-changes'\)\.isOn\('ask-lead-for-workers'\)\) return '';\n\s+if \(temporalWorkers\.isVirtual\(agentName\)\) return '';/);
 });

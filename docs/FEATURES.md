@@ -53,6 +53,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Welcome and help](#welcome-and-help)
 - [Try a model](#try-a-model)
 - [A mailbox for an agent](#a-mailbox-for-an-agent)
+- [Full control of their own agents](#full-control-of-their-own-agents)
 
 ## Ask your Maestro what it can do
 
@@ -728,3 +729,16 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Settings:** OPT-1115, OPT-1116, OPT-1117, OPT-1118, OPT-1119
 - **Tools:** mail_draft, mail_read, mail_search, mail_send
 - **Added:** 2026-12-05
+
+## Full control of their own agents
+
+*Let a member make, change and delete their own agents, and pick the models for them.*
+
+- **What it does:** On the Users page, each member has a button 'Full control of their own agents'. Switched on, that person can create, change and delete their own agents and choose the models. They never reach your agents, other people, or your Maestro's settings. You decide which models they may use: everything your plan and this computer include, or only the ones you tick. Models that cost money for each use are all off until you tick them, and then you must set a monthly limit in dollars. The page shows what they have spent this month. Before it saves, it tells you about any of their agents that could not run on their present model. Switching it off keeps their agents and settings and takes the extra controls away at once.
+- **When it helps:** When someone in the household wants to build their own helpers without asking you each time, and you trust them with it.
+- **Cost or risk:** None by itself. Models that cost money for each use are charged to you, up to the monthly limit you set.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Open Users, find the person, and choose 'Full control of their own agents'.
+- **On its screen:** OPT-1127, OPT-1128, OPT-1129, OPT-1130
+- **Added:** 2026-12-26

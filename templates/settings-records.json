@@ -32131,6 +32131,143 @@
     }
    ],
    "facts": "settings.backup.skipRebuildable, on unless exactly false; saved with the schedule through POST /api/backups/schedule behind the same step-up check; the backup's index record and a restore's prepare report carry skippedFolders."
+  },
+  {
+   "id": "OPT-1127",
+   "kind": "setting",
+   "name": "Full control of their own agents",
+   "labels": [
+    "Full control of their own agents"
+   ],
+   "what": "Lets one member create, change and delete their own agents and choose the models for them. They never reach your agents, other people, or your Maestro's settings.",
+   "when": "Switch it on for a person you trust to run their own helpers, for example someone in the household who wants their own agents without asking you each time.",
+   "risk": "Their agents use your computer and your plan. Models that cost money are off unless you tick them and set a monthly limit. Switching it off keeps their agents and settings and removes the extra controls at once.",
+   "def": "Off. We recommend leaving it off until a person asks for it.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "full control",
+    "own agents",
+    "member agents",
+    "create agents",
+    "let them make agents",
+    "household",
+    "member permissions"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents",
+   "storedAs": "own-agents control for the member (on)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-on"
+    }
+   ],
+   "facts": "Users page, member rows only, button 'Full control of their own agents'; GET and PUT /api/users/<id>/control with on; a dryRun first lists agents that could not run on their present model."
+  },
+  {
+   "id": "OPT-1128",
+   "kind": "setting",
+   "name": "Models they may use",
+   "labels": [
+    "All models included in your plan and on this computer",
+    "Only the ones I choose"
+   ],
+   "what": "Which models a member with full control may pick for their own agents: every model your plan and this computer include, or only the ones you tick.",
+   "when": "Choose only the ones you tick if you want to keep them to a few models. Leave it on all models if you have no reason to hold them back.",
+   "risk": "A model left out stops any of their agents that run on it now; the page tells you which ones before it saves.",
+   "def": "All models included in your plan and on this computer. We recommend keeping it.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "models they may use",
+    "allowed models",
+    "member models",
+    "only these models",
+    "plan models",
+    "local models"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents",
+   "storedAs": "own-agents control for the member (models)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-models-t"
+    }
+   ],
+   "facts": "PUT /api/users/<id>/control models: null for all, or a list of model ids whose pay is plan or local."
+  },
+  {
+   "id": "OPT-1129",
+   "kind": "setting",
+   "name": "Models that cost money for each use",
+   "labels": [
+    "Models that cost money for each use"
+   ],
+   "what": "The models that charge your account for each use. A member with full control can use one only if you tick it here. A model whose price is not known is shown but cannot be ticked.",
+   "when": "Tick one only if you want that person to use it, and you are happy to pay for it.",
+   "risk": "Each use costs real money, up to the monthly limit you set. Without a limit this is refused.",
+   "def": "None ticked. We recommend leaving it that way unless someone needs one.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "paid models",
+    "cost money",
+    "pay per use",
+    "api models",
+    "price",
+    "spend"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents > Models that cost money for each use",
+   "storedAs": "own-agents control for the member (paid)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-paid-t"
+    }
+   ],
+   "facts": "PUT /api/users/<id>/control paid: list of model ids whose pay is paid and priced is not false; the page refuses a save with one ticked and no monthly limit."
+  },
+  {
+   "id": "OPT-1130",
+   "kind": "setting",
+   "name": "Monthly limit in dollars",
+   "labels": [
+    "Monthly limit in dollars"
+   ],
+   "what": "The most a member with full control may spend each month on models that cost money. The page shows what they have spent so far this month.",
+   "when": "Set it whenever you tick a model that costs money. Leave it empty if you tick none.",
+   "risk": "When the limit is reached their agents cannot use those models until next month. Models that cost money cannot be ticked without a limit.",
+   "def": "Empty, which means no limit. We recommend a limit whenever a model that costs money is ticked.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "monthly limit",
+    "budget",
+    "spending cap",
+    "dollars",
+    "spent this month"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents",
+   "storedAs": "own-agents control for the member (monthlyUsd)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-limit"
+    }
+   ],
+   "facts": "PUT /api/users/<id>/control monthlyUsd: a number of dollars, or null for none; GET returns spentUsd for the month."
   }
  ]
 }

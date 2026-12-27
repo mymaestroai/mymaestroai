@@ -116,7 +116,7 @@ test('default assistant: SOUL names the member, explains rename_me, request_agen
   const soul = teams.assistantSoul({ id: 'u_k', login: 'sam@example.com', name: 'Sam' });
   for (const s of ["Sam's personal assistant", 'rename_me', 'request_agent', 'spawn_workers', 'cannot send email']) assert.ok(soul.includes(s), s);
   const sdk = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
-  assert.ok(sdk.includes("sdk.tool('request_agent', REQUEST_AGENT_DESC,") && sdk.includes("name: 'request_agent',"), 'tool on both paths');
+  assert.ok(sdk.includes("sdk.tool('request_agent', requestAgentDescFor(agentName),") && sdk.includes("name: 'request_agent',"), 'tool on both paths');   // updated on purpose: the description is requestAgentDescFor (a personal lead's differs)
   assert.ok(sdk.includes("sdk.tool('rename_me', RENAME_ME_DESC,") && sdk.includes("name: 'rename_me',"));
   // isolated agents (lib/isolation) add: an agent kept to itself gets no SDK sub-agent tool either
   assert.ok(sdk.includes("workerPolicy.disallowedToolsFor(memberOwned || isIsolatedTurn(agentName) ? 'off' : workerMode)"), 'member agents get no SDK sub-agent tool');

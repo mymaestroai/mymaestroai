@@ -316,7 +316,7 @@
       return `<tr class="${u.disabled ? 'disabled' : ''}" data-id="${esc(u.id)}">
         <td>${esc(u.name)}${self ? ' <span class="dim">(you)</span>' : ''}</td>
         <td class="mono">${esc(u.login)}</td>
-        <td><span class="pill ${u.role === 'admin' ? 'admin' : ''}">${esc(u.role)}</span></td>
+        <td><span class="pill ${u.role === 'admin' ? 'admin' : ''}">${esc(u.role)}</span>${u.role === 'member' && u.fullControl ? ' <span class="dim fc-tag" style="font-size:11px;display:block;white-space:nowrap;margin-top:2px;">Full control</span>' : ''}</td>
         <td><span class="pill ${u.totpEnabled ? 'on' : 'off'}">${u.totpEnabled ? 'on' : 'off'}</span></td>
         <td><span class="pill ${u.disabled ? 'bad' : 'on'}">${u.disabled ? 'disabled' : 'active'}</span></td>
         <td class="opt dim">${when(u.lastLoginAt)}</td>
@@ -328,7 +328,7 @@
           <button data-act="password">Set password</button>
           <button data-act="totp" ${self ? 'disabled title="Use Security in your account menu"' : (u.totpEnabled ? '' : 'disabled title="2FA is not enabled"')}>Reset 2FA</button>
           <button data-act="team">Create team</button>
-          ${u.role === 'member' ? '<button data-act="grants" title="What this member\'s agents may do beyond their own folders">Agent permissions</button>' : ''}
+          ${u.role === 'member' ? '<button data-act="grants" title="What this member\'s agents may do beyond their own folders">Agent permissions</button><button data-act="control" title="Let this member create, change and delete their own agents">Full control</button>' : ''}
           <button data-act="delete" class="danger" ${self ? 'disabled title="You cannot delete yourself"' : ''}>Delete</button>
         </div></td>
       </tr>`;
@@ -338,6 +338,78 @@
   // One inline panel at a time under the table (edit / password / team / delete confirmations).
   function openPanel(html) { const p = $('users-panel'); p.innerHTML = `<div class="inline-form">${html}</div>`; const f = p.querySelector('input,select'); if (f) f.focus(); return p; }
   function closePanel() { if (typeof PasswordEye !== 'undefined') PasswordEye.hideAll($('users-panel')); $('users-panel').innerHTML = ''; }
+
+  // Full control of their own agents (GET/PUT /api/users/<id>/control). The member id is fixed before any await; all server text is escaped.
+  function controlPanel(p, id, u, d) {
+    const c = d.control || null; const models = Array.isArray(d.models) ? d.models : [];
+    const free = models.filter(m => m.pay === 'plan' || m.pay === 'local'), paidList = models.filter(m => m.pay === 'paid');
+    const pickedModels = c && Array.isArray(c.models) ? c.models : null; const pickedPaid = c && Array.isArray(c.paid) ? c.paid : [];
+    const on = !!(c && c.on);
+    const box = (attr, m, ticked, off) => `<label class="fc-m" style="display:block;margin:3px 0;"><input type="checkbox" ${attr}="${esc(m.id)}"${ticked ? ' checked' : ''}${off ? ' disabled' : ''}> ${esc(m.name || m.id)}${m.billing ? ` <span class="dim">(${esc(m.billing)})</span>` : ''}${off ? ' <span class="dim">price not known, so a limit cannot be kept</span>' : ''}</label>`;
+    const filter = (id2, n) => n > 8 ? `<input type="text" id="${id2}" placeholder="Filter the list" autocomplete="off" style="margin-bottom:6px;width:100%;box-sizing:border-box;">` : '';
+    const lim = c && typeof c.monthlyUsd === 'number' ? c.monthlyUsd : '';
+    p.innerHTML = `<div class="inline-form"><div class="row"><b>${esc(u.name)}: own agents</b></div>
+      <div class="row"><label><input type="checkbox" id="p-fc-on"${on ? ' checked' : ''}> Full control of their own agents</label></div>
+      <div class="hint">They can create, change and delete their own agents and choose the models. They never reach your agents, other people, or your Maestro's settings. Switched off, their agents and settings stay and the extra controls go at once.</div>
+      <div id="p-fc-more"${on ? '' : ' hidden'}>
+        <div class="row" style="margin-top:10px;"><b id="p-fc-models-t">Models they may use</b></div>
+        <div id="p-fc-models">
+          <div class="row"><label><input type="radio" name="p-fc-mode" value="all"${pickedModels ? '' : ' checked'}> All models included in your plan and on this computer</label></div>
+          <div class="row"><label><input type="radio" name="p-fc-mode" value="some"${pickedModels ? ' checked' : ''}> Only the ones I choose</label></div>
+          <div id="p-fc-some"${pickedModels ? '' : ' hidden'} style="margin-left:22px;">${filter('p-fc-filter-some', free.length)}<div class="fc-list" style="max-height:200px;overflow:auto;">${free.map(m => box('data-fc-model', m, pickedModels && pickedModels.includes(m.id))).join('') || '<div class="dim">No models to choose from.</div>'}</div></div>
+        </div>
+        <details id="p-fc-paid"${pickedPaid.length ? ' open' : ''} style="margin-top:10px;"><summary><span id="p-fc-paid-t">Models that cost money for each use</span></summary>
+          <div class="hint">None is ticked unless you tick it. Each one counts against the monthly limit below. A picture model without a known price per picture can't be chosen.</div>
+          ${filter('p-fc-filter-paid', paidList.length)}<div class="fc-list" style="max-height:200px;overflow:auto;">${paidList.map(m => box('data-fc-paid', m, pickedPaid.includes(m.id), m.priced === false)).join('') || '<div class="dim">No models that cost money are set up on your Maestro.</div>'}</div>
+        </details>
+        <div id="p-fc-limit-box"${paidList.length ? '' : ' hidden'}><div class="row" style="margin-top:10px;"><label for="p-fc-limit">Monthly limit in dollars</label><span>$</span><input type="number" id="p-fc-limit" min="0" step="0.01" value="${esc(lim)}" placeholder="none" style="width:96px;height:36px;box-sizing:border-box;padding:6px 8px;border:1px solid var(--border);border-radius:4px;background:var(--bg-input, var(--bg));color:var(--text);"></div>
+        <div class="hint">Needed when a model that costs money is ticked. At the limit those models stop until next month.</div>
+        ${typeof d.spentUsd === 'number' ? `<div class="hint" id="p-fc-spent">Spent this month: $${esc(d.spentUsd.toFixed(2))}</div>` : ''}</div>
+        ${d.note ? `<div class="hint" id="p-fc-note">${esc(d.note)}</div>` : ''}
+      </div>
+      <div class="row" style="margin-top:8px;"><button class="primary" id="p-fc-save">Save</button><button id="p-cancel">Cancel</button></div>
+      <div class="msg" id="p-fc-msg"></div></div>`;
+    const $p = (sel) => p.querySelector(sel);
+    try { p.style.scrollMarginTop = '64px'; p.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch { /* the panel is there */ }
+    $p('#p-cancel').onclick = closePanel;
+    const sync = () => { $p('#p-fc-more').hidden = !$p('#p-fc-on').checked; $p('#p-fc-some').hidden = !p.querySelector('input[name="p-fc-mode"][value="some"]').checked; };
+    $p('#p-fc-on').onchange = sync;
+    for (const r of p.querySelectorAll('input[name="p-fc-mode"]')) r.onchange = sync;
+    for (const [fid, rows] of [['#p-fc-filter-some', '#p-fc-some .fc-m'], ['#p-fc-filter-paid', '#p-fc-paid .fc-m']]) {
+      const f = $p(fid); if (!f) continue;
+      f.oninput = () => { const q = f.value.trim().toLowerCase(); for (const l of p.querySelectorAll(rows)) l.style.display = !q || l.textContent.toLowerCase().includes(q) ? '' : 'none'; };
+    }
+    $p('#p-fc-save').onclick = async (ev) => {
+      const btn = ev.target; const msg = (t, k) => setMsg('p-fc-msg', t, k);
+      const wantOn = $p('#p-fc-on').checked;
+      const some = p.querySelector('input[name="p-fc-mode"][value="some"]').checked;
+      const ticked = (attr) => Array.from(p.querySelectorAll(`input[${attr}]:checked`)).map(x => x.getAttribute(attr));
+      const raw = $p('#p-fc-limit').value.trim();
+      const body = { on: wantOn, models: some ? ticked('data-fc-model') : null, paid: ticked('data-fc-paid'), monthlyUsd: raw === '' ? null : Number(raw) };
+      msg('');
+      if (wantOn && body.paid.length && !(body.monthlyUsd > 0)) { msg('Set a monthly limit, or untick the models that cost money.', 'error'); return; }
+      if (body.monthlyUsd !== null && !(body.monthlyUsd >= 0)) { msg('The monthly limit must be a number of dollars.', 'error'); return; }
+      btn.disabled = true;
+      try {
+        if (!wantOn && on) {
+          if (!await confirmCard('Switch off full control for ' + u.name + '? Their agents and settings stay. The extra controls go at once.', 'memberControlOff', 'no', { yes: 'Switch it off', no: 'Keep it on' })) return;
+        }
+        if (wantOn) {
+          const dry = await api(`/api/users/${encodeURIComponent(id)}/control`, { method: 'PUT', body: Object.assign({}, body, { dryRun: true }) });
+          const stopped = Array.isArray(dry.stopped) ? dry.stopped : [];
+          if (stopped.length) {
+            const list = stopped.map(s => `${s.display || s.name} (${s.model})`).join(', ');
+            if (!await confirmCard('These agents could not run on their present model: ' + list, 'memberControlStopped', 'no', { yes: 'Save anyway', no: 'Go back', details: stopped.map(s => s.why).filter(Boolean).join('\n') })) return;
+          }
+        }
+        await api(`/api/users/${encodeURIComponent(id)}/control`, { method: 'PUT', body });
+        setMsg('users-msg', 'Saved', 'ok');
+        closePanel();
+        await loadUsers(); loadAudit();
+      } catch (e) { msg(e.message, 'error'); }
+      finally { btn.disabled = false; }
+    };
+  }
 
   $('users-rows').addEventListener('click', async (e) => {
     const btn = e.target.closest('button[data-act]'); if (!btn) return;
@@ -375,6 +447,12 @@
         const out = await act(ev.target, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: { grants: { policy, consult } } }), `Saved agent permissions for ${u.name}`);
         if (out) closePanel();
       };
+    } else if (act_ === 'control') {
+      const p = openPanel(`<div class="row"><b>Full control of their own agents: ${esc(u.name)}</b></div><div class="hint">Loading…</div>`);
+      let d;
+      try { d = await api(`/api/users/${encodeURIComponent(id)}/control`); }
+      catch (e) { p.innerHTML = `<div class="inline-form"><div class="msg on error">${esc(e.message)}</div><div class="row"><button id="p-cancel">Close</button></div></div>`; p.querySelector('#p-cancel').onclick = closePanel; return; }
+      controlPanel(p, id, u, d);
     } else if (act_ === 'toggle') {
       const disabled = !u.disabled;
       await act(btn, 'users-msg', () => api(`/api/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: { disabled } }), `${u.name} ${disabled ? 'disabled: their sessions end and they cannot sign in' : 'enabled'}`);

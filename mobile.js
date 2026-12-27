@@ -118,6 +118,50 @@ function canChangeAgent(agent) {
 // A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
 function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
 function ownerView() { return localStorage.getItem(OWNER_VIEW_KEY) || 'mine'; }
+// "Full control of their own agents" (lib/ui-own-agents.js): a member whose /api/me carries `control`. Absent for everybody else: then none of this
+// changes anything. ownsAgent: an agent that is THEIRS (never one that is only shared with them).
+function ownControlOn() { return !!(window.hubOwnAgents && window.hubOwnAgents.has(hubMe)); }
+function ownsAgent(agent) {
+  const rec = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
+  return !!(window.hubOwnAgents && window.hubOwnAgents.owns(hubMe, rec));
+}
+// The "New agent" sheet (full screen): on success the list is read again and the new agent's chat opens.
+function openOwnNewAgent() {
+  if (!window.hubOwnAgents) return;
+  window.hubOwnAgents.openNewAgent({
+    doc: document, win: window, phone: true, guard: dialogGuard, fetch: (u, i) => api(u, i), me: () => hubMe, agents: () => agents,
+    say: (t) => toast(t, 6000),
+    onCreated: async (made) => {
+      try { await loadAgents(); } catch { /* the event stream reads it again */ }
+      try { navigate('chat', made.name); } catch { /* the list shows it */ }
+    },
+  });
+}
+// The New agent row above the list (the normal view) follows the switch.
+function ownControlPaint() {
+  const on = ownControlOn();
+  const row = $('own-new-row'); if (row) row.hidden = !on;
+  const mi = $('menu-new-agent'); if (mi) { mi.hidden = !on; if (typeof menuGroupsSync === 'function') menuGroupsSync(); }   // the same, in the ⋮ menu
+}
+// Simple's agent list (the sheet and the wide sidebar): the last row opens the same sheet.
+function simpleOwnNewRow(list, opts) {
+  if (!ownControlOn()) return;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'sa-row sa-new'; b.setAttribute('data-own-new', '1');
+  b.innerHTML = '<span class="sa-ic" aria-hidden="true">+</span><span class="sa-txt"><b>New agent</b></span>';
+  b.addEventListener('click', () => { if (opts && typeof opts.onPick === 'function') opts.onPick(); openOwnNewAgent(); });
+  list.appendChild(b);
+}
+// The hub says this person's account changed (full control on or off): /api/me is read again; the button, the header picker and an open card follow at once.
+async function onAccountChanged() {
+  try { await loadMe(); } catch { /* offline: the page keeps what it has */ }
+  try { _modelListCache = null; } catch { /* not read yet */ }
+  try { const sp = $('simple-model-pick'); if (sp) sp.remove(); } catch { /* cosmetic */ }
+  try { if (window.hubOwnAgents) window.hubOwnAgents.accountChanged(hubMe); } catch { /* the sheet closes by itself */ }
+  try { ownControlPaint(); renderAgents(); } catch { /* the list is not drawn yet */ }
+  try { fillModelPick(); } catch { /* no chat open */ }
+  try { if (typeof simpleTopPaint === 'function') simpleTopPaint(); } catch { /* Simple is optional */ }
+  try { agentCardEmit('account_changed', {}); } catch { /* no card open */ }
+}
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1243,6 +1287,7 @@ function healthNote(h) { return h && (h.state === 'fail' || h.state === 'warn') 
 // reply. Subscription models (Claude, Codex) are not tested per request.
 async function testBeforeSwitch(model) {
   if (!String(model).includes('/') || /^(claude-sdk|codex-cli|codex)\//.test(model)) return true;
+  if (typeof ownControlOn === 'function' && ownControlOn()) return true;   // a member's models are the ones an admin allowed them; the test route is an admin's, and the hub checks the model itself
   const h = _modelHealth[model];
   if (h && h.state === 'ok') return true;   // it has answered here
   const name = modelTail(model);
@@ -1316,11 +1361,26 @@ function modelWords(a) { const m = String((a && a.model) || ''); const n = /^lin
 function modelText(a) { return AgentDot.isLinked(a) ? AgentDot.onPeer(a) : a && a.autoModel ? 'Auto' : modelWords(a); }
 // The chat header's name line: a linked agent reads '<display>, on <peer>'.
 function chatNameText(a, name) { return AgentDot.isLinked(a) ? `${a.display || name}, ${AgentDot.onPeer(a)}` : (a?.display || name); }
+// The picker of an agent a member with full control OWNS: the models of GET /api/my-models (name and how it is paid), the same picker and the same route.
+async function fillOwnModelPick(sel, wrap, a) {
+  try {
+    const m = await window.hubOwnAgents.loadModels((u, i) => api(u, i));
+    if (agentByName(current) !== a) return;   // the user moved on while the list loaded
+    const cur = String(a.model || '');
+    let html = a.autoModel ? `<optgroup label="Auto"><option value="${AUTO_PICK}">Auto</option></optgroup>` : '';   // Auto is an admin's choice: shown only when an admin set it
+    if (cur && !a.autoModel && !m.models.includes(cur)) html += `<option value="${esc(cur)}">${esc(mpLabel(cur))} (current)</option>`;
+    for (const it of m.items) html += `<option value="${esc(it.id)}">${esc(window.hubOwnAgents.modelLabel(it))}</option>`;
+    if (html && window.hubAgentCard) html += `<optgroup label="Settings"><option value="${CARD_PICK}">${esc(agentCardLastLine(a.name))}</option></optgroup>`;
+    sel.innerHTML = html; sel.value = a.autoModel ? AUTO_PICK : cur; sel.dataset.agent = a.name;
+    sel.hidden = !html; wrap && wrap.classList.toggle('pickable', !!html);
+  } catch (e) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); }
+}
 async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
   if (!sel) return;
   const a = agentByName(current);
   const nameEl = $('chat-model'); if (nameEl) { if (a && AgentDot.isLinked(a)) nameEl.title = 'Lives ' + AgentDot.onPeer(a) + '. Change it there.'; else if (a && !canChangeAgent(a)) nameEl.title = MODEL_OWNER_ONLY_TEXT; else nameEl.removeAttribute('title'); }
+  if (a && ownControlOn() && ownsAgent(a)) { await fillOwnModelPick(sel, wrap, a); return; }   // full control: the picker of an agent they own, with their models only
   if (!a || !isAdmin() || !canChangeAgent(a)) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }   // the model picker: an admin, or the agent's owner (canChangeAgent)
   try {
     const models = await mpModelList();
@@ -18538,6 +18598,8 @@ function connectEvents() {
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
   on('agent_renamed', (ev) => { agentCardEmit('agent_renamed', ev); });
   on('settings_changed', (ev) => { agentCardEmit('settings_changed', ev); });
+  // This person's account changed (an admin switched "Full control of their own agents" on or off): /api/me is read again and the pages redraw.
+  on('account_changed', () => { onAccountChanged(); });
   // A model or a search key changed: whether some agents still can't search the web (the search card) may have changed with it.
   on('agent_updated', () => { if (isAdmin()) searchSetupLoadSoon(); });
   on('settings_changed', () => { if (isAdmin()) searchSetupLoadSoon(); });
@@ -19582,6 +19644,8 @@ function wire() {
   $('tab-agents').addEventListener('click', () => { navigate('agents'); if (approvals.size && approvalsHidden) { approvalsHidden = false; paintApprovals(); } });
   $('tab-chat').addEventListener('click', () => navigate('chat'));
   $('menu-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
+  $('own-new-agent')?.addEventListener('click', openOwnNewAgent);   // "New agent": a member with full control (the row is hidden for everybody else)
+  $('menu-new-agent')?.addEventListener('click', () => { $('menu').classList.remove('open'); openOwnNewAgent(); });   // the same, in the ⋮ menu
   $('tasks-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
   $('menu-boards')?.addEventListener('click', () => navigate('boards'));   // the Boards screen (lib/ui-boards.js): admins, with team boards on
   $('boards-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
@@ -20169,6 +20233,7 @@ async function loadMe() {
       typeof menuGroupsSync === 'function' && menuGroupsSync();
       // Signed in: recorded-call pieces the hub never acknowledged (a closed app, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
       if (hubMe && hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, { credentials: 'include', ...i }), { userId: hubMe.user.id }); } catch { /* the call code is not up yet */ } }, 0);
+      try { ownControlPaint(); } catch { /* the New agent row is optional */ }   // full control: the row above the agent list
       try { if (typeof forYouLoadAccount === 'function') forYouLoadAccount(); } catch { /* the "for you" notice: this account's list only */ }
     }
   } catch {}
@@ -22481,7 +22546,36 @@ function simpleTopPaint() {
   if (typeof refusalsPaint === 'function') refusalsPaint();
   $('simple-avatar').textContent = simpleInitial(hubMe);
   simpleToggleSync();
+  simpleOwnModelPaint(a);
   simpleSidePaint();
+}
+// Simple, a member with full control: a model picker under the "Talking to" pill for an agent they OWN (their models only: GET /api/my-models). The same
+// change as the header picker (queueModelChange: POST /api/agents/<name>/model); a refusal shows the hub's own words. Nothing for anyone else.
+function simpleOwnModelPaint(a) {
+  let sel = $('simple-model-pick');
+  if (!a || !ownControlOn() || !ownsAgent(a)) { if (sel) sel.remove(); return; }
+  const top = $('simple-top'); if (!top) return;
+  if (!sel) {
+    sel = document.createElement('select'); sel.id = 'simple-model-pick'; sel.setAttribute('aria-label', "Change this agent's model");
+    sel.addEventListener('change', () => {
+      const name = sel.dataset.agent;
+      const back = () => { const n = agentByName(name); if (n && n.model) sel.value = n.model; };
+      Promise.resolve(queueModelChange(name, sel.value)).then(back, back);
+    });
+    top.appendChild(sel);
+  }
+  const key = `${a.name}|${a.model || ''}`;
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key; sel.dataset.agent = a.name;
+  window.hubOwnAgents.loadModels((u, i) => api(u, i)).then((m) => {
+    if (sel.dataset.key !== key) return;
+    sel.textContent = '';
+    const cur = String(a.model || '');
+    const add = (v, text) => { const o = document.createElement('option'); o.value = v; o.textContent = text; sel.appendChild(o); };
+    if (cur && !m.models.includes(cur)) add(cur, mpLabel(cur));
+    for (const it of m.items) add(it.id, window.hubOwnAgents.modelLabel(it));
+    sel.hidden = false; sel.value = cur;
+  }, () => { if (sel.dataset.key === key) { sel.hidden = true; sel.dataset.key = ''; } });
 }
 function simpleDialog(id) {
   let d = $(id);
@@ -22668,9 +22762,10 @@ function simpleTeamsFill(list, opts) {
 }
 function simpleAgentListFill(list, opts) {
   list.textContent = '';
-  if (!agents.length) { list.textContent = 'No agents yet.'; return; }
+  const ownRow = () => { if (typeof simpleOwnNewRow === 'function') simpleOwnNewRow(list, opts); };   // a member with full control: "New agent" as the last row
+  if (!agents.length) { list.textContent = 'No agents yet.'; ownRow(); return; }
   if (window.hubTeams) simpleSwitch(list);
-  if (window.hubTeams && teamsView() === 'teams') { simpleTeamsFill(list, opts); return; }
+  if (window.hubTeams && teamsView() === 'teams') { simpleTeamsFill(list, opts); ownRow(); return; }
   const m = simpleAgentSheetModel(agents, current, simpleMoreGet(), isBusy, bgCountOf);
   for (const a of m.primary) list.appendChild(simpleAgentRow(a, opts));
   if (m.hasMore) {
@@ -22685,6 +22780,7 @@ function simpleAgentListFill(list, opts) {
     const h = document.createElement('div'); h.className = 'sa-head'; h.textContent = grp.label; list.appendChild(h);
     for (const a of grp.items) list.appendChild(simpleAgentRow(a, opts));
   }
+  ownRow();
 }
 // After a fold the repaint replaces the control: the one with the same data-fold (agent name or section key) gets the focus back, in the sheet and in the sidebar.
 function simpleFoldFocus(key) {
