@@ -82,13 +82,13 @@ test('working check: a failure keeps ready false with the error; a success makes
   assert.strictEqual(s.error, 'voice engines did not start: worker would not start');
   assert.strictEqual(s.failReason, 'other');
   await e.install();   // nothing to download, but the earlier check failed: the check runs again
-  assert.strictEqual(calls, 1);
+  assert.strictEqual(calls, 3, 'one voice per installed voice model, none passed');
   s = e.status();
   assert.strictEqual(s.ready, false); assert.match(s.error, /^voice engines did not start: worker would not start/); assert.strictEqual(s.failReason, 'other');
   fail = false;
   await e.install();
   s = e.status();
-  assert.strictEqual(calls, 2);
+  assert.strictEqual(calls, 4, 'the first voice passes: no more are tried');
   assert.strictEqual(s.ready, true); assert.strictEqual(s.error, ''); assert.strictEqual(s.failReason, null);
 });
 

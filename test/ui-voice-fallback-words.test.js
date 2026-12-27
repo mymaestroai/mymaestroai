@@ -64,3 +64,11 @@ test('the "changed" sentence of the status line is in both files, word for word'
   assert.match(app, /if \(k === 'ready'\) \{ const fb = voiceFallbackText\(st\);/, 'the ready line adds what stands in');
   assert.match(mob, /const fb = voiceFallbackText\(st\); noteText = `Voice is on and ready\./, 'the Voice sheet ready note adds what stands in');
 });
+
+test('voiceFallbackText: a file that arrived but could not be loaded', () => {
+  const tail = 'The file arrived but could not be loaded. It is tried again once a day.';
+  for (const [name, f] of [['app.js', run(app)], ['mobile.js', run(mob)]]) {
+    assert.strictEqual(f({ ready: true, fallback: { voice: 'default', stt: false, reason: 'unusable' } }), `The usual voice is missing, so another one speaks for now. ${tail}`, name);
+    assert.strictEqual(f({ ready: true, fallback: { voice: 'other', stt: false, reason: 'unusable' } }), `Some of the voices are missing for now. ${tail}`, name);
+  }
+});

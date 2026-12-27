@@ -400,3 +400,17 @@ test('worker protocol: ping, stt, tts (Kokoro accent switch loads the other lexi
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   assert.strictEqual(wavFromFloat32(new Float32Array([1, -1]), 8000).length, 48);
 });
+
+test('a request with its own timeoutMs is ended at that time and the next request runs', async () => {
+  const sp = fakeSpawner((m, c) => { if (m.text !== 'hangs') c.reply({ id: m.id, ok: true, wavBase64: '', sampleRate: 1, ms: 1 }); });
+  const cl = createVoiceClient({ engine, spawnImpl: sp, idleMs: 0, timeoutMs: 5000 });
+  const t0 = Date.now();
+  const first = cl.tts('hangs', 'af_heart', 1, { timeoutMs: 30 });
+  const second = cl.tts('fine', 'lessac');
+  await assert.rejects(first, /timed out/);
+  assert.ok(Date.now() - t0 < 2000, 'ended at its own time, not the client\'s');
+  assert.strictEqual(sp.children[0].killed, true);
+  await second;
+  assert.strictEqual(sp.children.length, 2, 'a fresh worker for the next one');
+  cl.stop();
+});

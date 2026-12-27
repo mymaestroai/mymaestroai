@@ -126,11 +126,13 @@ test('a restart between the arrival of the missing file and its check: the check
   const mkEngine = (fetchImpl) => createVoiceEngine({ dir: t.dir, fetchImpl, manifest: t.w.manifest, platform: 'linux', arch: 'x64', sys: { cores: () => 8, freemem: () => 8 * 2 ** 30 }, check });
   mkEngine((url) => { if (url === urlOf(t.w, ALBA)) { reached(); return new Promise(() => {}); } return Promise.resolve(new Response(t.w.blobs.get(url), { status: 200 })); }).install({}).catch(() => {});
   await dead;
-  assert.strictEqual(t.state().checkAfter, true); assert.strictEqual(t.state().optionalRetry, true, 'so the next start tries again'); assert.strictEqual(checks, 1);
+  assert.deepStrictEqual(t.state().pending[`model:${KOKORO}`], { reason: 'changed', check: true }); assert.strictEqual(t.state().checkAfter, undefined);
+  assert.strictEqual(t.state().optionalRetry, true, 'so the next start tries again'); assert.strictEqual(checks, 1);
   shorter(t.w, ALBA);
   const e2 = mkEngine(async (url) => new Response(t.w.blobs.get(url), { status: 200 }));
   await e2.install({});
-  assert.strictEqual(checks, 2); assert.strictEqual(e2.status().ready, true);
+  assert.strictEqual(checks, 3, 'one check per arrived voice'); assert.strictEqual(e2.status().ready, true);
+  assert.strictEqual(t.state().pending, undefined);
   assert.strictEqual(t.state().checkAfter, undefined); assert.strictEqual(t.state().verifyPending, undefined);
 });
 
@@ -327,4 +329,175 @@ test('tts route: a missing voice is stood in for (same accent, then the default)
   shorter(t.w, KOKORO);
   await t.e.install({});
   await say({}); assert.strictEqual(r.spoken[2], 'am_michael');
+});
+
+// ── a voice that arrives (its checksum matches) but can't be loaded costs only itself ──
+const UNUSABLE = { voice: 'default', stt: false, reason: 'unusable' };
+const PIPER = ['alba', 'lessac'];
+const EVERY = ['af_heart', 'am_michael', 'bf_emma', 'bm_george', 'alba', 'lessac'];
+/** setup() with a check that throws for the voices in c.bad; c.tried = the voices asked, c.seen = the status during each try. */
+function checked({ mutate, bad = [] } = {}) {
+  const c = { bad: new Set(bad), tried: [], seen: [] };
+  let t = null;
+  c.check = async (voice) => { c.tried.push(voice); c.seen.push(t.e.status()); if (c.bad.has(voice)) throw new Error('could not load the model'); };
+  t = setup({ mutate, opts: { check: c.check } });
+  c.again = () => createVoiceEngine({ dir: t.dir, fetchImpl: async (url) => { t.calls.push(url); return new Response(t.w.blobs.get(url), { status: 200 }); }, manifest: t.w.manifest, platform: 'linux', arch: 'x64', sys: { cores: () => 8, freemem: () => 8 * 2 ** 30 }, check: c.check });
+  return { t, c };
+}
+/** Kokoro was missing and lessac speaks; now the pin matches again and `bad` voices can't be loaded. */
+async function arrival(bad) {
+  const x = checked({ mutate: (w) => bigger(w, KOKORO) });
+  await failed(x.t.e.install({}));
+  assert.strictEqual(x.t.e.status().ready, true);
+  shorter(x.t.w, KOKORO);
+  x.c.bad = new Set(bad); x.c.tried.length = 0; x.c.seen.length = 0; x.t.calls.length = 0;
+  return x;
+}
+function assertStandIn(s) {
+  assert.strictEqual(s.ready, true);
+  assert.strictEqual(s.tts.defaultVoice, 'lessac'); assert.strictEqual(s.tts.chosenVoice, 'af_heart');
+  assert.deepStrictEqual(s.voices.map(v => v.id), PIPER);
+  assert.deepStrictEqual(s.fallback, UNUSABLE);
+  assert.ok(!/did not start/.test(s.error), s.error);
+  assert.strictEqual(s.optionalRetry, true); assert.strictEqual(s.downloadBytes, 0);
+}
+const MARKED = { [`model:${KOKORO}`]: { reason: 'unusable', check: true } };
+
+test('unusable a: Kokoro arrives and cannot be loaded: lessac keeps speaking, voice stays ready', async () => {
+  const { t, c } = await arrival(['af_heart']);
+  const err = await failed(t.e.install({}));
+  assert.strictEqual(err.reason, 'unusable');
+  assert.match(err.message, /arrived but could not be loaded: could not load the model; it is tried again once a day/);
+  assert.ok(c.seen.length > 0);
+  for (const s of c.seen) { assert.strictEqual(s.ready, true); assert.deepStrictEqual(s.voices.map(v => v.id), PIPER); }
+  const s = t.e.status();
+  assertStandIn(s);
+  assert.strictEqual(s.failReason, 'unusable');
+  assert.deepStrictEqual(t.state().pending, MARKED);
+  assert.strictEqual(t.state().verifyPending, undefined);
+});
+
+test('unusable b: the next install downloads nothing and loads Kokoro again; once it loads, all voices are back', async () => {
+  const { t, c } = await arrival(['af_heart']);
+  await failed(t.e.install({}));
+  t.calls.length = 0; c.tried.length = 0; c.seen.length = 0;
+  const err = await failed(t.e.install({}));
+  assert.strictEqual(err.reason, 'unusable');
+  assert.deepStrictEqual(t.calls, []);
+  assert.deepStrictEqual(c.tried, ['af_heart', 'lessac'], 'the held one, then a stand-in to tell a bad voice from a broken engine');
+  for (const s of c.seen) assert.strictEqual(s.ready, true);
+  assertStandIn(t.e.status()); assert.deepStrictEqual(t.state().pending, MARKED);
+  c.bad.clear(); c.tried.length = 0;
+  await t.e.install({});
+  assert.deepStrictEqual(t.calls, []);
+  assert.deepStrictEqual(c.tried, ['af_heart']);
+  const s = t.e.status();
+  assert.strictEqual(s.ready, true); assert.deepStrictEqual(s.voices.map(v => v.id), EVERY); assert.strictEqual(s.fallback, null);
+  assert.strictEqual(s.optionalRetry, false); assert.strictEqual(s.error, ''); assert.strictEqual(t.state().pending, undefined);
+});
+
+test('unusable c: after a restart lessac speaks and Kokoro is still marked', async () => {
+  const { t, c } = await arrival(['af_heart']);
+  await failed(t.e.install({}));
+  const s = c.again().status();
+  assertStandIn(s);
+  assert.deepStrictEqual(t.state().pending, MARKED);
+});
+
+test('unusable d: a first install where only Kokoro cannot be loaded: ready on lessac', async () => {
+  const { t, c } = checked({ bad: ['af_heart'] });
+  const err = await failed(t.e.install({}));
+  assert.strictEqual(err.reason, 'unusable');
+  assert.deepStrictEqual(c.tried, ['af_heart', 'alba']);
+  const s = t.e.status();
+  assertStandIn(s);
+  assert.strictEqual(s.failReason, 'unusable');
+  assert.deepStrictEqual(t.state().pending, MARKED);
+});
+
+test('unusable e: no voice loads on a first install: not ready, nothing marked, ready again once one loads', async () => {
+  const { t, c } = checked({ bad: EVERY });
+  await t.e.install({});
+  let s = t.e.status();
+  assert.strictEqual(s.ready, false); assert.match(s.error, /^voice engines did not start/);
+  assert.strictEqual(t.state().pending, undefined); assert.strictEqual(t.state().verifyPending, true);
+  assert.strictEqual(c.again().status().ready, false);
+  c.bad.clear();
+  await t.e.install({});
+  s = t.e.status();
+  assert.strictEqual(s.ready, true); assert.strictEqual(s.error, ''); assert.strictEqual(s.voices.length, 6);
+});
+
+test('unusable e: a voice arrives beside a stand-in that no longer loads: not ready, nothing marked', async () => {
+  const { t, c } = await arrival(EVERY);
+  await t.e.install({});
+  assert.deepStrictEqual(c.tried, ['af_heart', 'lessac', 'alba']);
+  let s = t.e.status();
+  assert.strictEqual(s.ready, false); assert.match(s.error, /^voice engines did not start/);
+  const held = { [`model:${KOKORO}`]: { reason: 'changed', check: true } };
+  assert.deepStrictEqual(t.state().pending, held); assert.strictEqual(t.state().verifyPending, true);
+  const e2 = c.again();
+  assert.strictEqual(e2.status().ready, false);
+  c.bad = new Set(['af_heart']); c.tried.length = 0;
+  const err = await failed(e2.install({}));
+  assert.strictEqual(err.reason, 'unusable');
+  assert.deepStrictEqual(c.tried, ['lessac', 'af_heart']);
+  s = e2.status();
+  assertStandIn(s); assert.deepStrictEqual(t.state().pending, MARKED); assert.strictEqual(t.state().verifyPending, undefined);
+});
+
+test('unusable f: alba arrives and cannot be loaded: fallback voice "other", af_heart keeps speaking', async () => {
+  const { t, c } = checked({ mutate: (w) => bigger(w, ALBA) });
+  await failed(t.e.install({}));
+  shorter(t.w, ALBA); c.bad.add('alba');
+  assert.strictEqual((await failed(t.e.install({}))).reason, 'unusable');
+  const s = t.e.status();
+  assert.strictEqual(s.ready, true); assert.strictEqual(s.tts.defaultVoice, 'af_heart');
+  assert.deepStrictEqual(s.fallback, { voice: 'other', stt: false, reason: 'unusable' });
+  assert.ok(!s.voices.some(v => v.id === 'alba'));
+});
+
+test('unusable g: retry: a voice that cannot be loaded is tried once a day and the back-off counter stays', () => {
+  routes.resetEnsureForTests();
+  const st = { failReason: 'network', platformSupported: false };
+  const r = retryCtx(st);
+  routes.scheduleRetry(r.ctx); r.timers[0].fn();
+  st.failReason = 'unusable';
+  assert.strictEqual(routes.scheduleRetry(r.ctx), true); assert.strictEqual(r.timers[1].ms, 24 * 3600 * 1000);
+  assert.strictEqual(r.logs[r.logs.length - 1], '[voice] a voice file could not be loaded: will try it again in 24 hours');
+  r.timers[1].fn();
+  st.failReason = 'network';
+  routes.scheduleRetry(r.ctx); assert.strictEqual(r.timers[2].ms, routes.BACKOFF_MS[1]);
+  routes.resetEnsureForTests();
+});
+
+test('a check that gets no turn beside a working voice (queue full, or a wait behind someone speaking) decides nothing: the voice stays set aside, not marked', async () => {
+  let mode = '';
+  const check = async (voice) => {
+    if (!mode || !/^af_/.test(voice)) return undefined;
+    if (mode === 'busy') throw Object.assign(new Error('voice engine is busy'), { code: 'voice_busy' });
+    return new Promise(() => {});
+  };
+  const t = setup({ mutate: (w) => bigger(w, KOKORO), opts: { check, checkTimeoutMs: 40 } });
+  await failed(t.e.install({}));
+  shorter(t.w, KOKORO);
+  for (mode of ['busy', 'waits']) {
+    await t.e.install({});
+    const s = t.e.status();
+    assert.strictEqual(s.ready, true, mode); assert.strictEqual(s.tts.defaultVoice, 'lessac', mode); assert.strictEqual(s.optionalRetry, true, mode); assert.ok(!s.error, mode);
+    assert.notStrictEqual(t.state().pending[`model:${KOKORO}`].reason, 'unusable', mode);
+  }
+  mode = '';
+  await t.e.install({});
+  assert.strictEqual(t.e.status().fallback, null); assert.strictEqual(t.e.status().tts.defaultVoice, 'af_heart');
+});
+
+test('a voice without a turn for its check is tried again by the ordinary back-off, in minutes', async () => {
+  routes.resetEnsureForTests();
+  const delays = []; let started = false;
+  const engine = { status: () => ({ ready: true, optionalRetry: true, error: '', failReason: null, platformSupported: true, installing: false }), install: async () => { started = true; } };
+  routes.ensureEngines({ engine, getSetting: () => ({ enabled: true }), force: true, setTimer: (fn, ms) => { delays.push(ms); return 1; }, clearTimer: () => {} });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(started, true); assert.deepStrictEqual(delays, [routes.BACKOFF_MS[0]]);
+  routes.resetEnsureForTests();
 });

@@ -24063,7 +24063,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (f.voice === 'default') parts.push('The usual voice is missing, so another one speaks for now.');
       else if (f.voice) parts.push('Some of the voices are missing for now.');
       if (f.stt) parts.push('Speech is recognised by the smaller, less accurate model for now.');
-      parts.push(f.reason === 'changed' ? 'A file changed at its publisher, and an update of My Maestro is needed to get it.' : 'A download did not work. It tries again by itself.');
+      parts.push(f.reason === 'unusable' ? 'The file arrived but could not be loaded. It is tried again once a day.' : f.reason === 'changed' ? 'A file changed at its publisher, and an update of My Maestro is needed to get it.' : 'A download did not work. It tries again by itself.');
       return parts.join(' ');
     }
     // The one status line of Settings, Voice (both pages use these words).
