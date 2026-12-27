@@ -6,6 +6,12 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.13.2] - 2026-12-26
+
+A small fix release: voice can be installed again.
+
+- **Voice installs again on a new computer.** The publisher of the standard voice replaced its file, so your Maestro refused it and voice never got ready. The new file was checked against the old one: the voice in it is exactly the same. Your Maestro now accepts it, and a computer that already has voice downloads nothing again.
+
 ## [5.13.1] - 2026-12-22
 
 A small fix release: your Maestro no longer fills its log with calendar errors or starts background programs it doesn't need.
@@ -1715,7 +1721,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.1...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.2...dev
+[5.13.2]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.2
 [5.13.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.1
 [5.13.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.0
 [5.12.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.1
