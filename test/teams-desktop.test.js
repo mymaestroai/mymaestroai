@@ -102,7 +102,7 @@ function world({ stored, storageThrows, simple, member } = {}) {
     chatViewActivityWord: (a) => a || '',
     agentDoingNow: (n) => ({ words: 'working', detail: '' }), busyRun: {},   // agentLiveState (shared with All Agents) reads these
     AgentDot: require('../lib/ui-agent-dot.js'),   // the background-work ring (the "Working on" change), as in All Agents
-    startSoloChat: (n, m) => started.push([n, m]),
+    startSoloChat: (n, m) => started.push([n, m]), modelTail: (m) => String(m || '').split('/').pop(),
     fetch: async () => ({ ok: false }),
     openAgentSettings: (n) => opened.push(n), alerts: [], alert: (m) => ctx.alerts.push(m), window: null,
     selectedGroupAgents: [], selectedSummarizer: null,
@@ -602,7 +602,7 @@ test('a row has no ⋯ button and its name opens the card from the keyboard: rol
   assert.match(src, /document\.addEventListener\('keydown'[\s\S]*?\.name-text\[data-card-agent\][\s\S]*?openAgentCard\(t\.dataset\.cardAgent\)[\s\S]*?\}, true\)/);
   const listeners = [];
   const opened = [];
-  const sandbox = { document: { addEventListener: (t, f, c) => listeners.push([t, f, c]) }, openAgentCard: (n) => opened.push(n), hubEsc: (s) => String(s), capName: (s) => s };
+  const sandbox = { document: { addEventListener: (t, f, c) => listeners.push([t, f, c]) }, openAgentCard: (n) => opened.push(n), hubEsc: (s) => String(s), modelTail: (m) => String(m || '').split('/').pop(), capName: (s) => s };
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox);
   assert.strictEqual(listeners.length, 1);

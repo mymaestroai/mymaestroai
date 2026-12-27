@@ -4965,6 +4965,11 @@ server.listen(PORT, HOST, () => {
     if (bm.quiet && bm.quiet.length) console.log(`[behaviour] ${bm.quiet.length} quiet change(s) turned on by themselves, with a notice on the card: ${bm.quiet.join(', ')}`);
     if (bm.added && bm.added.length) console.log(`[behaviour] ${bm.added.length} change(s) waiting for the owner's decision: ${bm.added.join(', ')}`);
   } catch (e) { console.warn('[behaviour] could not check the behaviour changes:', e.message); }
+  // The lead agent's icon and description (lib/lead-look): an install from before them gets both once, where they are empty.
+  try {
+    const ll = require('./lib/settings-journal').withActor({ kind: 'hub', why: 'start-up' }, () => require('./lib/agents').fillLeadLook());
+    if (ll.changed > 0) console.log('[agents] gave the lead agent its icon and description (they were empty)');
+  } catch (e) { console.warn('[agents] could not fill the lead agent look:', e.message); }
   console.log(`\n  My Maestro AI v${require('./package.json').version} (multi-provider)`);
   console.log(`  Server:   http://${URL_HOST}:${PORT}  (${BIND.exposed ? 'NETWORK-EXPOSED' : 'localhost only'})`);
   if (BIND.warning) console.warn(`  WARNING:  ${BIND.warning}`);

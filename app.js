@@ -36,6 +36,7 @@
     // ── Multi-user: who am I, owner view, member gating, account menu ──
     window.hubMe = null;
     const hubEsc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function modelTail(model) { const m = String(model || ''); if (m === 'claude-sdk/default') return 'Claude (default)'; const t = m.split('/').pop(); return t === 'default' ? 'Default model' : t; }   // a model id's tail for people: the plain words for the default models, else the tail
     const OWNER_VIEW_KEY = 'hub-owner-view';
     function ownerView() { return localStorage.getItem(OWNER_VIEW_KEY) || 'mine'; }
     // Admin-only things are drawn for an admin only. When /api/me failed (window.hubMe missing) the page does not know who this is, so it is NOT an
@@ -6608,7 +6609,7 @@ document.addEventListener('click', csHealthButtonClick);
         const rec = document.getElementById('st-cl-recent');
         if (rec) {
           const rows = (d.recent || []).slice(0, 30);
-          const short = (m) => String(m || '').split('/').pop() || '-';
+          const short = (m) => modelTail(m || '') || '-';
           const pad = (v, n) => String(v == null ? '' : v).padEnd(n).slice(0, n);
           rec.textContent = rows.length ? ['time     agent        verdict    keyword    would pick        ran               via', ...rows.map(r => {
             const t = new Date(r.ts).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -8494,7 +8495,7 @@ document.addEventListener('click', csHealthButtonClick);
         if (!r.ok || !d.success) { sel.value = prev; alert(`Could not change the model: ${hubWhyRefused(d, r.status)}`); return; }
         sel.dataset.model = model;
         const a = (AGENTS || []).find(x => x.name === agent); if (a) a.model = model;
-        hubToast(`${agentDisplayName(agent)} now runs on ${model.split('/').pop()} from its next turn`);
+        hubToast(`${agentDisplayName(agent)} now runs on ${modelTail(model)} from its next turn`);
         setTimeout(loadPlanBox, 400);
       } catch (e) { sel.value = prev; alert(`Could not change the model: ${e.message}`); }
       finally { release(); }
@@ -10528,12 +10529,13 @@ document.addEventListener('click', csHealthButtonClick);
       } catch { /* cosmetic */ }
     }
     function agentButton(agent) {
-      const shortModel = agent.autoModel ? 'Auto' : (/^linked\//.test(agent.model || '') && agent.modelName) ? String(agent.modelName) : agent.model.split('/').pop().substring(0, 24);   // a model shared by a linked computer reads as the server names it ('Sonnet 5.5 on Peer's Maestro'), like the picker
+      const shortModel = agent.autoModel ? 'Auto' : (/^linked\//.test(agent.model || '') && agent.modelName) ? String(agent.modelName) : modelTail(agent.model).substring(0, 24);   // a model shared by a linked computer reads as the server names it ('Sonnet 5.5 on Peer's Maestro'), like the picker
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
       // never become markup, whatever the server accepted or an older agents.json holds.
       const displayName = hubEsc(agent.display || capName(agent.name));
       const linkedRow = typeof AgentDot !== 'undefined' && AgentDot.isLinked(agent);
-      const subtitle = hubEsc(agent.specialty || shortModel);
+      const plainDefault = !agent.autoModel && /\/default$/.test(agent.model || '');   // the provider's default model: its name says little, so the description stands in the line (the phone's words) and the model moves to the hover text
+      const subtitle = hubEsc(agent.specialty || (plainDefault && agent.blurb) || shortModel);
       const subtitleShown = linkedRow ? hubEsc(AgentDot.onPeerLevel(agent)) : subtitle;   // a linked agent: 'on <peer>' stands where the model would be
       const safeName = hubEsc(agent.name);
       const safeModel = hubEsc(agent.model || '');
@@ -10558,7 +10560,7 @@ document.addEventListener('click', csHealthButtonClick);
           ? `<span class="cyber-tag billing-api" title="This agent runs on a provider API key: billed per token to your API credits, not to a subscription">API $</span>`
           : '');
 
-      const tip = hubEsc(agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
+      const tip = hubEsc(agent.blurb ? agent.blurb + (plainDefault ? ` · ${shortModel}` : '') : `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
       const tipShown = linkedRow ? hubEsc(AgentDot.linkedTip(agent.blurb, agent)) : tip;
       const buildLine = buildLineHtml(agent);   // a main with no team: 'Solo · Build team' takes the model line's place, so every row has one height
       return `<button class="agent-btn ${hubEsc(agent.type || '')}"
@@ -11753,7 +11755,7 @@ document.addEventListener('click', csHealthButtonClick);
           const text = span.querySelector('.agent-name-text');
           const sel = span.querySelector('.model-pick');
           if (text) text.textContent = chat.display || capName(chat.agent);
-          else span.textContent = `${chat.display || capName(chat.agent)} (${chat.autoModel ? 'Auto' : String(chat.model || '').split('/').pop()})`;
+          else span.textContent = `${chat.display || capName(chat.agent)} (${chat.autoModel ? 'Auto' : modelTail(chat.model || '')})`;
           if (sel) {
             const m = String(chat.model || '');
             if (m && !chat.autoModel && ![...sel.options].some(o => o.value === m)) sel.insertAdjacentHTML('afterbegin', `<option value="${esc(m)}">${esc(billingDisplay(m, true))}</option>`);
@@ -11767,7 +11769,7 @@ document.addEventListener('click', csHealthButtonClick);
       const span = label();
       if (span && ev.model && ev.model !== chat.model && !chat._pendingAgentNote) {
         const n = document.createElement('span'); n.className = 'agent-switch-note'; n.style.cssText = 'opacity:.7;font-size:.85em;margin-left:6px';
-        n.textContent = `→ ${String(ev.model).split('/').pop()} after this turn`; span.after(n); chat._pendingAgentNote = n;
+        n.textContent = `→ ${modelTail(ev.model)} after this turn`; span.after(n); chat._pendingAgentNote = n;
       }
       if (chat._agentUpdateTimer) clearInterval(chat._agentUpdateTimer);
       chat._agentUpdateTimer = setInterval(() => {
@@ -11799,7 +11801,7 @@ document.addEventListener('click', csHealthButtonClick);
     // While Claude agents run on the API key (the plan used up, the fallback on): the current model's label says so (lib/ui-plan-fix.js keyLabel).
     function keyPickLabel(model) { try { return (typeof PlanFix !== 'undefined' && PlanFix.keyLabel(model, planLast, Date.now())) || ''; } catch { return ''; } }
     function billingDisplay(model, compact = false) {
-      const m = String(model || ''); const p = m.includes('/') ? m.split('/')[0] : ''; const name = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m;
+      const m = String(model || ''); const p = m.includes('/') ? m.split('/')[0] : ''; const tail = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m; const name = tail === 'default' ? modelTail(m) : tail;
       const full = p === 'claude-sdk' ? 'Subscription (Claude sign-in)' : (p === 'codex-cli' || p === 'codex') ? 'Subscription (ChatGPT)' : ['anthropic', 'openai', 'google', 'perplexity', 'openrouter'].includes(p) ? 'API $' : ['lmstudio', 'ollama', 'omlx', 'ninfer', 'local'].includes(p) ? `Local (${p})` : '?';
       const short = full.startsWith('Subscription') ? 'Subscription' : full.startsWith('Local') ? 'Local' : full;
       return `${name} · ${compact ? short : full}`;   // model first: the name is what the operator looks for
@@ -12083,7 +12085,7 @@ document.addEventListener('click', csHealthButtonClick);
       if (!String(model).includes('/') || /^(claude-sdk|codex-cli|codex)\//.test(model)) return true;
       const h = ((__modelListCache && __modelListCache.health) || {})[model];
       if (h && h.state === 'ok') return true;   // it has answered here
-      const name = String(model).split('/').pop();
+      const name = modelTail(model);
       hubToast(`Testing ${name} before switching…`, 90000);
       let r = null;
       const post = () => fetch('/api/models/test', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
@@ -12209,7 +12211,7 @@ document.addEventListener('click', csHealthButtonClick);
         const msg = document.getElementById('or-pick-msg'); if (msg) msg.textContent = `Testing ${id}…`;
         const passed = await testBeforeSwitch(model);
         if (slot.stale()) { closeOrPicker(); return; }   // another choice was made meanwhile: it wins
-        if (!passed) { if (btn) btn.disabled = false; if (msg) msg.textContent = `Not switched: ${chat.display || capName(chat.agent)} stays on ${String(chat.model || '').split('/').pop()}.`; return; }   // a send waiting on it is not sent (not saved)
+        if (!passed) { if (btn) btn.disabled = false; if (msg) msg.textContent = `Not switched: ${chat.display || capName(chat.agent)} stays on ${modelTail(chat.model || '')}.`; return; }   // a send waiting on it is not sent (not saved)
         if (msg) msg.textContent = `Switching to ${id}…`;
         const v = orPickView ? orPickView.view : {};
         let note = '';
@@ -15593,7 +15595,7 @@ document.addEventListener('click', csHealthButtonClick);
       source.addEventListener('agent_updated', () => { if (isHubAdmin()) searchSetupLoadSoon(); });
       source.addEventListener('settings_changed', () => { if (isHubAdmin()) searchSetupLoadSoon(); });
       // Plan limits: a family at its weekly limit runs on the substitute model; the plan refused a model outright.
-      source.addEventListener('model_fallback', e => { const ev = parse(e); if (ev) hubToast(`${ev.agent}: ${String(ev.from || '').split('/').pop()} is at ${ev.utilization != null ? Math.round(ev.utilization) + '% of its weekly limit' : 'its limit'}; running on ${String(ev.to || '').split('/').pop()} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'the window resets'}`); });
+      source.addEventListener('model_fallback', e => { const ev = parse(e); if (ev) hubToast(`${ev.agent}: ${modelTail(ev.from || '')} is at ${ev.utilization != null ? Math.round(ev.utilization) + '% of its weekly limit' : 'its limit'}; running on ${modelTail(ev.to || '')} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'the window resets'}`); });
       // Plan warnings and refusals (lib/plan-usage) are shown near the top, never as a pop-up over the input: the usage
       // badge next to each Claude agent's model, the sidebar chip, and the Settings box.
       source.addEventListener('plan_limit', e => { const ev = parse(e); if (!ev) return; refreshPlanChip(); if (document.getElementById('st-plan-section')) loadPlanBox(); });
@@ -16682,7 +16684,7 @@ document.addEventListener('click', csHealthButtonClick);
       const boxWas = box ? box.readOnly : false;
       const btnWas = btn ? btn.disabled : false;
       const target = (modelChanges[chat.agent] || {}).target;
-      const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
+      const short = target === AUTO_PICK ? 'Auto' : modelTail(target || 'the new model');
       const note = `Switching ${chat.display || chat.agent} to ${short}… your message goes as soon as the switch is saved.`;
       const cancels = modelWaitCancels[chatId] || (modelWaitCancels[chatId] = new Set());
       const waitId = ++modelWaitSeq;   // this wait's own line
@@ -16723,7 +16725,7 @@ document.addEventListener('click', csHealthButtonClick);
       if (chats[chatId] !== chat) { modelWaitLine(chatId, waitId, ''); return 'closed'; }
       if (ended) {
         const t = (modelChanges[chat.agent] || {}).target;
-        const to = t === AUTO_PICK ? 'Auto' : String(t || target || 'the new model').split('/').pop();
+        const to = t === AUTO_PICK ? 'Auto' : modelTail(t || target || 'the new model');
         result(ended === 'cancelled'
           ? `Not sent: you cancelled while ${chat.display || chat.agent} was switching to ${to}. Your message is still in the box.`
           : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`);
@@ -16738,8 +16740,8 @@ document.addEventListener('click', csHealthButtonClick);
       const wantAuto = (modelChanges[chat.agent] || {}).targetAuto;
       const saved = latest === AUTO_PICK ? !!final.autoModel : (final.model === latest && (wantAuto == null || !!final.autoModel === wantAuto));
       if (saved || latest == null) { modelWaitLine(chatId, waitId, ''); return 'go'; }
-      const cur = String(final.model || 'its current model').split('/').pop();
-      const want = latest === AUTO_PICK ? 'Auto' : String(latest).split('/').pop();
+      const cur = modelTail(final.model || 'its current model');
+      const want = latest === AUTO_PICK ? 'Auto' : modelTail(latest);
       result(final.model === latest
         ? `Not sent: Auto is still on for ${chat.display || chat.agent}; turning it off didn't go through. Send again to let Auto pick.`
         : `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`);
@@ -18838,7 +18840,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               if (oc.type === 'auto_model') {
                 try {
-                  const modelShort = oc.model.split('/').pop();
+                  const modelShort = modelTail(oc.model);
                   window.__pendingAutoModel = window.__pendingAutoModel || {};
                   window.__pendingAutoModel[chatId] = modelShort;
                   const container = document.getElementById(`messages-${chatId}`);
@@ -19110,7 +19112,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               if (oc2.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc2.type === 'auto_model') {
-                const modelShort = oc2.model.split('/').pop();
+                const modelShort = modelTail(oc2.model);
                 // Stash for context-info-box to pick up
                 window.__pendingAutoModel = window.__pendingAutoModel || {};
                 window.__pendingAutoModel[chatId] = modelShort;
@@ -28528,7 +28530,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const back = document.getElementById(`worker-back-${workerChatId}`);
       if (back) { back.textContent = `↩ ${label}`; back.title = `Switch to ${label}`; }
       const name = document.getElementById(`worker-name-${workerChatId}`);
-      if (name) name.textContent = `${chat.display} (${(chat.model || '').split('/').pop() || chat.model})`;
+      if (name) name.textContent = `${chat.display} (${modelTail(chat.model) || chat.model})`;
       const from = document.getElementById(`worker-from-${workerChatId}`);
       if (from) from.textContent = `Read-only worker view — output streams from ${label}`;
     }
@@ -29021,7 +29023,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const rec = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a.name === agent);
       return rec ? (rec.display || rec.name) : agent;
     }
-    const workerModelLabel = (m) => String(m || '').split('/').pop().replace(/^claude-/, '');
+    const workerModelLabel = (m) => modelTail(m || '').replace(/^claude-/, '');
 
     // A card that left the list: off the page (its calls never come back from a replay; the history has them).
     function retireWorkerCard(workerChatId) {
@@ -31159,7 +31161,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // Populate both dropdowns with the same sorted list
       for (const a of sorted) {
         const displayName = a.display || capName(a.name);
-        const shortModel = a.model.split('/').pop().substring(0, 20);
+        const shortModel = modelTail(a.model).substring(0, 20);
 
         const coordOpt = document.createElement('option');
         coordOpt.value = a.name;
@@ -31397,7 +31399,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // Build worker info string
       const workerInfo = chat.workers.map(w => {
         const agent = AGENTS.find(a => a.name === w);
-        const specialty = agent?.specialty || agent?.model?.split('/').pop() || '';
+        const specialty = agent?.specialty || modelTail(agent?.model) || '';
         return `- ${w}: ${specialty}`;
       }).join('\n');
       

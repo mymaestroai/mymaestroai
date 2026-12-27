@@ -1175,8 +1175,9 @@ function timeLabel(ts) {
 
 // ── Agents ───────────────────────────────────────────────────────────────────
 
+function modelTail(model) { const m = String(model || ''); if (m === 'claude-sdk/default') return 'Claude (default)'; const t = m.split('/').pop(); return t === 'default' ? 'Default model' : t; }   // a model id's tail for people: the plain words for the default models, else the tail
 function shortModel(model) {
-  return String(model || '').split('/').pop().slice(0, 28);
+  return modelTail(model || '').slice(0, 28);
 }
 
 function agentByName(name) {
@@ -1244,7 +1245,7 @@ async function testBeforeSwitch(model) {
   if (!String(model).includes('/') || /^(claude-sdk|codex-cli|codex)\//.test(model)) return true;
   const h = _modelHealth[model];
   if (h && h.state === 'ok') return true;   // it has answered here
-  const name = String(model).split('/').pop();
+  const name = modelTail(model);
   toast(`Testing ${name} before switching…`, 90000);
   let r = null;
   const post = () => api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
@@ -12474,7 +12475,7 @@ async function waitForModelChange(agent) {
   const boxWas = box ? box.readOnly : false;
   const btnWas = btn ? btn.disabled : false;
   const target = (modelChanges[agent] || {}).target;
-  const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
+  const short = target === AUTO_PICK ? 'Auto' : modelTail(target || 'the new model');
   const note = `Switching ${displayName(agent)} to ${short}… your message goes as soon as the switch is saved.`;
   let switched = false, ended = null, timer = null, final = null;
   try {
@@ -12511,7 +12512,7 @@ async function waitForModelChange(agent) {
   if (switched) return 'away';   // the caller says "Not sent: you switched chats."
   if (ended) {
     const t = (modelChanges[agent] || {}).target;
-    const to = t === AUTO_PICK ? 'Auto' : String(t || target || 'the new model').split('/').pop();
+    const to = t === AUTO_PICK ? 'Auto' : modelTail(t || target || 'the new model');
     toast(ended === 'cancelled'
       ? `Not sent: you cancelled while ${displayName(agent)} was switching to ${to}. Your message is still in the box.`
       : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`, 8000);
@@ -18533,7 +18534,7 @@ function connectEvents() {
   $('chat-name')?.addEventListener('click', (e) => { if (current && agentByName(current) && openAgentCard(current)) e.stopPropagation(); });   // the name opens the agent's card (the ⋮ menu's "Agent settings" item is gone); the status line under it still shows what the agent is doing
   $('chat-title')?.addEventListener('click', showChatStatus);   // the name or the status under it: what the agent is doing, in full
   $('chat-effort-pick')?.addEventListener('change', changeEffortFromPick);
-  on('model_fallback', (ev) => toast(`${displayName(ev.agent)}: ${String(ev.from || '').split('/').pop()} at its weekly limit; running on ${String(ev.to || '').split('/').pop()} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'it resets'}`));
+  on('model_fallback', (ev) => toast(`${displayName(ev.agent)}: ${modelTail(ev.from || '')} at its weekly limit; running on ${modelTail(ev.to || '')} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'it resets'}`));
   // Plan warnings and refusals (lib/plan-usage): no pop-up over the input; the usage in the chat header updates.
   on('plan_limit', () => refreshPlanUsage());
   on('plan_extra_usage', () => refreshPlanUsage());

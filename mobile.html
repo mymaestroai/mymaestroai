@@ -187,6 +187,13 @@
     .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(13px); }
     #agents-head.has-mode-toggle { gap: 4px; }
     #agents-head.has-mode-toggle h1 { flex-shrink: 1; min-width: 60px; }
+    /* The phone's header at 393 and 430 px: the compact sizes #chat-head uses, so the title keeps its width and the picker gives way. */
+    #agents-head.has-mode-toggle .iconbtn { min-width: 36px; }
+    #agents-head.has-mode-toggle .mode-toggle { gap: 3px; padding: 0 2px; font-size: 11px; }
+    #agents-head.has-mode-toggle .mode-toggle .mt-track { width: 26px; }
+    #agents-head.has-mode-toggle .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(9px); }
+    #agents-head.has-mode-toggle #owner-view { padding: 0 4px; }
+    @media (min-width: 381px) { #agents-head.has-mode-toggle h1 { flex-shrink: 0; } }
     #chat-head.has-mode-toggle { gap: 2px; }
     #chat-head.has-mode-toggle .iconbtn { min-width: 36px; }
     .iconbtn.spinning { animation: fspin 0.9s linear infinite; opacity: 0.7; pointer-events: none; }

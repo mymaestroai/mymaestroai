@@ -58,7 +58,7 @@ README.md CHANGELOG.md LICENSE NOTICE docs/
 
 | File or folder | What it is | Secret |
 |---|---|---|
-| `agents.json` | the agent registry (one record per agent; section 6.1); `agents.example.json` seeds a fresh install with one agent, `maestro` | no |
+| `agents.json` | the agent registry (one record per agent; section 6.1); `agents.example.json` seeds a fresh install with one agent, `maestro`, with the icon and description of `lib/lead-look.js`; an older install's lead gets them once at start-up where they are empty (`fillLeadLook`, marker `lead-look-filled.json`) | no |
 | `settings.json` | hub settings (section 4.3); hand edits are picked up live (the hub re-reads it when its mtime changes) | every AI provider and web-search key lives here (section 4.2) |
 | `users.json` | accounts (admins and members, password hashes, TOTP secrets encrypted with `data/.auth-key`) | yes (0600) |
 | `.auth-key` | the key that encrypts TOTP secrets and connector secrets | yes |

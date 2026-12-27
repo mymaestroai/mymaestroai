@@ -79,7 +79,7 @@ function desktop() {
     chats, agentStatus: {}, skipInterjectOnce: new Set(), pendingImages: [], tzSentAt: 0, MODEL_WAIT_MS: 120000, MODEL_READBACK_MS: 15000, modelWaitCancels: {}, modelWaitSeq: 0,
     voiceDraftGeneration: 0,   // the page's `var voiceDraftGeneration = 0` (bumped by voiceDraftForgetAll on sign-out)
     document: { getElementById: (id) => (id === 'input-c1' ? input : id === 'send-c1' ? btn : id === 'image-preview-c1' ? area : null), createElement: (tag) => fakeEl(tag, status) },
-    hubToast: (t) => toasts.push(t), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
+    hubToast: (t) => toasts.push(t), modelTail: (m) => String(m || '').split('/').pop(), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
     chatFileStatus: (id, t) => status.push(t),
     // Stand-in for applyModelChange: a release(true) is a saved change (its finally reads the new model back into the chat).
     applyModelChange: async (chatId, chat, choice) => {
@@ -257,7 +257,7 @@ function phone() {
   const base = {
     document: { createElement: () => phoneEl() }, MODEL_READBACK_MS: 15000,
     current: 'bob', $: (id) => els[id] || null, draftGen: 0, sendWaiting: false, releaseSendWait: null, imagesPreparing: new Set(),
-    MODEL_WAIT_MS: 120000, cancelModelWaitNow: null,
+    MODEL_WAIT_MS: 120000, cancelModelWaitNow: null, modelTail: (m) => String(m || '').split('/').pop(),
     toast: (t, ms, onTap) => { toasts.push(t); toastEl.textContent = t; toastEl.on = true; toastEl.onTap = onTap || null; },
     plusSheetShow() {}, displayName: (n) => (n === 'bob' ? 'Bob' : n), isBusy: () => false, ownTurnFor: () => false,
     streams: new Map(), reattaches: new Map(), live: {}, pendingImages: [],
@@ -1359,7 +1359,7 @@ function reopenDesktop(kept, boxText = '', opts = {}) {
   const base = {
     localStorage: store, chats, chatCounter: 0, AGENTS: [{ name: 'alice', display: 'Alice' }],
     document: { getElementById: (id) => (id === 'input-chat-1' ? input : id === 'empty-state' ? { style: {} } : null), querySelectorAll: () => [] },
-    chatFileStatus: (id, t) => status.push(`${id}: ${t}`), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
+    chatFileStatus: (id, t) => status.push(`${id}: ${t}`), modelTail: (m) => String(m || '').split('/').pop(), capName: (n) => n.charAt(0).toUpperCase() + n.slice(1),
     soloHistoryLoad: async () => {},
     window: 'me' in opts ? (opts.me == null ? {} : signedIn(opts.me)) : signedIn('u1'),
   };
