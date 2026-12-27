@@ -191,7 +191,7 @@ test('sdk-chat: consults and workers, queued consults, their delivery turn, sche
 });
 
 test('sdk-chat: the effort and speed caps come from the same memberOrigin (Codex Ultra to Max, Standard speed)', () => {
-  assert.match(SDK, /const turnTier = \(memberTurn \|\| memberOrigin\) \? 'standard' : await agentTier\(agent\);/);
+  assert.match(SDK, /const turnTier = \(memberTurn \|\| memberOrigin\) && !require\('\.\/own-agents'\)\.personOf\(agent\) \? 'standard' : await agentTier\(agent\);/);
   assert.match(SDK, /if \(codexEffort === 'ultra' && \(options\.memberTurn \|\| options\.simpleTurn \|\| options\.memberOrigin\)\) codexEffort = 'max';/);
   assert.match(SDK, /let codexServiceTier = \(options\.memberTurn \|\| options\.memberOrigin\) \? null :/);
 });

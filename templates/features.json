@@ -1513,6 +1513,35 @@
       "modules": [],
       "added": "2026-12-05",
       "announce": false
+    },
+    {
+      "id": "member-full-control",
+      "name": "Full control of their own agents",
+      "summary": "Let a member make, change and delete their own agents, and pick the models for them",
+      "what": "On the Users page, each member has a button 'Full control of their own agents'. Switched on, that person can create, change and delete their own agents and choose the models. They never reach your agents, other people, or your Maestro's settings. You decide which models they may use: everything your plan and this computer include, or only the ones you tick. Models that cost money for each use are all off until you tick them, and then you must set a monthly limit in dollars. The page shows what they have spent this month. Before it saves, it tells you about any of their agents that could not run on their present model. Switching it off keeps their agents and settings and takes the extra controls away at once.",
+      "when": "When someone in the household wants to build their own helpers without asking you each time, and you trust them with it.",
+      "cost": "None by itself. Models that cost money for each use are charged to you, up to the monthly limit you set.",
+      "defaults": {
+        "new": "off",
+        "existing": "off"
+      },
+      "where": [
+        "desktop",
+        "phone"
+      ],
+      "ask": "Open Users, find the person, and choose 'Full control of their own agents'.",
+      "settings": [],
+      "tools": [],
+      "pages": [],
+      "modules": [],
+      "added": "2026-12-26",
+      "announce": false,
+      "screens": [
+        "OPT-1127",
+        "OPT-1128",
+        "OPT-1129",
+        "OPT-1130"
+      ]
     }
   ]
 }

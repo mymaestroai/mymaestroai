@@ -178,7 +178,7 @@ test('(j) sdk-chat calls specialistsTextFor on four prompt lines: three full, on
   assert.strictEqual((src.match(/await specialistsTextFor\(agentName, \{ namesOnly: true \}\)/g) || []).length, 1);
   assert.match(src, /const workerPolicyText = ephemeral \? '' : [^\n]*specialistsTextFor/g);
   assert.strictEqual((src.match(/const workerPolicyText = ephemeral \? '' : [^\n]*specialistsTextFor/g) || []).length, 2, 'SDK and Codex stay inside the ephemeral condition');
-  assert.match(src, /slimPolicyText\(workerPolicy, gwRoster, \{ isolated: isIsolatedTurn\(agentName\) \}\) \+ \(await specialistsTextFor\(agentName, \{ namesOnly: true \}\)\);/);
+  assert.match(src, /slimPolicyText\(workerPolicy, gwRoster, \{ isolated: isIsolatedTurn\(agentName\) \}\) \+ \(await specialistsTextFor\(agentName, \{ namesOnly: true \}\)\) \+ personalLeadTextFor\(agentName\);/);
 });
 
 test('(k) a temporary worker (virtual agent) gets nothing', async () => {

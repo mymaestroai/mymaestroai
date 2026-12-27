@@ -626,6 +626,13 @@ function notices() {
 }
 try { require('./lib/connectors').getConnectors().setNotifyHandler((id, params) => notices().deliver(id, params)); }
 catch (e) { console.error('[modules] notify handler:', e.message); }
+/** The id of the member asking when they have full control of their own agents and use their own browser session, else null (their requests then
+ *  go the way they always did). Read fresh, so a switch that went off counts at once. */
+function ownControlId(req) {
+  if (!req.hubUser || req.hubService || req.hubToken || access.isAdmin(req.hubUser)) return null;
+  const who = livePersonSession(req);
+  return who && require('./lib/own-agents').hasControl(who.id) ? String(who.id) : null;
+}
 /** agentChangeRefused(req, name) -> true when the person asking may use this agent but not change it: a member it is shared with
  *  but who does not own it (lib/access mayChangeAgent). A hub without accounts, the hub's own service calls and admins are not
  *  refused here (their existing rules apply). Every route that changes an agent's files, Records, name, icon, model, settings or
@@ -1140,7 +1147,38 @@ async function handleHttpRequest(req, res) {
       out.uiMode = (u && u.uiMode) || (isAdmin ? 'advanced' : 'simple');
       out.theme = (u && u.theme) || 'auto';
       { const rec = req.hubUser ? hubAuth.getUser(req.hubUser.id) : null; if (rec && rec.look) out.look = rec.look; if (rec && rec.planBadge) out.planBadge = rec.planBadge; }   // this person's default look (the pages call HubLooks.rememberDefault); absent for accounts made before looks existed
+      // Full control of their own agents (lib/own-agents): what this person's pages may offer. Absent without the switch: those pages stay as they were.
+      if (u && !isAdmin && !req.hubToken && !req.hubService) {
+        const oa = require('./lib/own-agents');
+        if (oa.hasControl(u.id)) { let avail = []; try { avail = (await require('./lib/agents').getAvailableModels()) || []; } catch { avail = []; } out.control = oa.viewFor(u.id, avail); out.memberModels = (out.control.models || []).map((m) => m.id); }
+      }
       return jsonResponse(res, 200, out);
+    }
+    // ── A person's own agents (lib/own-agents decides, lib/own-agents-actions does) ──
+    if (['/api/my-agents', '/api/my-agents/lead', '/api/my-models'].includes(pathname) || pathname === '/api/my-agents/schedules') {
+      const who = livePersonSession(req);   // their own browser session, read now: never a token, the hub's service or an agent
+      const oa = require('./lib/own-agents');
+      if (!who || !req.hubUser || !oa.hasControl(who.id)) return jsonResponse(res, 403, { error: 'Your account does not have full control of its own agents. An admin can switch it on.' });
+      if (pathname === '/api/my-models' && req.method === 'GET') {
+        const { billingOf, plainModelName } = require('./lib/billing');
+        const avail = (await require('./lib/agents').getAvailableModels()) || [];
+        return jsonResponse(res, 200, { models: oa.modelsFor(who.id, avail).map((m) => ({ ...m, name: plainModelName(m.id), billing: billingOf(m.id) })), default: require('./lib/own-agents-actions').defaultModel(who.id), note: oa.CODEX_WHY });
+      }
+      if (pathname === '/api/my-agents/schedules' && req.method === 'GET') {
+        const r = require('./lib/own-agents-actions').schedulesOf(who.id, String(new URL(req.url, 'http://x').searchParams.get('agent') || ''));
+        return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { success: true, tasks: r.tasks } : { success: false, error: r.error });
+      }
+      if (req.method !== 'POST' || pathname === '/api/my-models') return jsonResponse(res, 405, { error: 'method_not_allowed' });
+      let b = null; try { b = JSON.parse((await readBody(req)) || '{}'); } catch { b = null; }
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return jsonResponse(res, 400, { error: 'Bad request' });
+      const act = require('./lib/own-agents-actions');
+      if (pathname === '/api/my-agents/schedules') {
+        const r = await act.scheduleOwn(who.id, String(b.agent || ''), { op: b.op, id: b.id, when: b.when, prompt: b.prompt, label: b.label });
+        return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { success: true, ...(r.task ? { task: r.task } : {}) } : { success: false, error: r.error });
+      }
+      const r = pathname === '/api/my-agents' ? await act.createOwn(who.id, { name: b.name, display: b.display, icon: b.icon, blurb: b.blurb, description: b.description, model: b.model, category: b.category, reportsTo: b.reportsTo })
+        : await act.setLeadOwn(who.id, b.agent);
+      return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { success: true, ...r } : { success: false, error: r.error });
     }
     // This person's page mode and theme: { uiMode?: 'simple'|'advanced', theme?: 'light'|'dark'|'auto' }. A signed-in
     // person only (the hub's own calls and API tokens have no person); bad values get a plain 400.
@@ -1196,7 +1234,7 @@ async function handleHttpRequest(req, res) {
     // ── Users (admin) ──
     if (pathname === '/api/users' && req.method === 'GET') {
       const agents = await getAgents();
-      const users = hubAuth.listUsers().map(u => ({ ...u, agents: agents.filter(a => a.owner === u.id).map(a => a.name), shared: agents.filter(a => (a.sharedWith || []).includes(u.id)).map(a => a.name) }));
+      const users = hubAuth.listUsers().map(u => ({ ...u, ...(require('./lib/own-agents').hasControl(u.id) ? { fullControl: true } : {}), agents: agents.filter(a => a.owner === u.id).map(a => a.name), shared: agents.filter(a => (a.sharedWith || []).includes(u.id)).map(a => a.name) }));
       return jsonResponse(res, 200, { users, invites: hubAuth.listInvites() });
     }
     if (pathname === '/api/users' && req.method === 'POST') {
@@ -1516,6 +1554,47 @@ async function handleHttpRequest(req, res) {
     }
     if (pathname === '/api/users/audit' && req.method === 'GET') {
       return jsonResponse(res, 200, { audit: hubAuth.auditRecent(200) });
+    }
+    // The switch "Full control of their own agents": GET what is set, what it could be and what was spent; PUT { on, models, paid, monthlyUsd, dryRun }.
+    // Only an admin's own browser session, read now. dryRun answers which of the person's agents could not run on their present model.
+    if (/^\/api\/users\/([^/]+)\/control$/.test(pathname) && (req.method === 'GET' || req.method === 'PUT')) {
+      const id = decodeURIComponent(pathname.split('/')[3]);
+      if (!liveAdminSession(req)) return jsonResponse(res, 403, { error: 'Sign in with an admin account in your browser to change this.' });
+      const person = hubAuth.getUser(id);
+      if (!person || hubAuth.isLinkUser(person)) return jsonResponse(res, 404, { error: 'no such user' });
+      const oa = require('./lib/own-agents');
+      if (req.method === 'GET') {
+        const { billingOf, plainModelName } = require('./lib/billing');
+        const { priceFor } = require('./lib/ledger');
+        const avail = (await require('./lib/agents').getAvailableModels()) || [];
+        const models = avail.map((m) => ({ id: m, name: plainModelName(m), pay: oa.payOf(m), billing: billingOf(m).label, priced: priceFor(m) !== null })).filter((m) => ['plan', 'local', 'paid'].includes(m.pay));
+        // Picture models with a key set up and a price in lib/ledger's picture table: listed here only (never in /api/my-models), so an admin can tick them.
+        try {
+          const { pictureCost } = require('./lib/ledger'); const ig = require('./lib/image-gen'); const st = require('./lib/settings');
+          const set = st.getSetting('imageModels') || {}; const seen = new Set(models.map((m) => m.id));
+          for (const prov of Object.keys(ig.DEFAULT_MODELS)) {
+            if (!st.getProviderKey(prov)) continue;
+            for (const name of new Set([...Object.values(ig.DEFAULT_MODELS[prov]), ...Object.values((set && set[prov]) || {})])) {
+              const mid = `${prov}/${name}`; const price = pictureCost(mid);
+              if (price === null || seen.has(mid)) continue;
+              seen.add(mid);
+              models.push({ id: mid, name: `${name} (pictures)`, pay: 'paid', billing: `about $${price.toFixed(2)} per picture`, priced: true });
+            }
+          }
+        } catch {}
+        // what is ticked but not there right now (a key taken out, a provider that doesn't answer) stays in the list, so a save never drops it unseen
+        { const c = oa.controlOf(id); for (const m of new Set([...((c && c.models) || []), ...((c && c.paid) || [])])) if (!models.some((x) => x.id === m)) models.push({ id: m, name: plainModelName(m), pay: oa.payOf(m) === 'paid' ? 'paid' : oa.payOf(m), billing: `${billingOf(m).label}, not available right now`, priced: true }); }
+        let spentUsd = null; try { spentUsd = require('./lib/ledger').getLedger().personMonth(id).total; } catch { spentUsd = null; }
+        const lead = oa.leadOf(id);
+        return jsonResponse(res, 200, { member: person.role === 'member', control: oa.controlOf(id), models, spentUsd, lead: lead ? lead.display : null, note: oa.CODEX_WHY_ADMIN });
+      }
+      const b = await authJson(); if (!b || typeof b !== 'object') return jsonResponse(res, 400, { error: 'invalid JSON' });
+      if (typeof b.on !== 'boolean') return jsonResponse(res, 400, { error: 'on must be true or false' });
+      if (b.on && b.monthlyUsd !== null && b.monthlyUsd !== undefined && b.monthlyUsd !== '' && !(Number(b.monthlyUsd) >= 0)) return jsonResponse(res, 400, { error: 'The monthly limit is an amount in dollars.' });
+      const wanted = b.on ? { models: b.models === undefined ? null : b.models, paid: b.paid || [], monthlyUsd: b.monthlyUsd === '' ? null : b.monthlyUsd } : null;
+      if (b.dryRun === true) return jsonResponse(res, 200, { ok: true, stopped: wanted ? oa.stoppedBy(id, wanted) : [] });
+      const r = await require('./lib/own-agents-actions').setControl(id, wanted, { by: req.hubUser.id });
+      return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { ...r, control: oa.controlOf(id) } : { error: r.error });
     }
     if (/^\/api\/users\/([^/]+)$/.test(pathname) && req.method === 'PATCH') {
       const id = pathname.split('/')[3];
@@ -1913,6 +1992,7 @@ async function handleHttpRequest(req, res) {
       const name = pathname.split('/')[3];
       if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
+      { const mine = ownControlId(req); if (mine) { const r = await require('./lib/own-agents-actions').setModelOwn(mine, decodeURIComponent(name), body && body.model); return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { success: true } : { success: false, error: r.error, detail: r.error }); } }
       // The model decides which code path and which hands an agent gets (a Codex model is a host shell on this box),
       // so a member may only pick from the admin's list, settings.memberModels (review F22/F35).
       if (!req.hubService && !access.isAdmin(req.hubUser)) {
@@ -2098,6 +2178,7 @@ async function handleHttpRequest(req, res) {
       const name = decodeURIComponent(pathname.split('/')[3]);
       if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
       const body = JSON.parse(await readBody(req));
+      { const mine = ownControlId(req); if (mine) { const r = await require('./lib/own-agents-actions').changeOwn(mine, name, body); return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { success: true, ok: true } : { success: false, error: r.error }); } }
       // Who may change which field (recordings: the owner; envKeep and reportsTo: a signed-in admin; the command lockbox: an admin's own browser
       // session; a member only their own conversation settings, never permissions, folders, sandbox, tools, owner or sharing) lives in
       // lib/settings-apply agentFieldAllowed: the lead's settings tool is held to the same guards. The value check stays in updateAgentField.
@@ -2193,6 +2274,7 @@ async function handleHttpRequest(req, res) {
     if (/^\/api\/agents\/([^/]+)$/.test(pathname) && req.method === 'DELETE') {
       const name = pathname.split('/')[3];
       if (await agentChangeRefused(req, name)) return ownerOnlyChange(res);
+      { const mine = ownControlId(req); if (mine) { const r = await require('./lib/own-agents-actions').deleteOwn(mine, decodeURIComponent(name)); return jsonResponse(res, r.ok ? 200 : r.status || 400, r.ok ? { success: true } : { success: false, error: r.error }); } }
       const result = await deleteAgent(name);
       if (result.success) { try { require('./lib/net/linked-agents').setMayAsk(name, false); } catch { /* best effort */ } }
       return jsonResponse(res, result.success ? 200 : 400, result);
@@ -2277,6 +2359,7 @@ async function handleHttpRequest(req, res) {
       const body = JSON.parse(await readBody(req));
       if (req.hubToken) require('./lib/sdk-chat').__settingsTool.noteTokenInterjection(body && body.agent);   // a program's token is text from outside: the running turn can no longer change settings at once
       const result = await handleInterjection(body, { person: !req.hubToken && !req.hubService, userId: (req.hubUser && req.hubUser.id) || null, admin: access.isAdmin(req.hubUser), service: !!req.hubService, accounts: hubAuth.hasUsers() });   // who is asking: a member's refusal is redacted like the rest
+      if (result && result.success && req.hubUser && !req.hubToken && !req.hubService) require('./lib/sdk-chat').notePersonInterjection(body && body.agent, req.hubUser.id, access.isAdmin(req.hubUser));
       // A successful interjection starts no turn: marked so a page never binds a voice fragment to some other turn (X-Turn-None, noNewTurn).
       return require('./lib/sdk-chat').answerInterjection(res, result);
     }

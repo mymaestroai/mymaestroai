@@ -64,6 +64,40 @@
     }
     // A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
     function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
+    // "Full control of their own agents" (lib/ui-own-agents.js): a member whose /api/me carries `control`. Absent for everybody else: then none of these
+    // changes anything and every page draws what it always drew. ownsAgent: an agent that is THEIRS (never one only shared with them).
+    function ownControlOn() { return !!(window.hubOwnAgents && window.hubOwnAgents.has(window.hubMe)); }
+    function ownsAgent(agent) {
+      const rec = typeof agent === 'string' ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === agent) : agent;
+      return !!(window.hubOwnAgents && window.hubOwnAgents.owns(window.hubMe, rec));
+    }
+    // The "New agent" button and its dialog (a member with full control). On success the list is read again and the new agent's chat opens.
+    function openOwnNewAgent(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (!window.hubOwnAgents) return;
+      window.hubOwnAgents.openNewAgent({
+        doc: document, win: window, phone: false, me: () => window.hubMe, agents: () => (typeof AGENTS !== 'undefined' ? AGENTS : []),
+        say: (t) => hubToast(t, 6000),
+        onCreated: async (made) => {
+          try { await loadAgents(); } catch { /* the event stream reads it again */ }
+          const rec = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === made.name);
+          try { startSoloChat(made.name, (rec && rec.model) || ''); } catch { /* the list shows it */ }
+        },
+      });
+    }
+    // The list's "New agent" button: only for a member with full control (and nothing for everybody else). Also in Simple, where the rest of the list's actions are hidden.
+    function ownNewAgentButton() { return ownControlOn() ? '<div class="own-new-wrap"><button type="button" class="own-new-agent" onclick="openOwnNewAgent(event)">New agent</button></div>' : ''; }
+    // The hub says this person's account changed (full control on or off): read /api/me again; the New agent button, the header picker and an open card follow at once.
+    async function onAccountChanged() {
+      try { await loadMe(); } catch { /* offline: the page keeps what it has */ }
+      try { __modelListCache = null; document.querySelectorAll('select.model-pick[data-filled]').forEach(s => { delete s.dataset.filled; }); for (const id of Object.keys(chats)) fillModelPick(id); } catch { /* cosmetic */ }   // the lists are read again: this person's models now
+      try { document.querySelectorAll('#simple-talk .st-model').forEach(s => s.remove()); } catch { /* cosmetic */ }   // Simple's picker is drawn again for what they own now
+      try { if (window.hubOwnAgents) window.hubOwnAgents.accountChanged(window.hubMe); } catch { /* the dialog closes by itself */ }
+      try { renderAgents(); } catch { /* the sidebar is not drawn yet */ }
+      try { ownerOnlyPaintAll(); } catch { /* the chat headers are not up yet */ }
+      try { if (typeof simpleTalkPaint === 'function') simpleTalkPaint(); } catch { /* Simple is optional */ }
+      try { agentCardEmit('account_changed', {}); } catch { /* no card open */ }
+    }
     // Real singular / plural words for a count: plural(1, 'agent', 'agents') -> '1 agent', plural(3, 'agent', 'agents') -> '3 agents'.
     function plural(n, one, many) { return `${n} ${Number(n) === 1 ? one : (many === undefined ? one + 's' : many)}`; }
     const agentOwnerCache = new Map();   // agent name -> owner id, kept across owner-view switches so open tabs keep their suffix
@@ -90,6 +124,7 @@
           // Signed in: recorded-call pieces the hub never acknowledged (a closed tab, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
           try { ownerOnlyPaintAll(); } catch { /* the chat headers are not up yet */ }   // who this is decides which headers are read-only (canChangeAgent)
           if (window.hubMe && window.hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, i), { userId: window.hubMe.user.id }); } catch { /* the call page's code is not up yet */ } }, 0);
+          try { if (ownControlOn() && typeof AGENTS !== 'undefined' && AGENTS.length && !document.querySelector('#agent-list .own-new-agent')) renderAgents(); } catch { /* the list is not drawn yet: it draws the button itself */ }   // full control: the list was drawn before /api/me answered
         }
         else if (r.status === 401) {
           try { if (window.HubLooks) window.HubLooks.forgetTheme(window.HubLooks.storageOf(window)); } catch { /* blocked storage */ }   // no session: the last person's theme must not stay on this browser
@@ -633,7 +668,7 @@
       }
       if (pill.parentNode !== ctl || ctl.firstChild !== pill) ctl.insertBefore(pill, ctl.firstChild);
       if (pill.hidden !== !who) pill.hidden = !who;
-      if (!who) return;
+      if (!who) { if (typeof simpleModelPickPaint === 'function') simpleModelPickPaint(pill, null); return; }
       { const bang = pill.querySelector('.refusals-slot'); if (bang && bang.getAttribute('data-agent') !== who.agent) bang.setAttribute('data-agent', who.agent); if (typeof refusalsHeaderPaint === 'function') if (typeof refusalsHeaderPaint === 'function') refusalsHeaderPaint(); }
       const main = pill.querySelector('.st-main'), pic = pill.querySelector('.st-pic'), nm = pill.querySelector('.st-pname');
       if (pic.textContent !== who.icon) pic.textContent = who.icon;
@@ -650,6 +685,36 @@
         const ml = `Talk to ${who.name}`;
         if (mic.getAttribute('aria-label') !== ml) { mic.setAttribute('aria-label', ml); mic.title = `Start a voice call with ${who.name}`; }
       }
+      if (typeof simpleModelPickPaint === 'function') simpleModelPickPaint(pill, who);
+    }
+    // Simple, a member with full control: a model picker beside the pill for an agent they OWN (their models only: GET /api/my-models). The same change
+    // as the header picker (queueModelChange: POST /api/agents/<name>/model); a refusal shows the hub's own words. Nothing for anyone else.
+    function simpleModelPickPaint(pill, who) {
+      let sel = pill.querySelector('.st-model');
+      const rec = who ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === who.agent) : null;
+      if (!who || !rec || !ownControlOn() || !ownsAgent(rec)) { if (sel) sel.remove(); return; }
+      if (!sel) {
+        sel = document.createElement('select'); sel.className = 'st-model'; sel.setAttribute('aria-label', "Change this agent's model"); sel.title = "Change this agent's model";
+        sel.addEventListener('change', () => {
+          const chat = findSoloChat(sel.dataset.agent || '');
+          const back = () => { const r = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === sel.dataset.agent); const m = (chat && chats[chat.id] && chats[chat.id].model) || (r && r.model) || ''; if (m) sel.value = m; };
+          if (!chat) { back(); return; }
+          queueModelChange(chat.id, sel.value).then(back, back);
+        });
+        pill.insertBefore(sel, pill.querySelector('.st-chev'));
+      }
+      const key = `${who.agent}|${rec.model || ''}`;
+      if (sel.dataset.key === key) return;
+      sel.dataset.key = key; sel.dataset.agent = who.agent;
+      modelList().then(({ models, billing, paid }) => {
+        if (sel.dataset.key !== key) return;
+        sel.textContent = '';
+        const cur = String(rec.model || '');
+        const add = (m, text) => { const o = document.createElement('option'); o.value = m; o.textContent = text; sel.appendChild(o); };
+        if (cur && !models.includes(cur)) add(cur, billingDisplay(cur, true));
+        for (const m of models) add(m, (billing[m] && (billing[m].short || billing[m].display)) || billingDisplay(m, true));   // a paid model's words already say "costs money for each use" (modelList)
+        sel.hidden = false; sel.value = cur;
+      }, () => { if (sel.dataset.key === key) { sel.hidden = true; sel.dataset.key = ''; } });
     }
 
     // The mode switch (Advanced header, and top right in Simple) and, in Simple, the theme button next to it.
@@ -10272,6 +10337,7 @@ document.addEventListener('click', csHealthButtonClick);
       </div>`;
 
       let html = groupActions + '<div id="agent-active-group" class="agent-group active-group" data-category="active" hidden></div>';
+      html = ownNewAgentButton() + html;   // a member with full control: "New agent" above the list (nothing for everybody else)
       categories.forEach(cat => {
         const agents = grouped[cat.key] || [];
         if (agents.length === 0) return;
@@ -11826,6 +11892,14 @@ document.addEventListener('click', csHealthButtonClick);
     let __modelListCache = null;
     async function modelList() {
       if (__modelListCache) return __modelListCache;
+      if (ownControlOn()) {   // a member with full control: the models of GET /api/my-models (what an admin allowed them), in the same picker
+        const m = await window.hubOwnAgents.loadModels((u, i) => fetch(u, i));
+        const billing = {};   // the picker's words are billing[m].short: a paid model says so there ("costs money for each use")
+        for (const [id, b] of Object.entries(m.billing)) billing[id] = m.paid[id] ? { ...b, short: [b.short || b.display || '', window.hubOwnAgents.TEXT.paid].filter(Boolean).join(' · ') } : b;
+        __modelListCache = { models: m.models, transport: {}, billing, health: {}, paid: m.paid };
+        setTimeout(() => { __modelListCache = null; }, 5 * 60000);
+        return __modelListCache;
+      }
       const r = await fetch('/api/models', { credentials: 'include' });
       const d = await r.json();
       __modelListCache = { models: d.models || [], transport: d.transport || {}, billing: d.billing || {}, health: d.health || {} };
@@ -11883,6 +11957,8 @@ document.addEventListener('click', csHealthButtonClick);
       if (line) { line.hidden = !locked; line.textContent = locked ? OWNER_ONLY_TEXT : ''; if (linked) line.textContent = `This agent lives ${AgentDot.onPeer(linkedRec)}. Change it there.`; }
       const m = document.getElementById(`model-pick-${chatId}`);
       if (m && linked) m.hidden = true;
+      // Full control: the model picker is for the agents they OWN (their models only); an agent only shared with them has none. Back to as it was when the switch goes.
+      if (m && !linked && m.dataset && typeof ownControlOn === 'function') { if (ownControlOn() && locked) { m.hidden = true; m.dataset.ownHidden = '1'; } else if (m.dataset.ownHidden) { m.hidden = false; delete m.dataset.ownHidden; } }
       const nameText = linked ? document.querySelector(`#panel-${chatId} .agent-name-text`) : null;
       if (nameText) nameText.textContent = `${chat.display || capName(chat.agent)}, ${AgentDot.onPeer(linkedRec)}`;   // '<display>, on <peer>'
       if (m) { m.disabled = locked; m.title = locked ? MODEL_OWNER_ONLY_TEXT : (chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."); }
@@ -11906,7 +11982,7 @@ document.addEventListener('click', csHealthButtonClick);
       const chat = chats[chatId];
       sel.dataset.filled = 'pending';
       try {
-        const { models, billing, health } = await modelList();
+        const { models, billing, health, paid } = await modelList();
         const cur = String(chat.model || '');
         // Groups by vendor (Anthropic, OpenAI, Google, ...); every line starts with the route: "API / gpt-6-astra",
         // "Subscription (Claude sign-in) / claude-fable-5-1". The route is in the text, not in a grey group label.
@@ -11918,6 +11994,7 @@ document.addEventListener('click', csHealthButtonClick);
           html += `<optgroup label="${esc(label)}">` + rows.map(m => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(((billing[m] && billing[m].short) || billingDisplay(m, true)) + healthNote(health && health[m]))}</option>`).join('')
             + (label.startsWith('OpenRouter') ? `<option value="${OR_MORE}">🔎 More OpenRouter models…</option>` : '') + '</optgroup>';
         }
+        if (paid) html = html.split(`<option value="${OR_MORE}">🔎 More OpenRouter models…</option>`).join('');   // a member with full control: the search over the whole catalogue is an admin's
         // The last line of the picker opens the agent card at its Model row (P3-8); the picker itself is unchanged.
         if (typeof window !== 'undefined' && window.hubAgentCard) html += `<optgroup label="Settings"><option value="__card__">${esc(agentCardLastLine(chat.agent))}</option></optgroup>`;   // "__card__" is CARD_PICK
         sel.innerHTML = html; sel.value = cur;
@@ -12081,6 +12158,7 @@ document.addEventListener('click', csHealthButtonClick);
     // reply. Subscription models (Claude, Codex) are not tested per request.
     async function testBeforeSwitch(model) {
       if (!String(model).includes('/') || /^(claude-sdk|codex-cli|codex)\//.test(model)) return true;
+      if (typeof ownControlOn === 'function' && ownControlOn()) return true;   // a member's models are the ones an admin allowed them; the test route is an admin's, and the hub checks the model itself
       const h = ((__modelListCache && __modelListCache.health) || {})[model];
       if (h && h.state === 'ok') return true;   // it has answered here
       const name = String(model).split('/').pop();
@@ -15589,6 +15667,8 @@ document.addEventListener('click', csHealthButtonClick);
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) agentCardEmit('agent_updated', ev); });
       source.addEventListener('agent_renamed', e => { const ev = parse(e); if (ev) agentCardEmit('agent_renamed', ev); });
       source.addEventListener('settings_changed', e => { const ev = parse(e); if (ev) agentCardEmit('settings_changed', ev); });
+      // This person's account changed (an admin switched "Full control of their own agents" on or off): /api/me is read again and the pages redraw.
+      source.addEventListener('account_changed', () => { onAccountChanged(); });
       // A model or a search key changed: whether some agents still can't search the web (the search card) may have changed with it.
       source.addEventListener('agent_updated', () => { if (isHubAdmin()) searchSetupLoadSoon(); });
       source.addEventListener('settings_changed', () => { if (isHubAdmin()) searchSetupLoadSoon(); });

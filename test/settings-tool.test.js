@@ -629,9 +629,9 @@ test('R2-2: a get on a record with free text (OPT-0005) taints the turn; a later
   assert.equal(t2.tainted, true);
 });
 
-test('G2: only change_setting, local_model, ask_user and for_owner leave the turn untainted', () => {
+test('G2: only change_setting, local_model, ask_user, for_owner and the lead\'s harmless my_* tools leave the turn untainted', () => {
   // approval_advice added on purpose: it only records the agent's own advice
-  assert.deepEqual([...tool.UNTAINTED_TOOLS].sort(), ['approval_advice', 'ask_user', 'change_setting', 'for_owner', 'local_model']);
+  assert.deepEqual([...tool.UNTAINTED_TOOLS].sort(), ['approval_advice', 'ask_user', 'change_setting', 'create_my_agent', 'delete_my_agent', 'for_owner', 'local_model', 'my_agents', 'my_team']);   // updated on purpose: a person's own lead (lib/personal-lead-tools); not my_agent_files, not change_my_agent
   for (const t of ['job_status', 'read_memory', 'list_agents', 'list_scheduled_tasks', 'record_list']) assert.equal(tool.taintsTurn(t), true, t);
   const turn = startTurn('maestro');
   S.noteToolForSettings('maestro', 'mcp__agent-hub__job_status');
