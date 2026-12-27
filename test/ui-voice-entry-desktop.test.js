@@ -23,7 +23,7 @@ function src(name) {
   assert.ok(end > 0, `${name} ends`);
   return app.slice(m.index, end + 6);
 }
-const NAMES = ['voiceMicState', 'voiceKind', 'voiceMbText', 'voicePctText', 'voiceSettingsLine', 'voiceAdminName', 'voiceAgentName', 'voiceOffText', 'voicePollWanted',
+const NAMES = ['voiceMicState', 'voiceKind', 'voiceMbText', 'voicePctText', 'voiceFallbackText', 'voiceSettingsLine', 'voiceAdminName', 'voiceAgentName', 'voiceOffText', 'voicePollWanted',
   'voiceWaitSchedule', 'voiceSummaryPaint', 'voicePaintSettings', 'voiceRetryNow', 'voicePaint', 'voiceMicIdleTitle', 'voiceHintKey', 'voiceHintSeen', 'voiceHintMark', 'voiceHintTarget', 'voiceHintBlocked',
   'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintText', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'voiceUnused', 'openVoiceSettings', 'voiceGettingKind', 'voiceMicLookApply'];
 const CONSTS = ['VOICE_HINT_TEXT', 'VOICE_HINT_TEXT_SIMPLE', 'VOICE_HINT_DELAY_MS', 'VOICE_POLL_MS'];   // (VOICE_POLL_MS is the page's one line that also declares VOICE_POLL_INSTALLING_MS)

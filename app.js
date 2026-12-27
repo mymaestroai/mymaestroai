@@ -23975,17 +23975,29 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       return n > 0 ? n : 0;
     }
     function voicePctText(st) { return st && st.installing && st.progress !== null && st.progress !== undefined && Number.isFinite(Number(st.progress)) ? Math.round(Number(st.progress) * 100) : null; }
+    // What stands in while a file of the speech engines cannot be had; the same words on both pages.
+    function voiceFallbackText(st) {
+      const f = st && st.ready ? st.fallback : null;
+      if (!f || (!f.voice && !f.stt)) return '';
+      const parts = [];
+      if (f.voice === 'default') parts.push('The usual voice is missing, so another one speaks for now.');
+      else if (f.voice) parts.push('Some of the voices are missing for now.');
+      if (f.stt) parts.push('Speech is recognised by the smaller, less accurate model for now.');
+      parts.push(f.reason === 'changed' ? 'A file changed at its publisher, and an update of My Maestro is needed to get it.' : 'A download did not work. It tries again by itself.');
+      return parts.join(' ');
+    }
     // The one status line of Settings, Voice (both pages use these words).
     function voiceSettingsLine(st, admin) {
       const k = voiceKind(st), mb = voiceMbText(st);
       if (k === 'unsupported') return 'Voice is not supported on this computer.';
-      if (k === 'ready') return 'Voice is on and ready.';
+      if (k === 'ready') { const fb = voiceFallbackText(st); return `Voice is on and ready.${fb ? ` ${fb}` : ''}`; }
       if (k === 'off') return admin ? 'Voice is off.' : `Voice is off. ${(st && st.adminName) || 'An admin'} can turn it on.`;
       if (k === 'installing') { const p = voicePctText(st); return `Getting voice ready: downloading the speech engines${mb ? `, about ${mb} MB` : ''}${p === null ? '' : ` (${p}%)`}.`; }
       if (k === 'failed') {
         const r = st.failReason, again = ' It tries again by itself.';
         if (r === 'network') return `Voice isn't ready: this computer couldn't reach the internet to download the speech engines.${again}`;
         if (r === 'disk') return `Voice isn't ready: not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.${again}`;
+        if (r === 'changed') return "Voice isn't ready: a file of the speech engines changed at its publisher. An update of My Maestro is needed.";
         if (r === 'damaged') return `Voice isn't ready: a download was damaged.${again}`;
         return `Voice isn't ready: the speech engines didn't install.${again}`;
       }

@@ -13317,8 +13317,20 @@ function voiceGettingLook(b) {
   if (pct) b.setAttribute('data-pct', `${pct[1]}%`); else b.removeAttribute('data-pct');
   b.setAttribute('aria-label', label); b.title = label;
 }
+// What stands in while a file of the speech engines cannot be had; the same words on both pages.
+function voiceFallbackText(st) {
+  const f = st && st.ready ? st.fallback : null;
+  if (!f || (!f.voice && !f.stt)) return '';
+  const parts = [];
+  if (f.voice === 'default') parts.push('The usual voice is missing, so another one speaks for now.');
+  else if (f.voice) parts.push('Some of the voices are missing for now.');
+  if (f.stt) parts.push('Speech is recognised by the smaller, less accurate model for now.');
+  parts.push(f.reason === 'changed' ? 'A file changed at its publisher, and an update of My Maestro is needed to get it.' : 'A download did not work. It tries again by itself.');
+  return parts.join(' ');
+}
 // The plain reason the setup failed (the Voice sheet's words; it tries again by itself).
 function voiceFailedText(st) {
+  if (st && st.failReason === 'changed') return "Voice isn't ready: a file of the speech engines changed at its publisher. An update of My Maestro is needed.";
   const mb = Math.round((Number(st && st.downloadBytes) || Number(st && st.bytesTotal) || 0) / 1e6);   // 0: size unknown, left out
   const why = st && st.failReason === 'network' ? "this computer couldn't reach the internet to download the speech engines."
     : st && st.failReason === 'disk' ? `not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.`
@@ -16118,7 +16130,7 @@ function paintVoiceSheet() {
   const prog = sh.querySelector('.vs-progress'), progLine = sh.querySelector('.vs-progress-line');
   let noteText, showBox = false, boxText = '', btnText = 'Enable voice', retryBtn = false;
   const mb = Math.round((Number(st.downloadBytes) || Number(st.bytesTotal) || 0) / 1e6);   // 0: size unknown, left out
-  if (voiceOn()) noteText = `Voice is on and ready. Tap the mic beside the message box to ${p.mode === 'tap' ? 'dictate' : p.mode === 'press' ? 'start a Tap to talk call' : 'start a hands-free call'}.`;
+  if (voiceOn()) { const fb = voiceFallbackText(st); noteText = `Voice is on and ready. Tap the mic beside the message box to ${p.mode === 'tap' ? 'dictate' : p.mode === 'press' ? 'start a Tap to talk call' : 'start a hands-free call'}.${fb ? ` ${fb}` : ''}`; }
   else if (unsupported) noteText = VOICE_UNSUPPORTED_TEXT;
   else if (st.enabled === false) {   // OFF comes before installing/failed (as desktop voiceKind does): an admin sees "Enable voice", never "Retry now"
     if (admin) { noteText = 'Voice is off.'; showBox = true; boxText = VOICE_ENABLE_TEXT; }
