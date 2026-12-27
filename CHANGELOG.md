@@ -6,7 +6,6 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
-- **Voice installs again on a new computer.** The publisher of the standard voice replaced its file, so your Maestro refused it and voice never got ready. The new file was checked against the old one: the voice in it is exactly the same. Your Maestro now accepts it, and a computer that already has voice downloads nothing again.
 - **One missing voice file no longer switches off all of voice.** If the file of a voice can't be had, another voice that did download speaks until it can, and the same goes for the larger speech recognition model. Your own choice stays saved and comes back by itself. When a file changed at its publisher, your Maestro now says so, and that an update is needed, and checks once a day instead of every half hour.
 - **Your lead agent has an icon and says what it is for.** On a new install the most important agent showed a plain ball and the word "default". It now has its own icon and a one-line description. If yours has none, it gets them once at the next start; anything you chose yourself stays. A model that is simply the provider's default now reads "Claude (default)" in the lists, and the title at the top of the phone's agent list is no longer cut off.
 - **A file search over a big folder no longer freezes your Maestro.** When an agent looked for files in a very large folder, every page and every other agent stood still until it was done, sometimes for several seconds. The search now runs on its own beside your Maestro. It ends at once when you press Stop, and after 60 seconds the agent is told to look in a smaller folder.
@@ -74,6 +73,12 @@ All notable changes to My Maestro AI are recorded here. The format follows
 - **An agent's cursor now walks to where it clicks instead of jumping there.** Before a click, the cursor travels through one to three short, randomly offset intermediate points on its way to the target, each with a brief pause, so a website sees real mouse movements the way it sees a human hand moving, not a single jump. The click still lands on the chosen place. This applies to every agent that controls a computer; set "Click randomisation (pixels)" to 0 to go back to plain jumps.
 - **Fixed: a click with randomisation on could fail with "did not confirm the input".** The script that walks the cursor asked Windows for the cursor's position before the part of PowerShell that loads the screen library had run, so on the computer it stopped at the first line and the click never happened; typing and key presses were unaffected, which is why only clicks failed. The library is now loaded at the front of every click and positioned scroll.
 - **A module's changed code can now be put into use from the Modules page.** When a module's files change after its server has started, the agents would keep running the old code until a whole restart of My Maestro. The Modules page now shows "Apply new code" on such a module: pressing it restarts only that module (a session on the computer ends), so the new code reaches the agents without a full restart.
+## [5.13.2] - 2026-12-26
+
+A small fix release: voice can be installed again.
+
+- **Voice installs again on a new computer.** The publisher of the standard voice replaced its file, so your Maestro refused it and voice never got ready. The new file was checked against the old one: the voice in it is exactly the same. Your Maestro now accepts it, and a computer that already has voice downloads nothing again.
+
 ## [5.13.1] - 2026-12-22
 
 A small fix release: your Maestro no longer fills its log with calendar errors or starts background programs it doesn't need.
@@ -1783,7 +1788,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.1...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.2...dev
+[5.13.2]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.2
 [5.13.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.1
 [5.13.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.0
 [5.12.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.12.1
