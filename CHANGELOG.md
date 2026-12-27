@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **A script or a note may contain the word "kill" again.** Your Maestro refused to save a script when a text in it had the word near a vertical bar and a backtick, and refused short Node and Python commands that only printed the word or had it in a comment. Both now go through when nothing in the command can run that text or stop a program. Everything else is refused as before.
 - **A voice that can't be loaded no longer switches voice off.** When a missing voice arrived later but could not be loaded, your Maestro stopped speaking, although another voice had been working. That voice now keeps speaking. Only the faulty one is set aside, the voice screen says why, and it is tried again once a day. Voice goes off only when no voice can be loaded.
 - **A person's lead agent says plainly when an administrator asks it to make or change agents.** It does that only when its own person types in the chat. An administrator now hears so at once, with where to do it instead: the Users page or the agent's own settings.
 - **A web page or an email can no longer freeze your Maestro.** A page, a data file or an email made of thousands of nested or broken tags could keep your Maestro busy for minutes, and nobody got an answer meanwhile. Pages and data files are now read apart from everything else, with a limit of 10 seconds and a memory limit; the agent is told when one is too complex. Stop ends the reading too. Emails are cleaned in a way that stays fast.
