@@ -67,6 +67,26 @@ test('promptText: long names stay within the limit', () => {
   assert.ok(t.includes('create_my_agent'));
 });
 
+test('promptText: an administrator\'s turn on the lead swaps in the administrator section, no tools by name; another agent unchanged', () => {
+  fresh();
+  const t = PL.promptText('sam_assistant', { adminTurn: true });
+  assert.ok(t.startsWith('\n\n## YOU LEAD SAM\'S AGENTS\n'), String(t.slice(0, 40)));
+  assert.match(t, /An administrator is typing in this chat now/);
+  assert.match(t, /only when Sam types/);
+  assert.match(t, /Users page/);
+  assert.match(t, /own settings/);
+  assert.match(t, /don't try another way/);
+  for (const w of ['create_my_agent', 'change_my_agent', 'delete_my_agent', 'my_team', 'spawn_workers', 'request_agent']) assert.ok(!t.includes(w), w);
+  assert.ok(t.length < PL.PROMPT_MAX, String(t.length));
+  // without the option the lead keeps the full section
+  const plain = PL.promptText('sam_assistant');
+  assert.ok(plain.includes('create_my_agent'));
+  assert.ok(!plain.includes('An administrator is typing'));
+  // an agent that is not the lead: the option changes nothing
+  const other = PL.promptText('sam_garden');
+  assert.strictEqual(PL.promptText('sam_garden', { adminTurn: true }), other);
+});
+
 test('promptText: other main agents of that person get two lines about their lead; nobody else gets anything', () => {
   fresh();
   const t = PL.promptText('sam_garden');

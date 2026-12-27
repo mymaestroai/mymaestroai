@@ -164,6 +164,29 @@ test('prompt text: the lead gets its section, another main agent two lines, the 
   assert.equal(P.personalLeadTextFor('nobody'), '');
 });
 
+test('a turn an administrator types: the lead\'s section becomes the administrator one, the six tools gone; then back', () => {
+  const SIX6 = ['my_agents', 'my_agent_files', 'create_my_agent', 'change_my_agent', 'delete_my_agent', 'my_team'];
+  try {
+    startTurn('sam_lead', { typed: ROOT, member: false });
+    P.ownerTurnAgents.add('sam_lead');
+    const lead = P.personalLeadTextFor('sam_lead');
+    assert.match(lead, /^\n\n## YOU LEAD SAM'S AGENTS/);
+    assert.match(lead, /An administrator is typing in this chat now/);
+    const names = gatewayNames('sam_lead');
+    for (const n of SIX6) assert.ok(!names.includes(n), `absent in an admin turn: ${n}`);
+  } finally {
+    P.ownerTurnAgents.delete('sam_lead');
+    endTurn('sam_lead');
+  }
+  startTurn('sam_lead');
+  const back = P.personalLeadTextFor('sam_lead');
+  assert.ok(back.includes('create_my_agent'), 'create_my_agent is back');
+  assert.doesNotMatch(back, /An administrator is typing in this chat now/);
+  const names = gatewayNames('sam_lead');
+  for (const n of SIX6) assert.ok(names.includes(n), `back: ${n}`);
+  endTurn('sam_lead');
+});
+
 test('prompt text: it sits right after the team guidance on all three chains and in the slim branch, never for an ephemeral turn', () => {
   const src = fs.readFileSync(path.join(inst.lib, 'sdk-chat.js'), 'utf8');
   // gateway (full), Claude client, Codex
