@@ -501,7 +501,7 @@ test('start: no level and no approval, but the person\'s choice is always -> the
 });
 
 test('the runner is wired for Thorough runs: page fetch (no private addresses), settings, reviewer, reader model, document, progress', () => {
-  assert.match(SRC, /fetchPage: \(url, opts = \{\}\) => require\('\.\/web-fetch'\)\.getWebFetch\(\)\.fetchPage\(url, \{ allowPrivate: false, maxLength: opts\.maxLength, offset: opts\.offset, maxBytes: opts\.maxBytes \}\)/);
+  assert.match(SRC, /fetchPage: \(url, opts = \{\}\) => require\('\.\/web-fetch'\)\.getWebFetch\(\)\.fetchPage\(url, \{ allowPrivate: false, maxLength: opts\.maxLength, offset: opts\.offset, maxBytes: opts\.maxBytes, signal: opts\.signal \}\)/);   // Stop reaches the page read
   assert.match(SRC, /thoroughSettings: researchThoroughSettings,/);
   assert.match(SRC, /pickReviewer: researchReviewer,/);
   assert.match(SRC, /writeDocument: researchWriteDocument,/);

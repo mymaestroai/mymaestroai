@@ -229,3 +229,57 @@ test('the SearXNG helper writes a settings.yml with JSON output on and builds a 
   assert.strictEqual(await ws.searxng.stop(), true);
   assert.deepStrictEqual(dockerCalls.at(-1), ['rm', '-f', 'hub-searxng']);
 });
+
+// ── the DuckDuckGo page is read in a worker thread (lib/page-worker) ───────────────────────────────────────────────
+test('duckduckgo: a hostile result page is not read, the next backend answers, and Stop ends the search without trying it', async () => {
+  const { parseDdgPage } = require('../lib/web-search');
+  assert.deepStrictEqual(parseDdgPage(DDG_HTML).map(r => r.url), ['https://example.org/a', 'https://example.org/b']);
+  assert.throws(() => parseDdgPage('<p>captcha</p>'), /^Error: DuckDuckGo asked for a captcha$/);
+  const hostile = '<div>'.repeat(100000) + '<a class="result-link" href="https://example.org/z">Z</a>';
+  const { ws: slow } = rig({ answers: { 'lite.duckduckgo.com': () => hostile } });
+  const ctl = new AbortController();
+  const stopped = slow.search('hub test', { signal: ctl.signal });
+  setTimeout(() => ctl.abort(), 300);
+  const t0 = Date.now();
+  await assert.rejects(stopped, (e) => e.name === 'AbortError' && e.message === 'Stopped.');
+  assert.ok(Date.now() - t0 < 2000, 'Stop ended the parse at once');
+  const done = new AbortController(); done.abort();
+  const { ws, calls } = rig({ webSearch: { order: ['duckduckgo'] } });
+  await assert.rejects(ws.search('x', { signal: done.signal }), (e) => e.name === 'AbortError');
+  assert.strictEqual(calls.length, 0);
+  const { ws: ws2, calls: calls2 } = rig({ providerKeys: { perplexity: 'k' }, answers: { 'api.perplexity.ai': () => { ctl2.abort(); return new Error('boom'); } } });
+  const ctl2 = new AbortController();
+  await assert.rejects(ws2.search('x', { signal: ctl2.signal }), (e) => e.name === 'AbortError');
+  assert.ok(!calls2.some(c => c.host === 'lite.duckduckgo.com'), 'an abort is not a reason to try the next backend');
+});
+
+test('Stop during a slow DuckDuckGo answer ends the download, and the listener is gone afterwards', async () => {
+  const { getEventListeners } = require('events');
+  const ctl = new AbortController();
+  let seen = null;
+  // a stand-in fetch that only ends when its signal aborts
+  const slow = createWebSearch({
+    getSetting: () => ({}), getProviderKey: () => '', getProviderUrl: () => '', log: () => {}, dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'ws-')),
+    fetchImpl: (url, init) => new Promise((_, reject) => { seen = init.signal; init.signal.addEventListener('abort', () => reject(new Error('aborted'))); setTimeout(() => ctl.abort(), 10); }),
+  });
+  const t0 = Date.now();
+  await assert.rejects(slow.search('anything', { signal: ctl.signal }), (e) => e.name === 'AbortError');
+  assert.ok(Date.now() - t0 < 2000, 'ended at Stop, not at the timeout');
+  assert.ok(seen && seen.aborted, 'the fetch was given an aborted signal');
+  assert.strictEqual(getEventListeners(ctl.signal, 'abort').length, 0, 'the listener is removed');
+});
+
+test('an answer is read with a limit: more than 8 MB of text is an error, and the chain carries on', async () => {
+  const big = 'x'.repeat(9 * 1024 * 1024);
+  const { ws } = rig({ answers: { 'lite.duckduckgo.com': () => big } });
+  const r = await ws.search('anything');
+  assert.strictEqual(r.results.length, 0);
+  assert.match(r.tried[0].error, /too large/);
+});
+
+test('an answer that starts with a byte order mark is still read as JSON (as Response.text() did)', async () => {
+  const { readLimited } = require('../lib/web-fetch');
+  const r = new Response(Buffer.from('\ufeff{"a":1}', 'utf8'));
+  assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(await readLimited(r, 100))), { a: 1 });
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'lib', 'web-search.js'), 'utf8'), /readAnswer = async \(r\) => new TextDecoder\(\)\.decode\(/);
+});

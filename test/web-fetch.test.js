@@ -38,7 +38,7 @@ function rig(o = {}) {
   const dnsMap = { 'example.com': ['93.184.216.34'], 'docs.github.com': ['140.82.112.3'], 'evil.example': ['10.0.0.5'], 'tail.example': ['100.64.0.10'], ...(o.dns || {}) };
   const lookup = async (h) => { const a = dnsMap[h]; if (!a) { const e = new Error('ENOTFOUND'); e.code = 'ENOTFOUND'; throw e; } return a.map(address => ({ address })); };
   const execCalls = [];
-  const exec = async (file, args, opts) => { execCalls.push([file, ...args]); if (opts) execCalls[execCalls.length - 1].opts = opts; if (o.exec) return o.exec(file, args); if (file === 'pdftotext') return { stdout: 'PDF TEXT\fpage two' }; const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; };
+  const exec = async (file, args, opts) => { execCalls.push([file, ...args]); if (opts) execCalls[execCalls.length - 1].opts = opts; if (o.exec) return o.exec(file, args, opts); if (file === 'pdftotext') return { stdout: 'PDF TEXT\fpage two' }; const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; };
   const settings = { webFetch: o.webFetch || {} };
   let t = 1_000_000;
   const wf = createWebFetch({
@@ -588,4 +588,115 @@ test('with whole: true the dialogs are gone too and everything else is there', (
   assert.ok(markdown.includes(realText.trim()), 'the real text is there');
   assert.ok(!markdown.includes(dialogText.trim()), 'the dialog text is gone');
   assert.ok(markdown.includes('Aside note kept in the whole text.'), 'everything else is there');
+});
+
+// ── a body is read with a limit on the DECODED bytes; Stop reaches pdftotext; a too-complex render is not turned into "empty" ──
+const http = require('http');
+const zlib = require('zlib');
+const MB = 1024 * 1024;
+
+/** A gzip body of a few hundred KB that unpacks to `mb` MB of `fill`, built without ever holding the plain bytes. */
+async function gzipOf(mb, fill) {
+  const gz = zlib.createGzip(); const parts = [];
+  gz.on('data', (c) => parts.push(c));
+  const done = new Promise((res) => gz.on('end', res));
+  const block = Buffer.alloc(MB, fill);
+  for (let i = 0; i < mb; i++) if (!gz.write(block)) await new Promise((res) => gz.once('drain', res));
+  gz.end(); await done;
+  return Buffer.concat(parts);
+}
+const serve = (handler) => new Promise((resolve) => { const srv = http.createServer(handler); srv.listen(0, '127.0.0.1', () => resolve({ srv, base: `http://127.0.0.1:${srv.address().port}` })); });
+const realFetch = () => createWebFetch({ getSetting: () => ({}), blockedPorts: () => new Set(), log: () => {} });
+
+test('a small gzip body that unpacks to 300 MB is refused as too large, quickly, without the memory growing', async () => {
+  for (const fill of [0, 0x20]) {   // zeros, then spaces
+    const gz = await gzipOf(300, fill);
+    assert.ok(gz.length < 1024 * 1024, `the compressed body is small (${gz.length})`);
+    const { srv, base } = await serve((req, res) => { res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }); res.write(gz.subarray(0, 1000)); res.end(gz.subarray(1000)); });   // no content-length
+    try {
+      global.gc && global.gc();
+      const before = process.memoryUsage().rss; const t0 = Date.now();
+      await assert.rejects(realFetch().fetchPage(`${base}/x`, { allowPrivate: true }), /too large \(>4194304 bytes\)/);
+      const grew = (process.memoryUsage().rss - before) / MB;
+      console.log(`# gzip bomb (fill ${fill}): ${gz.length} bytes -> refused in ${Date.now() - t0} ms, rss grew ${grew.toFixed(1)} MB`);
+      assert.ok(Date.now() - t0 < 5000, 'refused quickly');
+      assert.ok(grew < 100, `rss grew by ${grew} MB`);
+    } finally { srv.closeAllConnections(); srv.close(); }
+  }
+});
+
+test('a chunked body over the limit is refused; one under it is read whole', async () => {
+  const { srv, base } = await serve((req, res) => {
+    const n = req.url === '/big' ? 6 : 1;
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    let i = 0; const next = () => { if (i++ >= n) return res.end(); res.write(Buffer.alloc(MB, 0x61), next); }; next();
+  });
+  try {
+    const wf = realFetch();
+    await assert.rejects(wf.fetchPage(`${base}/big`, { allowPrivate: true }), /too large \(>4194304 bytes\)/);
+    const p = await wf.fetchPage(`${base}/small`, { allowPrivate: true, maxLength: 200000 });
+    assert.strictEqual(p.length, MB);
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test('readLimited: the stream is cancelled at the limit, and the bytes come back in an own ArrayBuffer', async () => {
+  const { readLimited } = require('../lib/web-fetch');
+  let pulls = 0, cancelled = false;
+  const endless = new Response(new ReadableStream({ pull(c) { pulls++; c.enqueue(new Uint8Array(MB)); }, cancel() { cancelled = true; } }));
+  await assert.rejects(readLimited(endless, 3 * MB), /too large \(>3145728 bytes\)/);
+  assert.ok(cancelled && pulls <= 5, `cancelled after ${pulls} pulls`);
+  const small = await readLimited(new Response('abc'), MB);
+  assert.strictEqual(small.toString(), 'abc');
+  assert.strictEqual(small.buffer.byteLength, 3, 'not a pooled buffer');
+  assert.strictEqual((await readLimited({ arrayBuffer: async () => Buffer.alloc(5) }, 10)).length, 5);
+  await assert.rejects(readLimited({ body: null, text: async () => 'x'.repeat(11) }, 10), /too large/);
+});
+
+test('Jina Reader\'s answer has the same byte limit', async () => {
+  let pulls = 0;
+  const wf = createWebFetch({
+    getSetting: () => ({ jina: true }), blockedPorts: () => new Set(), lookup: async () => [{ address: '93.184.216.34' }], log: () => {},
+    fetchImpl: async (url) => String(url).startsWith('https://r.jina.ai/')
+      ? new Response(new ReadableStream({ pull(c) { pulls++; c.enqueue(new Uint8Array(MB)); } }), { status: 200 })
+      : { ok: false, status: 404, url: String(url), headers: new Map(), arrayBuffer: async () => Buffer.alloc(0) },
+  });
+  await assert.rejects(wf.fetchPage('https://example.com/blocked'), /too large \(>4194304 bytes\)/);
+  assert.ok(pulls <= 8, `read ${pulls} MB`);
+});
+
+const SHELL = '<html><head><title>App</title><script src="a.js"></script></head><body><div id="root"></div></body></html>';
+const tooComplex = () => { const e = new Error('This page is too complex to read safely, so it was not read. Try another page on the same subject.'); e.code = 'PAGE_TOO_COMPLEX'; return e; };
+
+test('a rendered page that is too complex, with an empty plain page: the sentence is thrown, Jina is not asked, nothing is cached', async () => {
+  const r = rig({ pages: { 'https://example.com/app': { body: SHELL } }, webFetch: { jina: true }, renderer: async () => { throw tooComplex(); } });
+  await assert.rejects(r.wf.fetchPage('https://example.com/app', { allowPrivate: true }), /too complex to read safely/);
+  assert.ok(!r.calls.some(c => c.url.includes('r.jina.ai')), 'no Jina request');
+  assert.strictEqual((await r.wf.status()).cacheEntries, 0, 'nothing cached');
+  const forced = rig({ pages: { 'https://docs.github.com/a': { body: ARTICLE } }, renderer: async () => { throw tooComplex(); } });
+  await assert.rejects(forced.wf.fetchPage('https://docs.github.com/a', { allowPrivate: true, render: true }), /too complex to read safely/);
+});
+
+test('a readable plain page is returned as it is when the browser is not needed (a too-complex render is never asked for)', async () => {
+  let renders = 0;
+  const r = rig({ pages: { 'https://docs.github.com/a': { body: ARTICLE } }, renderer: async () => { renders++; throw tooComplex(); } });
+  const p = await r.wf.fetchPage('https://docs.github.com/a', { allowPrivate: true });
+  assert.strictEqual(p.via, 'fetch'); assert.match(p.markdown, /filler text/); assert.strictEqual(renders, 0);
+});
+
+test('Stop during pdftotext: rejected with AbortError, the signal went to exec, nothing is cached', async () => {
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(100)]);
+  const ctl = new AbortController();
+  let seen = null;
+  const r = rig({ pages: { 'https://example.com/doc.pdf': { body: pdf, type: 'application/pdf' } },
+    exec: (file, args, opts) => new Promise((_, reject) => { seen = opts.signal; opts.signal.addEventListener('abort', () => { const e = new Error('The operation was aborted'); e.name = 'AbortError'; e.code = 'ABORT_ERR'; reject(e); }); setTimeout(() => ctl.abort(), 10); }) });
+  await assert.rejects(r.wf.fetchPage('https://example.com/doc.pdf', { signal: ctl.signal }), (e) => e.name === 'AbortError');
+  assert.strictEqual(seen, ctl.signal, 'the signal was handed to exec');
+  assert.strictEqual((await r.wf.status()).cacheEntries, 0);
+});
+
+test('a page whose signal fires after the work is done is neither cached nor returned', async () => {
+  const ctl = new AbortController();
+  const r = rig({ pages: { 'https://example.com/doc.pdf': { body: Buffer.from('%PDF-1.4 x'), type: 'application/pdf' } }, exec: async () => { ctl.abort(); return { stdout: 'text' }; } });
+  await assert.rejects(r.wf.fetchPage('https://example.com/doc.pdf', { signal: ctl.signal }), (e) => e.name === 'AbortError');
+  assert.strictEqual((await r.wf.status()).cacheEntries, 0);
 });
