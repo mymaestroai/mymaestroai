@@ -121,6 +121,7 @@ Object.assign(free, {
   'bold text in a table': body('// | **kill** | 3 |\n// | kill | **x** |') + 'node W/a.mjs',
   'bold text, only written': `cat > W/a.md <<'EOF'\n| kill | **often** |\n| [kill](x) | ?? |\nEOF`,
   'loop with its number in a pattern': body('// kill | **two** | 3" wide') + `cd W/ && node a.mjs | head -5; for r in 1 2 3; do grep -n "^| $r " o.md | cut -c1-80; done`,
+  'cd && run && loop': body('// kill | **two** | 3" wide') + `cd W/ && node a.mjs && for r in 1 2 3; do grep -n "^| $r " o.md; done`,
   'browser picture beside it': body('// kill | **two** | 3" |') + `node W/a.mjs; google-chrome --headless=new --screenshot=W/o.png --window-size=800,600 file://W/o.html 2>/dev/null; for r in 1 2; do grep "| $r" W/o.md; done`,
   'sed and awk beside it': body(row) + `node W/a.mjs | sed -n '1,5p' | awk '{print $1}'`,
 });
@@ -165,6 +166,13 @@ Object.assign(held, {
   'cd in the loop': `cat > a.mjs <<'EOF'\n${row}\nEOF\nfor d in x y; do cd $d; node a.mjs; done`,
   'run in a loop after a cd': `cat > W/a.mjs <<'EOF'\n${row}\nEOF\ncd W/x; for i in 1 2; do node a.mjs; done`,
   'cd inside a condition': `cat > a.mjs <<'EOF'\n${row}\nEOF\nif [ -d x ]; then cd x; fi; node a.mjs`,
+  'run before it is written': `node W/a.mjs; ` + body(row),
+  'run before and after': `node W/a.mjs; ` + body(row) + 'node W/a.mjs',
+  'the write is skipped': `false && ` + body(row) + 'node W/a.mjs',
+  'the write after ||': `true || ` + body(row) + 'node W/a.mjs',
+  'the write in a condition': `if [ -f x ]; then\n` + body(row) + 'fi\nnode W/a.mjs',
+  'the write in the background': `cat > W/a.mjs <<'EOF' &\n${row}\nEOF\nnode W/a.mjs`,
+  'the write in a group': `(cat > W/a.mjs <<'EOF'\n${row}\nEOF\n)\nnode W/a.mjs`,
   'variable changed between': `D=W/x; cat > $D/a.mjs <<'EOF'\n${row}\nEOF\nD=W/y; node $D/a.mjs`,
   'replaced by a redirect': body(row) + 'echo x > W/a.mjs; node W/a.mjs',
   'replaced by a copy': body(row) + 'cp W/b.mjs W/a.mjs; node W/a.mjs',
@@ -264,4 +272,21 @@ test('speed: a 200000-char heredoc body is decided in under 2000 ms', () => {
   const d = decide({ agent: { name: 'a1', category: 'worker' }, tool: 'Bash', input: { command }, cwd: W, byAction: false });
   const ms = Date.now() - t0;
   assert.ok(ms < 2000, `heredoc body command took ${ms} ms (decision ${d.decision})`);
+});
+test('a quoted body never makes the answer stricter: rule words after a bar and a bracket, a dot or a quote', () => {
+  const words = ['reboot', 'shutdown', 'kill 1', 'pkill x', 'systemctl stop x', 'mkfs', 'git push -f', 'mail a', 'nc a 1', 'telnet a', 'crontab x'];
+  const before = ['|). ', '|]. ', '|).\n'];
+  for (const byAction of [false, true]) for (const w of words) for (const b of before) for (const tail of ['', '\nls ' + W, '\necho done']) {
+    const command = "cat > " + W + "/a.md <<'EOF'\n" + b + w + "\nEOF" + tail;
+    const r = decide({ agent: { name: 'a1', category: 'worker' }, tool: 'Bash', input: { command }, cwd: W, byAction });
+    const plain = decide({ agent: { name: 'a1', category: 'worker' }, tool: 'Bash', input: { command: "cat > " + W + "/a.md <<'EOF'\n" + w + "\nEOF" + tail }, cwd: W, byAction });
+    assert.equal(r.decision, plain.decision, JSON.stringify([b, w, tail]) + ' never stricter');
+  }
+});
+
+test('only the kill rule falls away for a quoted body: the other rule words keep their answer there', () => {
+  for (const byAction of [false, true]) for (const w of ['reboot', 'shutdown', 'git reset --hard', 'mkfs', 'mail a@example.com', 'telnet h']) {
+    const command = "cat > " + W + "/a.mjs <<'EOF'\nconst c=`x | kill | ${w} | y`;\n// " + w + " | `z`\nEOF\nnode " + W + "/a.mjs";
+    assert.equal(decide({ agent: { name: 'a1', category: 'worker' }, tool: 'Bash', input: { command }, cwd: W, byAction }).decision, 'deny', w);
+  }
 });
