@@ -133,6 +133,13 @@ test('a member\'s boss: counts only (no blurb, no model, no first lines, and the
   assert.deepEqual(help.activity.requests_by_model, [{ tier: 'cost-effective', requests: 5, failed: 1 }], 'a member\'s agent shows the tier of its model, never the id');
 });
 
+test('telemetryRows null (the usage ledger could not be read): the facts say so instead of showing nothing', () => {
+  const list = roster();
+  const boss = list.find(a => a.name === 'studio');
+  const f = R.reviewFacts({ boss, agentsList: list, adminIds: ADMINS, transcript: fakeTranscript(), handOffs: HO, telemetryRows: null, models: MODELS, tierOf, now: NOW });
+  assert.equal(f.requests_by_model_note, 'The usage ledger could not be read: requests by model are missing here, not zero.');
+});
+
 test('low_history: fewer than 20 person + hand-off turns in the window; a team with enough is not', () => {
   assert.equal(facts().f.low_history, false, '14 + 3 + 3 + 1 = 21');
   const few = { counts: { studio: { turns: { user: 5, hand_off: 2, schedule: 90 }, tools: {} }, writer: { turns: {}, tools: {} }, editor: { turns: {}, tools: {} } } };

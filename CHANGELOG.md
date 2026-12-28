@@ -6,6 +6,7 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **The weekly team review sees all the work, not only what failed.** Your lead agent's report on how agents were used counted only failed calls, so a busy week could look like a handful of failures. It now counts every turn: per agent, with the models, who started the work, what it would cost at API prices, and temporary workers under the agent that started them. If the numbers can't be read, it says so.
 - **Two local models on one graphics card take turns fairly.** When two agents used different models on the same card, a busy one could keep the other waiting without end. Your Maestro now lets them go in the order they asked, and says so when one is waiting for the graphics card. Models on different cards still work at the same time.
 - **A local model that refuses a request while it is loading no longer looks silent.** The refusal was lost and the agent said that the model returned nothing. Your Maestro now reads it, so a thinking level the model doesn't take is put right at once, and any other reason is shown.
 - **A script or a note may contain the word "kill" again.** Your Maestro refused to save a script when a text in it had the word near a vertical bar and a backtick, and refused short Node and Python commands that only printed the word or had it in a comment. Both now go through when nothing in the command can run that text or stop a program. Everything else is refused as before.
