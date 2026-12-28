@@ -6,6 +6,8 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+- **Two local models on one graphics card take turns fairly.** When two agents used different models on the same card, a busy one could keep the other waiting without end. Your Maestro now lets them go in the order they asked, and says so when one is waiting for the graphics card. Models on different cards still work at the same time.
+- **A local model that refuses a request while it is loading no longer looks silent.** The refusal was lost and the agent said that the model returned nothing. Your Maestro now reads it, so a thinking level the model doesn't take is put right at once, and any other reason is shown.
 - **A script or a note may contain the word "kill" again.** Your Maestro refused to save a script when a text in it had the word near a vertical bar and a backtick, and refused short Node and Python commands that only printed the word or had it in a comment. Both now go through when nothing in the command can run that text or stop a program. Everything else is refused as before.
 - **A voice that can't be loaded no longer switches voice off.** When a missing voice arrived later but could not be loaded, your Maestro stopped speaking, although another voice had been working. That voice now keeps speaking. Only the faulty one is set aside, the voice screen says why, and it is tried again once a day. Voice goes off only when no voice can be loaded.
 - **A person's lead agent says plainly when an administrator asks it to make or change agents.** It does that only when its own person types in the chat. An administrator now hears so at once, with where to do it instead: the Users page or the agent's own settings.

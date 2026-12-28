@@ -180,7 +180,8 @@ test('(5) a consultation\'s behind payload carries pausable:true (and label null
 test('(6) while a person\'s message waits, a hub-started turn for that agent is answered busy and the person\'s message runs first', async () => {
   starts.length = 0;
   // a waiting message with the agent free: the hub's own turn must not slip in front of it
-  const fake = { agent: B, clientId: 'fake', res: { write() {}, end() {}, writableEnded: false }, dead: true };
+  await tick(1100);   // the 1 s poll of an earlier test ends itself once nobody waits; a leftover one would release the stand-in below
+  const fake = { agent: B, clientId: 'fake', res: { write() {}, end() {}, writableEnded: false }, dead: true, finish() {} };
   T.ownerWaiters.set(B, [fake]);
   try {
     await assert.rejects(sdkChat.startHubTurn(B, 'notice-6', { origin: { kind: 'job_notice' } }), (e) => e.status === 409);

@@ -211,9 +211,15 @@ test('a docker that throws synchronously: exec does not reject, it gives code 1 
 const HAS_SETSID = process.platform === 'linux' && !spawnSync('setsid', ['--version']).error;
 test('the real kill script on this host: the command\'s group dies, an unrelated process lives', { skip: !HAS_SETSID && 'needs Linux setsid' }, async () => {
   // a docker stand-in that really runs what comes after the container name
-  const real = (c) => {
+  let bg = null;
+  const real = async (c) => {
     const a = c.args;
     if (a[0] !== 'exec') return ok();
+    // The 700 ms limit runs from the call of exec, not from the start of the shell: on a busy computer the shell may not have
+    // run yet when the limit fires, and the kill then (rightly) cancels a command that never printed. The kill is held back
+    // until the command is really running (it has written the pid of its background child), so the test still proves
+    // the kill of a running group.
+    if (isKill(c)) await until(() => { try { return /\n$/.test(fs.readFileSync(bg, 'utf8')); } catch { return false; } }, 30000);
     let i = 1, cwd = process.cwd();
     while (a[i] === '-w' || a[i] === '-e') { if (a[i] === '-w') cwd = a[i + 1]; i += 2; }
     const rest = a.slice(i + 1);
@@ -227,7 +233,7 @@ test('the real kill script on this host: the command\'s group dies, an unrelated
   };
   const s = setup(real);
   const other = spawn('sleep', ['30'], { stdio: 'ignore' });
-  const bg = path.join(s.dir, 'bg.pid');
+  bg = path.join(s.dir, 'bg.pid');
   try {
     const r = await s.sb.exec(s.agent, `echo partial; sleep 30 & echo $! > ${bg}; sleep 30`, { timeoutMs: 700 });
     assert.ok(r.stdout.includes('partial'), JSON.stringify(r));

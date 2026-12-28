@@ -194,12 +194,13 @@ test('(d) a repeated client_id moves the connection but keeps the first message;
 
 test('(e) the consultation queue yields to a waiting owner message', async () => {
   starts.length = 0;
+  await tick(1100);   // the 1 s poll of an earlier test ends itself once nobody waits; a leftover one would release the stand-in below
   const job = cq.getConsultQueue().enqueue({ from: A2, to: B, prompt: 'queued-e' });
   assert.ok(job.ok);
-  const fake = { agent: B, clientId: 'fake', res: { write() {}, end() {}, writableEnded: false }, dead: true };
+  const fake = { agent: B, clientId: 'fake', res: { write() {}, end() {}, writableEnded: false }, dead: true, finish() {} };
   T.ownerWaiters.set(B, [fake]);
   T.drainConsultQueue(0);
-  await tick(100);   // short: the 1 s poll must not release the stand-in waiter (it has no connection) inside this window
+  await tick(100);
   assert.ok(!startedMessages().some(m => /queued-e/.test(m)), 'not started while an owner message waits');
   assert.strictEqual(cq.getConsultQueue().pendingFor(B).length, 1);
   T.ownerWaiters.delete(B);
