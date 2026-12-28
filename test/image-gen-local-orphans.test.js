@@ -13,6 +13,17 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const alive = (pid) => { try { const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return s.slice(s.lastIndexOf(')') + 2, s.lastIndexOf(')') + 3) !== 'Z'; } catch { return false; } };
 const startOf = (pid) => { const s = fs.readFileSync(`/proc/${pid}/stat`, 'utf8'); return s.slice(s.lastIndexOf(')') + 1).trim().split(/\s+/)[19]; };
 const bootId = () => fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+// How long one look at every process of the computer takes right now (the stop's poll reads /proc/<pid>/stat of all of them).
+// On a busy computer that is seconds, and the stop's wait is made of such looks: its bounds are the grace plus a few looks.
+function lookMs() {
+  let worst = 0;
+  for (let k = 0; k < 3; k++) {
+    const t = performance.now();
+    for (const nm of fs.readdirSync('/proc')) if (/^\d+$/.test(nm)) { try { fs.readFileSync(`/proc/${nm}/stat`, 'utf8'); } catch {} }
+    worst = Math.max(worst, performance.now() - t);
+  }
+  return worst;
+}
 async function waitFor(fn, ms = 5000) { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting'); await sleep(25); } }
 
 // A fake picture program: the instruction picks the behaviour. It writes its own pid and its child's pid next to itself.
@@ -74,10 +85,11 @@ test('stopLocalJobs: a program that exits on SIGTERM: group and its child are go
   const r = rig();
   const { settled } = await running(r, 'term');
   const pid = r.pidOf('.pid'), child = r.pidOf('.child');
+  const look = lookMs();
   const t0 = Date.now();
   const res = stopLocalJobs({ killAfterMs: 300, finalWaitMs: 500 });
   assert.deepStrictEqual(res, { stopped: 1, stillRunning: 0 });
-  assert.ok(Date.now() - t0 < 1500, 'did not wait for the full grace');
+  assert.ok(Date.now() - t0 < 1500 + 4 * look, `did not wait for the full grace (${Date.now() - t0} ms, one look at /proc ${Math.round(look)} ms)`);
   assert.strictEqual(alive(pid), false, 'the program is gone');
   assert.strictEqual(alive(child), false, 'the process the program started (same group) is gone too');
   assert.deepStrictEqual(r.jobs(), [], 'work folder removed');
@@ -92,12 +104,13 @@ test('stopLocalJobs: a program that ignores SIGTERM is killed after killAfterMs;
   const r = rig();
   const { settled } = await running(r, 'stubborn');
   const pid = r.pidOf('.pid'), child = r.pidOf('.child');
+  const look = lookMs();
   const t0 = Date.now();
   const res = stopLocalJobs({ killAfterMs: 300, finalWaitMs: 2000 });
   const took = Date.now() - t0;
   assert.deepStrictEqual(res, { stopped: 1, stillRunning: 0 });
   assert.ok(took >= 250, 'waited for the grace first: ' + took);
-  assert.ok(took < 300 + 2000 + 1000, 'bounded: ' + took);
+  assert.ok(took < 300 + 2000 + 1000 + 4 * look, `bounded: ${took} (one look at /proc ${Math.round(look)} ms)`);
   assert.strictEqual(alive(pid), false); assert.strictEqual(alive(child), false, 'its child is gone too');
   assert.deepStrictEqual(r.jobs(), []);
   assert.ok((await Promise.race([settled, sleep(4000).then(() => 'hang')])) instanceof Error);
@@ -185,8 +198,8 @@ test('cleanup (e): a missing or garbage record: the folder is removed, nothing i
 test('cleanup (f): the parent missing: returns at once, nothing created', async () => {
   const gone = path.join(os.tmpdir(), 'imgclean-never-' + process.pid, 'work');
   const t0 = Date.now();
-  assert.deepStrictEqual(await cleanupLocalLeftovers(opts(gone)), { folders: 0, stopped: 0, notOurs: 0, skipped: 0 });
-  assert.ok(Date.now() - t0 < 200);
+  assert.deepStrictEqual(await cleanupLocalLeftovers(opts(gone, { killAfterMs: 60000, finalWaitMs: 60000 })), { folders: 0, stopped: 0, notOurs: 0, skipped: 0 });
+  assert.ok(Date.now() - t0 < 20000, 'none of its waits (a minute each) was taken');
   assert.ok(!fs.existsSync(path.dirname(gone)));
 });
 
