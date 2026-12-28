@@ -6,6 +6,10 @@ All notable changes to My Maestro AI are recorded here. The format follows
 
 ## [Unreleased]
 
+## [5.13.3] - 2026-12-27
+
+A small fix release: a web page, a data file or an email can no longer freeze your Maestro.
+
 - **A web page or an email can no longer freeze your Maestro.** A page, a data file or an email made of thousands of nested or broken tags could keep your Maestro busy for minutes, and nobody got an answer meanwhile. Pages and data files are now read apart from everything else, with a limit of 10 seconds and a memory limit; the agent is told when one is too complex. Stop ends the reading too. Emails are cleaned in a way that stays fast.
 
 ## [5.13.2] - 2026-12-26
@@ -1723,7 +1727,8 @@ memory pool, max-length continuations, context footer with category breakdown,
 dream system, Tiger Team enhancements, oMLX provider support, image
 passthrough to local models, and git-sync "Discard Changes & Update".
 
-[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.2...dev
+[Unreleased]: https://github.com/mymaestroai/mymaestroai/compare/v5.13.3...dev
+[5.13.3]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.3
 [5.13.2]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.2
 [5.13.1]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.1
 [5.13.0]: https://github.com/mymaestroai/mymaestroai/tree/v5.13.0
