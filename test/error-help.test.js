@@ -136,7 +136,8 @@ test('wired into the replies: the API route and the OpenAI Responses failure; ra
   assert.match(chat, /if \(!terminalError\) writeAutoMemory\(agentName, userMessage, fullResponse\)/, 'a failed reply is not written to the agent\'s session notes');
   assert.doesNotMatch(chat, /\[Error: \$\{e\.message\}\]|Network error occurred/, 'the raw texts are gone from replies');
   assert.match(chat, /console\.error\(`\[chat\] \$\{agentName\}: stream error:`, e\.message\);/);
-  assert.match(gw, /err\.status = response\.status;/);
+  assert.match(gw, /const err = providerError\(response\.status, text, /);
+  assert.match(gw, /err\.status = status;/);
   assert.match(gw, /content: `\\n\\n\$\{require\('\.\/error-help'\)\.text\(errMsg, \{ provider: 'openai' \}\)\}`/);
   assert.doesNotMatch(gw, /\[Error: \$\{errMsg\}\]/);
 });
