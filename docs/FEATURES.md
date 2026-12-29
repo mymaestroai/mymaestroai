@@ -53,6 +53,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - [Welcome and help](#welcome-and-help)
 - [Try a model](#try-a-model)
 - [A mailbox for an agent](#a-mailbox-for-an-agent)
+- [Full control of their own agents](#full-control-of-their-own-agents)
 
 ## Ask your Maestro what it can do
 
@@ -382,7 +383,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 
 *AI models that run on this computer, so they stay private and free.*
 
-- **What it does:** Turned on, your Maestro starts a local-model helper and lists the models you set up on this computer so your agents can use them instead of a service. The Local models page has a table of the models with Load, Test, Unload, Edit and Remove, and it shows whether the helper is running, which models are loaded, the engine details and a log. Loaded models unload after a while of not being used, to free memory.
+- **What it does:** Turned on, your Maestro starts a local-model helper and lists the models you set up on this computer so your agents can use them instead of a service. The Local models page has a table of the models with Load, Test, Unload, Edit and Remove, and it shows whether the helper is running, which models are loaded, the engine details and a log. Loaded models unload after a while of not being used, to free memory. On a computer with two or more NVIDIA graphics cards you can choose the card for each model, and one model per card stays ready at the same time.
 - **When it helps:** When you want answers to stay on your own computer, or when you would rather not pay per use.
 - **Cost or risk:** Local models use a lot of memory and processing and may slow the computer down. There is no per-use charge.
 - **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
@@ -536,7 +537,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 
 *A main agent hands a long job to another agent and stays free to talk.*
 
-- **What it does:** A main agent can hand a long job, such as development or a long piece of writing, to another agent and be free to talk with you at once. The job shows on one line above the message box; the other agent keeps a status note next to the brief and its report comes back to your agent when it is done. You can open the job from that line to see who is on it, its state, and the status or the brief itself. A job cut short by a restart of your Maestro or by the plan's usage limit resumes by itself, up to 3 times, on the same agent and model, and so do scheduled tasks and questions one agent was answering for another that a restart cut short.
+- **What it does:** A main agent can hand a long job, such as development or a long piece of writing, to another agent and be free to talk with you at once. The job shows on one line above the message box; the other agent keeps a status note next to the brief and its report comes back to your agent when it is done. You can open the job from that line to see who is on it, its state, and the status or the brief itself. A job cut short by a restart of your Maestro or by the plan's usage limit resumes by itself, up to 3 times, on the same agent and model, and so do scheduled tasks and questions one agent was answering for another that a restart cut short. The agent handing work over can also list up to ten conditions that finished work has to meet, and the other agent ends its report with met or not met for each; your Maestro counts them at the top of the report, and a project of handed work can keep a design record in a folder of four short files.
 - **When it helps:** When you ask for a long piece of work and do not want to wait, and you still want to talk to your main agent while it goes on.
 - **Cost or risk:** The other agent uses your plan or money while it works, and the handing agent may start follow-ups after the job ends.
 - **Default:** On a new install: on. On an install that already existed: off until you switch it on.
@@ -566,7 +567,7 @@ Each feature in plain words; your Maestro answers from the same list when you as
 
 *The pieces of work you asked for, each with its state and latest progress.*
 
-- **What it does:** The Tasks view lists the work you asked for, newest first, each with its title, its current state (Working, Waiting for you, Queued, Done, Failed or Stopped), who is on it, when you asked, and an expected finishing time when there is one. When a project is waiting for you, it says what you need to decide and takes you to the question; when it is done, it shows the result and the report. You can stop a project from its row, and your Maestro says what will stop and keeps the finished work and files.
+- **What it does:** The Tasks view lists the work you asked for, newest first, each with its title, its current state (Working, Waiting for you, Queued, Done, Failed or Stopped), who is on it, when you asked, and an expected finishing time when there is one. When a project is waiting for you, it says what you need to decide and takes you to the question; when it is done, it shows the result and the report. You can stop a project from its row, and your Maestro says what will stop and keeps the finished work and files. A project that agents hand work on can also keep a design record: a folder of four short files that says what the project is, how it works now, each decision with its reason and the changes made, which a new agent or you can read later.
 - **When it helps:** When you have several things in flight and want to see what is going on, what is waiting on you, and stop something before it goes further.
 - **Cost or risk:** None.
 - **Default:** On a new install: always on. On an install that already existed: always on.
@@ -728,3 +729,16 @@ Each feature in plain words; your Maestro answers from the same list when you as
 - **Settings:** OPT-1115, OPT-1116, OPT-1117, OPT-1118, OPT-1119
 - **Tools:** mail_draft, mail_read, mail_search, mail_send
 - **Added:** 2026-12-05
+
+## Full control of their own agents
+
+*Let a member make, change and delete their own agents, and pick the models for them.*
+
+- **What it does:** On the Users page, each member has a button 'Full control of their own agents'. Switched on, that person can create, change and delete their own agents and choose the models. They never reach your agents, other people, or your Maestro's settings. You decide which models they may use: everything your plan and this computer include, or only the ones you tick. Models that cost money for each use are all off until you tick them, and then you must set a monthly limit in dollars. The page shows what they have spent this month. Before it saves, it tells you about any of their agents that could not run on their present model. Switching it off keeps their agents and settings and takes the extra controls away at once.
+- **When it helps:** When someone in the household wants to build their own helpers without asking you each time, and you trust them with it.
+- **Cost or risk:** None by itself. Models that cost money for each use are charged to you, up to the monthly limit you set.
+- **Default:** On a new install: off until you switch it on. On an install that already existed: off until you switch it on.
+- **Where:** the desktop screens, the phone
+- **Ask:** Open Users, find the person, and choose 'Full control of their own agents'.
+- **On its screen:** OPT-1127, OPT-1128, OPT-1129, OPT-1130
+- **Added:** 2026-12-26

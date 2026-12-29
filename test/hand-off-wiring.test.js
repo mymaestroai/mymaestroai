@@ -68,7 +68,7 @@ test('hand-off authorization is checked when any of the registered tool handlers
   assert.match(fn, /return rec\.category === 'primary' \|\| require\('\.\/agents'\)\.isLeadAgent\(agentName, /);
   assert.match(SDK, /function runHandOffTool\(name, args, agentName, consultationDepth\) \{\n  if \(!handOffOffered\(agentName, consultationDepth\)\) return Promise\.resolve\('Hand-offs can only be started from your own turn\.'\);/);
   assert.match(SDK, /mayTarget: \(caller, target\) => consultAllowed\(caller, target\),/, 'the consult_agent rule, unchanged');
-  assert.match(SDK, /member: isMemberTurn\(agentName\),\n  \}\);/);
+  assert.match(SDK, /member: isMemberTurn\(agentName\),\n(    \/\/ [^\n]*\n)?    features: \(\) => \(\{[^\n]*\n    design: \{[^\n]*\n  \}\);/);   // then the done means and design switches (behaviour changes hand-off-done-means, design-records)
 });
 
 test('the target\'s turns: consult depth (a consultation\'s tool exclusions) with origin.handOff and never consulted_by; workers and consults stay open to it', () => {

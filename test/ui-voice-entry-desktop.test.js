@@ -1,7 +1,7 @@
 'use strict';
 // Voice is easy to find, desktop page (part B1, reworked by part C1): the ⋯ menu item, the Voice group in Settings and its status lines, the Voice
-// panel's two lines, the microphone that appears ONLY when voice is ready (hidden while getting ready, failed or off), the 20 s status read while
-// getting ready, the Retry button, the one-time hint, and the Guide / help / welcome words.
+// panel's two lines, the microphone (normal when voice is ready; dimmed with the percentage while getting ready or failed, see voice-first-use.test.js;
+// hidden when off), the status read while getting ready (20 s, 3 s while installing), the Retry button, the one-time hint, and the Guide / help / welcome words.
 // The functions are taken from app.js and run against small fake browser objects.
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -23,17 +23,18 @@ function src(name) {
   assert.ok(end > 0, `${name} ends`);
   return app.slice(m.index, end + 6);
 }
-const NAMES = ['voiceMicState', 'voiceKind', 'voiceMbText', 'voicePctText', 'voiceSettingsLine', 'voiceAdminName', 'voiceAgentName', 'voiceOffText', 'voicePollWanted',
+const NAMES = ['voiceMicState', 'voiceKind', 'voiceMbText', 'voicePctText', 'voiceFallbackText', 'voiceSettingsLine', 'voiceAdminName', 'voiceAgentName', 'voiceOffText', 'voicePollWanted',
   'voiceWaitSchedule', 'voiceSummaryPaint', 'voicePaintSettings', 'voiceRetryNow', 'voicePaint', 'voiceMicIdleTitle', 'voiceHintKey', 'voiceHintSeen', 'voiceHintMark', 'voiceHintTarget', 'voiceHintBlocked',
-  'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintText', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'openVoiceSettings'];
-const CONSTS = ['VOICE_HINT_TEXT', 'VOICE_HINT_TEXT_SIMPLE', 'VOICE_HINT_DELAY_MS', 'VOICE_POLL_MS'];
+  'voiceHintOk', 'voiceHintHide', 'voiceHintDismiss', 'voiceHintPlace', 'voiceHintText', 'voiceHintShow', 'voiceHintTick', 'voiceReady', 'voiceUnused', 'openVoiceSettings', 'voiceGettingKind', 'voiceMicLookApply'];
+const CONSTS = ['VOICE_HINT_TEXT', 'VOICE_HINT_TEXT_SIMPLE', 'VOICE_HINT_DELAY_MS', 'VOICE_POLL_MS'];   // (VOICE_POLL_MS is the page's one line that also declares VOICE_POLL_INSTALLING_MS)
+const { voiceGettingReadyLabel, voiceStillReadyText } = require('../lib/ui-voice');
 
 function btn(id) {
   const attrs = {}, cls = new Set();
   return {
     id, style: {}, title: '', attrs, offsetParent: {}, innerHTML: '<svg>mic</svg>',
     classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c), toggle: (c, on) => { if (on === undefined ? !cls.has(c) : on) cls.add(c); else cls.delete(c); return cls.has(c); } },
-    has: (c) => cls.has(c), setAttribute: (k, v) => { attrs[k] = v; }, getAttribute: (k) => attrs[k],
+    has: (c) => cls.has(c), setAttribute: (k, v) => { attrs[k] = v; }, getAttribute: (k) => attrs[k], hasAttribute: (k) => k in attrs, removeAttribute: (k) => { delete attrs[k]; },
     getBoundingClientRect: () => ({ top: 700, left: 300, right: 340, width: 40, height: 40 }),
   };
 }
@@ -76,10 +77,11 @@ function makeEnv(o = {}) {
     questionOverlays: {},
     setTimeout: (f, ms) => { calls.timers.push({ f, ms }); return calls.timers.length; }, clearTimeout: () => { calls.cleared++; },
     Date: { now: () => 0 },
+    voiceGettingReadyLabel, voiceStillReadyText, voiceMicIdleLabel: () => 'Talk hands-free',
   };
   // voiceStatus and activeChat are `let`s of the page: the harness keeps them in one object the functions read through getters.
   const names = Object.keys(stubs).filter((n) => n !== 'voiceStatus' && n !== 'activeChat');
-  const body = CONSTS.map((c) => src(c)).join('\n') + '\nconst voiceHint = { el: null, chatId: null, due: 0 };\nlet voiceWaitTimer = null;\n'
+  const body = CONSTS.map((c) => src(c)).join('\n') + '\nconst voiceHint = { el: null, chatId: null, due: 0 };\nlet voiceWaitTimer = null, voiceWaitMs = 0;\n'
     + NAMES.map((n) => src(n)).join('\n')
     + '\nreturn { voiceMicState, voiceKind, voiceSettingsLine, voicePollWanted, voiceRetryNow, voiceWaitSchedule, voiceSummaryPaint, voicePaint, voiceMicIdleTitle, voiceHintTick, voiceHintDismiss, voiceHintHide, voiceHintKey, voiceOffText, openVoiceSettings, voiceHint,'
     + ' setStatus: (s) => { voiceStatus = s; }, setChat: (c) => { activeChat = c; }, getTimer: () => voiceWaitTimer };';
@@ -173,7 +175,8 @@ test('Settings, failed: the reason, the raw error in small text and Retry now fo
   assert.strictEqual(a.els['st-voice-raw'].textContent, 'ENOTFOUND host');
   assert.notStrictEqual(a.els['st-voice-raw'].style.display, 'none');
   assert.strictEqual(a.els['st-voice-retry'].style.display, '', 'Retry now shown');
-  assert.strictEqual(a.mic.style.display, 'none', 'and the microphone stays hidden');
+  assert.strictEqual(a.mic.style.display, '', 'changed on purpose: the microphone STAYS (dimmed, no percentage) so Simple is never left without a button');
+  assert.ok(a.mic.has('voice-getting'));
   const m = makeEnv({ admin: false }); m.api.setStatus({ ...st, error: undefined }); m.api.voicePaint();
   assert.match(m.els['st-voice-status'].textContent, /^Voice isn't ready/);
   assert.strictEqual(m.els['st-voice-retry'].style.display, 'none');
@@ -223,25 +226,26 @@ const tickAll = (e, ms) => { e.api.voiceHintTick(ms); };
 // ── the microphone: only when voice is ready ──
 const STATES = [
   ['ready', { enabled: true, ready: true }, true],
-  ['getting ready', { enabled: true, ready: false }, false],
-  ['installing', { enabled: true, ready: false, installing: true, progress: 0.42 }, false],
-  ['failed (failed)', { enabled: true, ready: false, failed: true }, false],
-  ['failed (error)', { enabled: true, ready: false, error: 'boom', failReason: 'network' }, false],
+  ['getting ready', { enabled: true, ready: false }, true],   // changed on purpose: it was hidden; now it stays, dimmed
+  ['installing', { enabled: true, ready: false, installing: true, progress: 0.42 }, true],
+  ['failed (failed)', { enabled: true, ready: false, failed: true }, true],
+  ['failed (error)', { enabled: true, ready: false, error: 'boom', failReason: 'network' }, true],
   ['off', { enabled: false, ready: false }, false],
   ['off but flagged ready', { enabled: false, ready: true }, false],
   ['unsupported', { enabled: true, ready: false, platformSupported: false }, false],
   ['never read', null, false],
 ];
-test('the microphone is shown only when voice is on and ready; no dimmed look exists', () => {
+test('the microphone is shown when voice is ready, never used, getting ready or failed (dimmed look only while getting ready or failed); hidden when off, unsupported or unread', () => {
   for (const [name, st, shown] of STATES) {
     const { api, mic } = makeEnv();
     api.setStatus(st);
     api.voicePaint();
     assert.strictEqual(mic.style.display !== 'none', shown, name + ': shown');
-    assert.strictEqual(mic.has('voice-wait-look') || mic.has('voice-off-look'), false, name + ': no dimmed look');
-    assert.strictEqual(api.voiceMicState(), shown ? 'ready' : 'hidden', name);
+    assert.strictEqual(mic.has('voice-wait-look') || mic.has('voice-off-look'), false, name + ': none of the old looks');
+    assert.strictEqual(mic.has('voice-getting'), /getting|installing|failed/.test(name), name + ': the getting-ready look only while getting ready or failed');
+    assert.strictEqual(api.voiceMicState(), st && st.enabled && st.ready ? 'ready' : 'hidden', name + ': the hint and the ready look key on ready alone');
   }
-  assert.ok(!/voice-wait-look|voice-off-look|voiceNotReadyTap|voiceMicLook|voiceMicStateTitle/.test(app + html), 'the non-ready looks, taps and titles are gone');
+  assert.ok(!/voice-wait-look|voice-off-look|voiceNotReadyTap|voiceMicStateTitle/.test(app + html), 'the old non-ready looks, taps and titles stay gone (the getting-ready look is voice-getting)');
 });
 
 test('mic title when ready names the agent in each mode; an idle ready mic keeps it', () => {
@@ -254,19 +258,19 @@ test('mic title when ready names the agent in each mode; an idle ready mic keeps
 });
 
 test('the Simple call look is not given a non-ready look; mode chip and settings button keep today\'s rule: only when ready', () => {
-  assert.ok(!/voiceMicLook/.test(src('simpleCallLook')));
+  assert.ok(!/voiceMicLook(?!Apply)/.test(src('simpleCallLook')));   // (changed on purpose: simpleCallLook ends in voiceMicLookApply, so the getting-ready name survives its repaint)
   assert.match(app, /querySelectorAll\('\.input-area \.voice-extra'\)\) b\.style\.display = voiceReady\(\) \? '' : 'none'/);
-  assert.match(app, /querySelectorAll\('\.input-area \.mic-btn'\)\) b\.style\.display = voiceReady\(\) \? '' : 'none'/);
+  assert.match(app, /b\.style\.display = voiceReady\(\) \|\| voiceUnused\(\) \|\| voiceGettingKind\(\) \? '' : 'none';/);   // ready, never used (the first press starts the setup), or getting ready / failed (dimmed)
 });
 
 test('the mic handler never records unless ready, and the tap ends the hint', () => {
   const m = src('voiceMicToggle');
   assert.ok(m.indexOf('voiceHintDismiss();') > 0 && m.indexOf('voiceHintDismiss();') < m.indexOf('voiceCallS.active'), 'the hint is dismissed first');
-  const g = m.indexOf('if (!voiceReady()) { hubToast(voiceOffText()); voiceRefreshStatus(); return; }');
+  const g = m.indexOf('if (!voiceReady()) { voiceNotReadyPress(); return; }');
   assert.ok(g > 0);
   assert.ok(g < m.indexOf('voiceCallStart('), 'no call');
   assert.ok(g < m.indexOf('voiceOpenMic('), 'no recording');
-  assert.match(src('voiceCallStart'), /if \(!voiceReady\(\)\) \{ hubToast\(voiceOffText\(\)\); return; \}/);
+  assert.match(src('voiceCallStart'), /if \(!voiceReady\(\)\) \{ voiceNotReadyPress\(\); return; \}/);
 });
 
 // ── the 20 s status read while getting ready ──
@@ -276,7 +280,7 @@ test('getting ready (and failed): the status is read again every 20 s while the 
     e.api.setStatus(st);
     e.api.voicePaint();
     assert.strictEqual(e.calls.timers.length, 1, JSON.stringify(st));
-    assert.strictEqual(e.calls.timers[0].ms, 20000);
+    assert.strictEqual(e.calls.timers[0].ms, st.installing ? 3000 : 20000, 'changed on purpose: every 3 s while installing (the percentage moves), 20 s otherwise');
     e.api.voicePaint();   // not scheduled twice
     assert.strictEqual(e.calls.timers.length, 1);
     e.calls.timers[0].f();
@@ -297,10 +301,12 @@ test('getting ready (and failed): the status is read again every 20 s while the 
 test('the microphone appears by itself when a status read turns ready (the hint may then show)', () => {
   const e = makeEnv();
   e.api.setStatus({ enabled: true, ready: false }); e.api.voicePaint();
-  assert.strictEqual(e.mic.style.display, 'none');
+  assert.strictEqual(e.mic.style.display, '', 'changed on purpose: while getting ready the microphone stays, dimmed');
+  assert.ok(e.mic.has('voice-getting'));
   tickAll(e, 1000); tickAll(e, 5000);
   assert.strictEqual(e.appended.length, 0, 'no hint before ready');
   e.api.setStatus({ enabled: true, ready: true }); e.api.voicePaint();
+  assert.ok(!e.mic.has('voice-getting'), 'the normal microphone is back');
   assert.notStrictEqual(e.mic.style.display, 'none', 'the microphone is painted');
   tickAll(e, 6000); tickAll(e, 7600);
   assert.strictEqual(e.appended.length, 1, 'the hint follows');

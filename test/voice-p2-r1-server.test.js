@@ -64,10 +64,11 @@ test('S-a: a Stop before the wrapper wrote its pid leaves a cancel marker and wa
   const id = /hub-exec-([0-9a-f]{12})\.pid/.exec(wrapper)[1];
   const kill = r.calls.map(a => a[a.length - 1]).find(s => /kill -TERM/.test(s));
   assert.ok(kill, 'a kill script ran in the box');
-  assert.ok(kill.startsWith(`touch /tmp/.hub-exec-${id}.cancel;`), 'the marker is created first: ' + kill);
+  assert.ok(kill.startsWith(`ok=; touch /tmp/.hub-exec-${id}.cancel;`), 'the marker is created first: ' + kill);
   assert.ok(/while \[ ! -s \/tmp\/\.hub-exec-[0-9a-f]+\.pid \] && \[ \$i -lt 20 \]; do sleep 0\.1;/.test(kill), '20 x 0.1 s wait for the pid file');
   assert.ok(kill.indexOf('sleep 0.1') < kill.indexOf('kill -TERM'), 'the wait comes before the kill');
-  assert.ok(kill.includes('sleep 2; kill -KILL') && kill.endsWith(`rm -f /tmp/.hub-exec-${id}.pid`), 'TERM, 2 s, KILL, then the pid file is removed');
+  assert.ok(kill.includes('sleep 2; kill -KILL') && kill.lastIndexOf(`rm -f /tmp/.hub-exec-${id}.pid`) > kill.indexOf('kill -KILL'), 'TERM, 2 s, KILL, then the pid file is removed');
+  assert.ok(kill.endsWith('[ -z "$ok" ] || echo hub-kill-done'), 'the kill is confirmed only when a pid was signalled');
   assert.deepStrictEqual(r.calls.find(a => a.includes(kill)).slice(0, 4), ['exec', 'hub-agent-boxed', 'bash', '-c'], 'bash, not sh');
   r.release();
 });

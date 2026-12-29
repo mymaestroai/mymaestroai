@@ -52,5 +52,6 @@ test('the status value: 300 while the change is on, 40 when it is off or cannot 
   assert.strictEqual(routes.callDetailsDefault({ callDetailsDefault: () => 40 }), 40);
   assert.strictEqual(routes.callDetailsDefault({ callDetailsDefault: () => { throw new Error('x'); } }), 40);
   const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'voice', 'routes.js'), 'utf8');
-  assert.match(src, /cloud: cl, callDetailsDefault: callDetailsDefault\(deps\) \}\);/, 'GET /api/voice/status carries it, for members too');
+  assert.match(src, /cloud: cl, callDetailsDefault: callDetailsDefault\(deps\) \};/, 'the shared status body carries it, for members too');
+  assert.match(src, /'\/api\/voice\/status' && method === 'GET'\) \{[\s\S]{0,700}?jsonResponse\(res, 200, fullStatus\(\)\);/, 'GET /api/voice/status answers with that body');
 });

@@ -29,7 +29,7 @@ function rig({ balance = 10n ** 18n, allowance = 0n, revert = null, router = ROU
     readContract: async ({ functionName }) => functionName === 'decimals' ? 6 : functionName === 'allowance' ? state.allowance : functionName === 'balanceOf' ? 5_000_000n : 'USDC',
     waitForTransactionReceipt: async ({ hash }) => ({ status: receiptStatus, gasUsed: 120_000n, transactionHash: hash }),
   };
-  const clientFactory = () => ({ public: pub, walletFor: pk => { keysUsed.push(pk); return (() => { let last; return { prepareTransactionRequest: async req => { last = req; return { ...req, nonce: 1, chainId: 8453, type: 'eip1559' }; }, signTransaction: async () => '0x' + (sent.length + 1).toString(16).padStart(64, '0'), sendRawTransaction: async () => { sent.push(last); return '0x'; } }; })(); } });
+  const clientFactory = () => ({ public: pub, walletFor: pk => { keysUsed.push(pk); return (() => { let last; return { prepareTransactionRequest: async req => { last = req; return { ...req, nonce: 1, chainId: 8453, type: 'eip1559' }; }, signTransaction: async () => '0x' + (sent.length + 1).toString(16).padStart(64, '0'), sendRawTransaction: async () => { sent.push(last); if (receiptStatus === 'success' && String(last.data).startsWith('0x095ea7b3')) state.allowance = viem.decodeFunctionData({ abi: viem.erc20Abi, data: last.data }).args[1]; return '0x'; } }; })(); } });   // chain-like: a sent, successful approve(spender, amount) sets the allowance the fake returns; a revoke sets 0
   const fetchImpl = async (url, init) => {
     let body;
     if (url.includes('/route/build')) {
@@ -43,7 +43,7 @@ function rig({ balance = 10n ** 18n, allowance = 0n, revert = null, router = ROU
     }
     return { ok: true, json: async () => body };
   };
-  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => state.now });
+  const svc = new WalletService({ dataDir: dir, keystore: ks, clientFactory, fetchImpl, now: () => state.now, sleep: async () => {} });
   const audit = () => fs.readFileSync(svc.auditFile, 'utf8').trim().split('\n').map(JSON.parse);
   return { svc, ks, w, sent, keysUsed, state, audit, dir };
 }

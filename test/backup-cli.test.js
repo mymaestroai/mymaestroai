@@ -14,6 +14,7 @@ const places = require('../lib/backup/places');
 const { createBackup } = require('../lib/backup/create');
 const apply = require('../lib/backup/apply');
 const { makeInstall, memSettings } = require('./helpers/backup-fixture');
+const { makeIsolatedInstall } = require('./helpers/isolated-install');
 
 const REPO = path.join(__dirname, '..');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'backup-cli-'));
@@ -90,4 +91,20 @@ test('mymaestro restore: refused while running, a wrong password changes nothing
   const r5 = await cli(inst, ['restore', '--undo', '--yes', '--no-start']);
   assert.strictEqual(r5.code, 1, 'no undo before the restored setup has run healthily');
   assert.match(r5.err, /There is no restore to undo here/);
+});
+
+test('mymaestro restore: the folders a backup left out are named in the warning, the files that could not be copied keep their own line', () => {
+  // Loaded from a throwaway install (test/helpers/isolated-install.js, as claude-signin-usable-client.test.js does), never the
+  // repo's own scripts/hub-cli.js: it reads data/ when it loads, and the data guard fails any test that touches the repo's data/.
+  const ISO = makeIsolatedInstall('backup-cli-warning-', { copy: ['scripts'] });
+  const { restoreWarning } = require(path.join(ISO.inst, 'scripts', 'hub-cli'));
+  const base = { backup: { created: '2026-12-01T03:30:00Z', version: '1', counts: { files: 3 } }, report: { skipped: [{ path: 'a' }, { path: 'b' }] } };
+  const plain = restoreWarning(base).join('\n');
+  assert.match(plain, /2 files were left out of this backup when it was made/);
+  assert.ok(!/can be rebuilt/.test(plain), 'nothing about folders when none were skipped');
+  const withFolders = restoreWarning({ ...base, report: { ...base.report, skippedFolders: { folders: 6, bytes: 61e9, atLeast: true, markersIgnored: 0, top: [] } } }).join('\n');
+  assert.match(withFolders, /2 files were left out of this backup when it was made/);
+  assert.match(withFolders, /6 folders were left out of this backup because they can be rebuilt or were marked scratch \(at least 61\.0 GB\)\. The restored setup won't have them: the agent that uses a Python environment or installed packages makes them again\. If this computer still has those folders, they are set aside with your current setup and come back only if you undo the restore within 7 days\./);
+  assert.match(restoreWarning({ ...base, report: { skippedFolders: { folders: 1, bytes: 5e6, top: [] } } }).join('\n'), /1 folder was left out of this backup because it can be rebuilt or was marked scratch \(5\.0 MB\)\./);
+  assert.ok(!/can be rebuilt/.test(restoreWarning({ ...base, report: { skippedFolders: { folders: 0 } } }).join('\n')));
 });

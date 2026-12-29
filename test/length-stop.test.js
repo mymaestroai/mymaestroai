@@ -93,6 +93,7 @@ function harness(model, respond, agentName = 'coord') {
     queryCache: { get: () => null, put() {} }, recordToolError() {}, getInlineErrorGuidance: () => '', getToolGuidance: () => '',
     temporalWorkers: { isVirtual: () => false, isModuleTurn: () => false }, jobs: { policyText: () => '' }, scheduledTasks: { policyText: () => '' },
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '' },
+    noteModuleTurnUsage: () => {}, moduleTurnRuns: new Set(), runModuleToolRich: async () => ({ text: '', images: [] }),
     accumulateToolCallDelta: require('../lib/tool-call-deltas').accumulateToolCallDelta,
     sendSSEDone() {}, safeEnd: res => res.end(), pendingToolConfirms: new Map(),
     history: [], appendConversationLog: () => false,
@@ -183,9 +184,32 @@ test('the gateway turns noThinking into enable_thinking:false for local models o
   // gateway-client loads lib/settings, which reads <install>/data/settings.json: load it from a throwaway install, never the real data/
   const ISO = makeIsolatedInstall('length-stop-iso-');
   const { applyNoThinking } = require(path.join(ISO.lib, 'gateway-client'));
-  assert.deepEqual(applyNoThinking({ chat_template_kwargs: { reasoning_effort: 'low' } }, 'local/q', true).chat_template_kwargs, { reasoning_effort: 'low', enable_thinking: false });
+  assert.deepEqual(applyNoThinking({ chat_template_kwargs: { reasoning_effort: 'low' } }, 'local/q', true).chat_template_kwargs, { enable_thinking: false });
   assert.equal(applyNoThinking({}, 'openai/gpt-x', true).chat_template_kwargs, undefined);
   assert.equal(applyNoThinking({}, 'local/q', false).chat_template_kwargs, undefined);
+});
+
+test('thinking off and an effort level never go out together: a local engine refuses the pair', () => {
+  const ISO = makeIsolatedInstall('length-stop-pair-');
+  const { applyEffort, applyNoThinking } = require(path.join(ISO.lib, 'gateway-client'));
+  const levelsIn = (b) => [b.reasoning_effort, (b.chat_template_kwargs || {}).reasoning_effort];
+  for (const level of ['low', 'medium', 'high', 'xhigh']) {
+    // a normal local call keeps its effort, in both places
+    const normal = applyNoThinking(applyEffort({ model: 'q' }, 'local/q', level, 'chat'), 'local/q', false);
+    assert.ok(normal.reasoning_effort, 'the level is sent');
+    assert.equal(normal.chat_template_kwargs.reasoning_effort, normal.reasoning_effort);
+    assert.equal('enable_thinking' in normal.chat_template_kwargs, false);
+    // thinking off, in either order: no level anywhere
+    const after = applyNoThinking(applyEffort({ model: 'q' }, 'local/q', level, 'chat'), 'local/q', true);
+    assert.deepEqual(levelsIn(after), [undefined, undefined]);
+    assert.deepEqual(after, { model: 'q', chat_template_kwargs: { enable_thinking: false } });
+    const before = applyEffort(applyNoThinking({ model: 'q' }, 'local/q', true), 'local/q', level, 'chat');
+    assert.deepEqual(before, { model: 'q', chat_template_kwargs: { enable_thinking: false } });
+  }
+  // other template options stay
+  assert.deepEqual(applyNoThinking({ chat_template_kwargs: { reasoning_effort: 'low', other: 1 } }, 'local/q', true).chat_template_kwargs, { other: 1, enable_thinking: false });
+  // a hosted model's body is untouched
+  assert.deepEqual(applyNoThinking({ reasoning_effort: 'high' }, 'openai/gpt-x', true), { reasoning_effort: 'high' });
 });
 
 test('hosted model: no retry, fails at once', async () => {

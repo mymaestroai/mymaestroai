@@ -198,3 +198,25 @@ test('reconcile: a pending entry with no commit line is committed when local-mod
   const lines = fs.readFileSync(JOURNAL_FILE, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   assert.ok(lines.some((l) => l.failedOf === lost.id));
 });
+
+test('a card change: Undo puts the old card (and its label) back; Undo of a first card makes the model automatic again; the journal holds the UUID and label', () => {
+  const U1 = 'GPU-11111111-2222-3333-4444-555555555555', U2 = 'GPU-66666666-7777-8888-9999-aaaaaaaaaaaa';
+  change('tiny-card', model('tiny-card', { gpu: U1, gpuName: 'GeForce RTX 5090, 32 GB' }));
+  assert.equal(lm.models.get('tiny-card').gpu, U1);
+  const old = lm.models.get('tiny-card');
+  const e = change('tiny-card', { ...old, gpu: U2, gpuName: 'GeForce RTX 4090, 24 GB' });
+  assert.equal(e.after.gpu, U2); assert.equal(e.before.gpu, U1); assert.equal(e.before.gpuName, 'GeForce RTX 5090, 32 GB');
+  assert.equal(e.restorable, true);
+  const r = journal.restoreFor(e.id, ADMIN);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(lm.models.get('tiny-card'), old);
+  assert.equal(fileModels().find((m) => m.id === 'tiny-card').gpu, U1);
+  // the first card, then automatic: Undo of "automatic" brings the card back; Undo of the card's first choice leaves none
+  const e2 = change('tiny-auto', model('tiny-auto'));
+  const e3 = change('tiny-auto', { ...lm.models.get('tiny-auto'), gpu: U2, gpuName: 'GeForce RTX 4090, 24 GB' });
+  assert.equal(lm.models.get('tiny-auto').gpu, U2);
+  assert.equal(journal.restoreFor(e3.id, ADMIN).ok, true);
+  assert.equal(lm.models.get('tiny-auto').gpu, undefined); assert.equal(lm.models.get('tiny-auto').gpuName, undefined);
+  assert.ok(!('gpu' in fileModels().find((m) => m.id === 'tiny-auto')));
+  assert.ok(e2);
+});

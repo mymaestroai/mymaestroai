@@ -1007,15 +1007,25 @@
     "OPT-1114",
     "OPT-1120",
     "OPT-1121",
-    "OPT-1122"
+    "OPT-1122",
+    "OPT-1123",
+    "OPT-1124",
+    "OPT-1125",
+    "OPT-1126"
   ],
   "tools": [
+    "addon_setup",
     "append_memory",
     "approval_advice",
     "ask_back",
     "ask_linked_agent",
     "ask_user",
     "behaviour_change",
+    "board_create",
+    "board_list",
+    "board_members",
+    "board_post",
+    "board_read",
     "browser_back",
     "browser_click",
     "browser_close",
@@ -1089,6 +1099,7 @@
     "write_shared_memory"
   ],
   "modules": [
+    "app-rooms",
     "google-drive",
     "oura",
     "remote-computers",

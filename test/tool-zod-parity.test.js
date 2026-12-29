@@ -44,3 +44,13 @@ test('linked tools: every tool zod shape carries every key of its JSON propertie
     assert.deepStrictEqual(missing, [], `${t.name} zod shape is missing keys: ${missing.join(', ')}`);
   }
 });
+
+test('board tools: every tool zod shape carries every key of its JSON properties', () => {
+  const { TOOLS, zodShapes } = require(path.join(ISO.lib, 'board-tools'));
+  assert.equal(TOOLS.length, 5);
+  const shapes = zodShapes(z);
+  for (const t of TOOLS) {
+    const missing = Object.keys(t.parameters.properties || {}).filter((k) => !(k in shapes[t.name]));
+    assert.deepStrictEqual(missing, [], `${t.name} zod shape is missing keys: ${missing.join(', ')}`);
+  }
+});

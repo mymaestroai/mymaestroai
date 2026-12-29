@@ -15,7 +15,7 @@ const LINKED_ID = 'linked/lk-9ba86eee4da6f9c5/claude-sdk/claude-sonnet-5-5';
 const WORDS = "Sonnet 5.5 on Peer's Maestro";
 
 function sidebar(agent) {
-  const ctx = vm.createContext({ hubEsc: esc, capName: (s) => s, agentRowNameAttrs: () => '', buildLineHtml: () => '', refusalsMarkHtml: undefined, AgentDot: { isLinked: () => false } });
+  const ctx = vm.createContext({ modelTail: (m) => String(m || '').split('/').pop(), hubEsc: esc, capName: (s) => s, agentRowNameAttrs: () => '', buildLineHtml: () => '', refusalsMarkHtml: undefined, AgentDot: { isLinked: () => false } });
   return vm.runInContext('(' + fnText(app, 'function agentButton(agent)').replace(/^function agentButton/, 'function') + ')', ctx)(agent);
 }
 function phone(a, names = {}) {

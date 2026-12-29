@@ -167,6 +167,12 @@ function stubStep(modelId) {
   };
 }
 
+// The graphics card a local model is set to in the hub's registry (data/local-models.json, next to agents.json and settings.json), or null:
+// then the card whose memory use grew most during the model's run counts as its card.
+function cardForModel(modelId, env = process.env) {
+  try { return rules.cardOfModel(modelId, rules.readJson(rules.dataFiles(env, __dirname).localModelsFile())); } catch { return null; }
+}
+
 // deps (tests): { spawn, spawnSync } stand-ins for child_process.
 async function main(argv, log = (s) => console.log(s), deps = {}) {
   return run(argv, log, deps);
@@ -221,7 +227,7 @@ async function run(argv, log, deps) {
   try {
     const base = stub ? stubStep : (id) => providers.stepFor(id);
     const results = await runTrial({
-      models, step: base, loaderFor: stub ? () => null : undefined, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models, plan),
+      models, step: base, loaderFor: stub ? () => null : undefined, cardFor: stub ? undefined : cardForModel, outFile, scratchRoot, only: args.only || undefined, samples, beforeSample: () => recheckSamples(args.agent, args.models, plan),
       sealSamples: plan ? (secret) => seal.writeSealed(sealedFile, publicPem, plan.trialId, secret) : undefined, now: () => Date.now(),
       onTask({ model, task, status, ms }) {
         log('task ' + task + ' on model ' + model + ': ' + (status === 'pass' ? 'pass' : status) + ' (' + (ms / 1000).toFixed(1) + ' s)');
@@ -240,7 +246,7 @@ async function run(argv, log, deps) {
   }
 }
 
-module.exports = { main, parseArgs, runLocked, stubStep, recheckSamples, plannedSamplesPath, claimSamples, trustedTrialsDir, trustedHome };
+module.exports = { cardForModel, main, parseArgs, runLocked, stubStep, recheckSamples, plannedSamplesPath, claimSamples, trustedTrialsDir, trustedHome };
 
 if (require.main === module) {
   main(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error('Trial failed: ' + ((e && e.message) || e)); process.exit(1); });

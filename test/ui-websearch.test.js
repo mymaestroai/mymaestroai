@@ -23,7 +23,7 @@ test('Settings has a Web search and fetch section with the backend order, keys, 
   assert.match(box, /uses the Perplexity provider key above/);
   assert.match(box, /id="st-ws-searxng"[^>]*placeholder="http:\/\/127\.0\.0\.1:8890"/);   // 8888 is the Maestro's own port on MaestroOS: SearXNG starts from 8890
   assert.match(box, /onclick="searxngStart\(\)">Run SearXNG here \(Docker\)<\/button>/);
-  assert.match(box, /selWs\('st-wf-private', \[\['admin'/); assert.match(box, /selWs\('st-wf-render', \[\['auto'/); assert.match(box, /id="st-wf-jina"/);
+  assert.match(box, /selWs\('st-wf-private', \[\['none'/); assert.match(box, /selWs\('st-wf-render', \[\['auto'/); assert.match(box, /id="st-wf-jina"/);
   assert.match(box, /onclick="saveWebSearch\(\)">Save web settings<\/button>/);
   assert.match(box, /id="st-ws-try"/); assert.match(box, /id="st-wf-try"/);
   assert.match(box, /setTimeout\(loadWebSearchStatus, 0\);/);

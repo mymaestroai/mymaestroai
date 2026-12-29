@@ -757,6 +757,11 @@
       border: 1px solid var(--border); border-radius: var(--radius); transition: all 0.15s;
     }
     .group-action-btn:hover { background: var(--accent-fill); color: var(--on-color-text); border-color: var(--accent-fill); }
+    /* "New agent" for a member with full control of their own agents (lib/ui-own-agents.js; drawn by renderAgents only for them) */
+    .own-new-wrap { margin-bottom: 10px; }
+    .own-new-agent { font: inherit; font-size: 0.75rem; color: var(--accent); background: none; cursor: pointer; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); transition: all 0.15s; }
+    .own-new-agent::before { content: '+ '; }
+    .own-new-agent:hover { background: var(--accent-fill); color: var(--on-color-text); border-color: var(--accent-fill); }
     .agent-btn {
       width: 100%; padding: 12px 14px; margin-bottom: 6px;
       background: var(--bg-card); border: 1px solid var(--border);
@@ -1640,6 +1645,12 @@
     .input-area .mic-btn.rec:hover { background: var(--mic-btn-rec-hover-bg); }
     .input-area .mic-btn.listening, .input-area .mic-btn.listening:hover { background: var(--voice-listening); border-color: var(--voice-listening); color: var(--on-voice-listening); }   /* a Tap to talk call while listening */
     .input-area .mic-btn.wait { opacity: 0.7; cursor: progress; }
+    /* Getting voice ready (the speech engines are downloading) or the setup failed: the button stays, dimmed, with the percentage as small text (data-pct); it is aria-disabled but still pressable (a press only says so). No size change: the text is laid over the button. */
+    .input-area .mic-btn.voice-getting { position: relative; cursor: default; }
+    .input-area .mic-btn.voice-getting svg { opacity: 0.4; }
+    .input-area .mic-btn.voice-getting[data-pct] svg { transform: translateY(-4px); }   /* room for the percentage; the button keeps its size */
+    .input-area .mic-btn.voice-getting[data-pct]::after { content: attr(data-pct); position: absolute; left: 0; right: 0; bottom: 1px; font-size: 9px; line-height: 1; font-weight: 600; text-align: center; color: var(--text); pointer-events: none; }
+    html.mm-simple .input-area .mic-btn.simple-call.voice-getting, html.mm-simple .input-area .mic-btn.simple-call.voice-getting:hover { background: var(--bg-input); border: 0; box-shadow: inset 0 0 0 1px var(--border); color: var(--text); }   /* the same size as the filled call button: the ring is inside */
     /* The one-time "talk to your agents" callout, above the microphone (placed by voiceHintPlace, inside the window) */
     .voice-hint { position: fixed; z-index: 60; max-width: min(260px, calc(100vw - 16px)); box-sizing: border-box; padding: 8px 28px 8px 12px; border-radius: 10px; background: var(--accent-fill); color: var(--on-color-text); font-size: 0.85rem; line-height: 1.3; box-shadow: 0 4px 14px var(--shadow-color); --voice-hint-arrow: 20px; }
     .voice-hint::after { content: ''; position: absolute; bottom: -6px; right: var(--voice-hint-arrow); width: 12px; height: 12px; background: inherit; transform: rotate(45deg); }
@@ -2689,6 +2700,8 @@
     .question-fixed dd.question-row-note { grid-column: 1 / -1; color: var(--text-dim); font-size: 0.85rem; }
     /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
     .question-fixed dd.question-row-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 0.82rem; }
+    /* A detail row marked plain (change's details row plain: true): the page's normal text font and size, line breaks kept */
+    .question-fixed dd.question-row-detail.question-row-plain { font-family: inherit; font-size: inherit; }
     #question-cancel { padding: 9px 18px; border-radius: 8px; border: 1px solid var(--border); background: transparent; color: var(--text); font-weight: 500; cursor: pointer; }
     #question-cancel:hover { border-color: var(--text-dim); background: var(--bg-input); }
     /* The fixed card's buttons carry full sentences ("Yes, stop all agents"): they wrap instead of overflowing, and below 360 px they stack full width */
@@ -2791,6 +2804,8 @@
     .ac-select, .ac-input { max-width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--text); font: inherit; }
     .ac-select:disabled, .ac-input:disabled, .ac-action:disabled, .ac-reset:disabled, .ac-seg-b:disabled { opacity: 0.55; cursor: default; }
     .ac-value { color: var(--text-dim); }
+    .ac-clients { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+    .ac-client { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; }
     .ac-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
     .ac-seg-b { padding: 6px 12px; border: 0; background: var(--bg-input); color: var(--text); font: inherit; cursor: pointer; }
     .ac-seg-b.on { background: var(--accent-fill); color: var(--on-accent); }
@@ -3033,6 +3048,7 @@
     html.mm-simple.mm-light .bk-modal input[type="time"], html[data-look="broadsheet"] .bk-modal input[type="time"], html[data-look="quiet"]:not(.mm-dark) .bk-modal input[type="time"],
     html.mm-simple.mm-light .bk-modal input[type="number"], html[data-look="broadsheet"] .bk-modal input[type="number"], html[data-look="quiet"]:not(.mm-dark) .bk-modal input[type="number"] { color-scheme: light; }
     .bk-modal input[type="number"] + .bk-p, .bk-modal input[type="time"] + .bk-p { margin-top: 12px; }
+    .bk-modal .bk-check + .bk-p { margin-top: 6px; }
     .bk-modal .bk-two { display: flex; gap: 8px; }
     .bk-modal .bk-two > input:last-child { flex: 0 0 130px; }
     .bk-modal .bk-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
@@ -3949,6 +3965,10 @@
     html.mm-simple #agent-list .agent-btn .agent-status.live-busy { background: var(--warning, var(--warning)); animation: pulse 1s infinite; }
     html.mm-simple #agent-list .agent-btn .agent-status.live-question { background: var(--blue, var(--hub-update-card-uc-primary-border)); animation: pulse 1.6s infinite; }
     html.mm-simple #agent-list .simple-more-hide { display: none !important; }
+    html.mm-simple #agent-list .own-new-wrap { margin: 0 0 6px; }
+    html.mm-simple #agent-list .own-new-agent { display: flex; align-items: center; gap: 12px; width: 100%; height: 38px; margin: 0; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--sm-sec); font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
+    html.mm-simple #agent-list .own-new-agent::before { content: '+'; width: 24px; text-align: center; font-size: 17px; }
+    html.mm-simple #agent-list .own-new-agent:hover { background: var(--sm-hover); color: var(--sm-text); }
     html.mm-simple #agent-list .simple-more { display: flex; align-items: center; gap: 12px; position: relative; width: 100%; height: 38px; margin: 4px 0 0; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--sm-sec); font: inherit; font-size: 14px; cursor: pointer; text-align: left; }
     html.mm-simple #agent-list .simple-more:hover { background: var(--sm-hover); color: var(--sm-text); }
     html.mm-simple #agent-list .simple-more .sm-chev { width: 24px; text-align: center; font-size: 17px; transition: transform .15s; }
@@ -4055,6 +4075,10 @@
     html.mm-simple #simple-talk .st-chev { display: none; flex: none; align-items: center; justify-content: center; min-width: 40px; padding: 0 12px 0 8px; border: 0; border-left: 1px solid var(--sm-border); border-radius: 0 18px 18px 0; background: none; color: var(--sm-sec); font: inherit; font-size: 16px; cursor: pointer; }
     /* the pill clips its children (overflow: hidden): a focus ring drawn inside each button, so a keyboard user sees where they are */
     html.mm-simple #simple-talk .st-main:focus-visible, html.mm-simple #simple-talk .st-chev:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    /* a member with full control, on an agent of their own: the model picker beside the name (app.js simpleModelPickPaint) */
+    html.mm-simple #simple-talk .st-model { flex: 0 1 auto; min-width: 0; max-width: 190px; padding: 0 8px; border: 0; border-left: 1px solid var(--sm-border); background: none; color: var(--sm-sec); font: inherit; font-size: 13px; cursor: pointer; }
+    html.mm-simple #simple-talk .st-model:hover { background: var(--sm-hover); color: var(--sm-text); }
+    html.mm-simple #simple-talk .st-model:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
     /* the sidebar folded behind the ☰ (#sidebar-toggle: fixed, left 10px, 34px wide, from 1024px down): the row starts right of it; the ⌄ button shows */
     @media (max-width: 1024px) {
       html.mm-simple #simple-top-ctl { left: 52px; }
@@ -4203,6 +4227,7 @@
   <script src="/ui-agent-dot.js"></script>
   <script src="/ui-hand-off-card.js"></script>
   <script src="/ui-tasks.js"></script>
+  <script src="/ui-boards.js"></script>
   <script src="/ui-claude-signin.js"></script>
   <script src="/ui-codex-signin.js"></script>
   <script src="/ui-claude-account.js"></script>
@@ -4220,6 +4245,7 @@
   <script src="/ui-card-header.js"></script>
   <script src="/ui-recommend.js"></script>
   <script src="/ui-confirm.js"></script>
+  <script src="/ui-own-agents.js"></script>
   <script src="/ui-refusals.js"></script>
   <script src="/ui-step-up-card.js"></script>
   <script src="/ui-net-links.js"></script>

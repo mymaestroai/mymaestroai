@@ -103,7 +103,7 @@ test('the manifest, setup and check load through the hub loader', () => {
   const mf = m.manifest;
   assert.strictEqual(mf.id, 'remote-computers');
   assert.strictEqual(mf.name, 'Remote computers');
-  assert.deepStrictEqual(mf.server, { type: 'mcp-stdio', script: 'server.js', background: true, callTimeoutSec: 300, callerIdentity: true });
+  assert.deepStrictEqual(mf.server, { type: 'mcp-stdio', script: 'server.js', background: true, callTimeoutSec: 300, callerIdentity: true, callerFiles: true });
   assert.deepStrictEqual(mf.runtime, { lockfile: 'runtime', timeoutSec: 900 });
   assert.strictEqual(mf.approvals, true);
   assert.ok(!('media' in mf), 'screenshots are not shared in a common folder: agents get them inline');
@@ -111,13 +111,16 @@ test('the manifest, setup and check load through the hub loader', () => {
   assert.strictEqual(typeof m.code.checks.server, 'function');
   assert.strictEqual(m.hasGuide, true);
   assert.deepStrictEqual(mf.tools, {
-    computers: 'read', info: 'read', screenshot: 'read', run: 'write', click: 'write', type: 'write', key: 'write', scroll: 'write',
+    computers: 'read', info: 'read', screenshot: 'read', elements: 'read', run: 'write', click: 'write', type: 'write', key: 'write', scroll: 'write', batch: 'write',
+    do: 'write', hands_look: 'hub', hands_elements: 'hub', hands_click: 'hub', hands_type: 'hub', hands_key: 'hub', hands_scroll: 'hub', hands_batch: 'hub', hands_done: 'hub',
     health: 'hub', start: 'hub', installer_link: 'hub', computers_status: 'hub',
     desktop_sessions: 'hub', desktop_open: 'hub', desktop_endpoint: 'hub', desktop_connect: 'hub', desktop_end: 'hub',
   });
   assert.deepStrictEqual(TOOLS.map((t) => t.name).sort(), Object.keys(mf.tools).sort());
   const byKey = Object.fromEntries(mf.settings.map((s) => [s.key, s]));
-  assert.deepStrictEqual(Object.keys(byKey), ['address_name', 'listen_ip', 'control_port', 'agent_port', 'agent_allowed', 'levels', 'no_ask_agents', 'approval_policy', 'session_minutes', 'run_as', 'service_name', 'desktop_who', 'desktop_minutes', 'desktop_address']);
+  assert.deepStrictEqual(Object.keys(byKey), ['address_name', 'listen_ip', 'control_port', 'agent_port', 'agent_allowed', 'levels', 'no_ask_agents', 'approval_policy', 'session_minutes', 'run_as', 'service_name', 'click_jitter', 'desktop_who', 'desktop_minutes', 'desktop_address', 'hands_model', 'hands_model_by_agent', 'hands_model_pickers', 'hands_max_cost_usd']);
+  assert.strictEqual(byKey.click_jitter.default, 8);
+  assert.deepStrictEqual([byKey.click_jitter.min, byKey.click_jitter.max], [0, 50]);
   assert.strictEqual(byKey.run_as.default, 'auto');
   assert.strictEqual(byKey.service_name.default, 'mymaestro-remote');
   assert.strictEqual(byKey.agent_allowed.default, '100.64.0.0/10');
@@ -128,7 +131,7 @@ test('the manifest, setup and check load through the hub loader', () => {
   assert.strictEqual(byKey.session_minutes.default, 30);
   assert.deepStrictEqual([byKey.control_port.min, byKey.control_port.max, byKey.agent_port.min, byKey.agent_port.max, byKey.session_minutes.min, byKey.session_minutes.max], [1024, 65535, 1024, 65535, 5, 120]);
   for (const s of mf.settings) assert.ok(s.label && s.help, `${s.key} has a label and help`);
-  assert.deepStrictEqual(safeSettings(mf, {}), { address_name: '', listen_ip: '', control_port: 9971, agent_port: 9972, agent_allowed: '100.64.0.0/10', levels: [], no_ask_agents: [], approval_policy: [], session_minutes: 30, run_as: 'auto', service_name: 'mymaestro-remote', desktop_who: 'admins', desktop_minutes: 30, desktop_address: '' });
+  assert.deepStrictEqual(safeSettings(mf, {}), { address_name: '', listen_ip: '', control_port: 9971, agent_port: 9972, agent_allowed: '100.64.0.0/10', levels: [], no_ask_agents: [], approval_policy: [], session_minutes: 30, run_as: 'auto', service_name: 'mymaestro-remote', click_jitter: 8, desktop_who: 'admins', desktop_minutes: 30, desktop_address: '', hands_model: 'auto:hands', hands_model_by_agent: [], hands_model_pickers: [], hands_max_cost_usd: 0.5 });
   const allowed = (v) => new RegExp(byKey.agent_allowed.pattern).test(v);
   for (const ok of ['100.64.0.0/10', '10.0.0.1', '100.64.0.0/10, 192.168.0.5', '1.2.3.4/32,5.6.7.8/0']) assert.ok(allowed(ok), ok);
   for (const bad of ['', 'hub', '100.64.0.256', '100.64.0.0/33', '100.64.0.0/', '1.2.3.4,', '1.2.3.4;5.6.7.8', '::1']) assert.ok(!allowed(bad), bad);
@@ -143,6 +146,9 @@ test('the settings rules of the manifest are enforced by the hub', () => {
   assert.throws(() => coerceSettings(mf, { session_minutes: 121 }), /at most 120/);
   const pat = (k) => new RegExp(mf.settings.find((s) => s.key === k).pattern);
   assert.ok(pat('address_name').test('hub.example.ts.net') && !pat('address_name').test('hub') && !pat('address_name').test('hub.example.ts.net/x'));
+  assert.ok(pat('hands_model_by_agent').test('agent_a=claude-haiku-5-5') && pat('hands_model_by_agent').test('sam=auto:hands') && !pat('hands_model_by_agent').test('Sam=x') && !pat('hands_model_by_agent').test('sam=') && !pat('hands_model_by_agent').test('sam'));
+  assert.ok(pat('hands_model_pickers').test('agent_a') && !pat('hands_model_pickers').test('Agent A'));
+  assert.throws(() => coerceSettings(mf, { hands_model_by_agent: ['sam'] }), /not valid/);
   assert.ok(pat('listen_ip').test('100.64.0.10') && !pat('listen_ip').test('100.64.0.256') && !pat('listen_ip').test('hub'));
 });
 

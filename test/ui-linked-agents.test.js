@@ -61,7 +61,7 @@ test('desktop: renderAgents has a Linked group after the others', () => {
 
 test('desktop: the row shows the name, "on <peer>" where the model goes, and the tooltip says where it lives', () => {
   const src = fnText(app, 'function agentButton(agent)');
-  const ctx = vm.createContext({ AgentDot, window: { AgentDot }, hubEsc: esc, capName: (s) => s, agentRowNameAttrs: () => '', buildLineHtml: () => '', refusalsMarkHtml: undefined });
+  const ctx = vm.createContext({ AgentDot, window: { AgentDot }, hubEsc: esc, modelTail: (m) => String(m || '').split('/').pop(), capName: (s) => s, agentRowNameAttrs: () => '', buildLineHtml: () => '', refusalsMarkHtml: undefined });
   const html = vm.runInContext('(' + src.replace(/^function agentButton/, 'function') + ')', ctx)(LINKED);
   assert.match(html, />Ledger</);
   assert.match(html, /on Peer A/);

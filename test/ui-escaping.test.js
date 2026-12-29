@@ -126,8 +126,8 @@ test('no inline handler carries an agent- or user-supplied image URL; the click 
 
 test('sidebar, tabs, headers and pickers escape every agent field', () => {
   assert.match(app, /const displayName = hubEsc\(agent\.display \|\| capName\(agent\.name\)\);/);
-  assert.match(app, /const subtitle = hubEsc\(agent\.specialty \|\| shortModel\);/);
-  assert.match(app, /const tip = hubEsc\(agent\.blurb \|\|/);
+  assert.match(app, /const subtitle = hubEsc\(agent\.specialty \|\| \(plainDefault && agent\.blurb\) \|\| shortModel\);/);
+  assert.match(app, /const tip = hubEsc\(agent\.blurb \? agent\.blurb \+ \(plainDefault \?/);
   assert.match(app, /<span class="agent-icon">\$\{hubEsc\(agent\.icon \|\| '🤖'\)\}<\/span>/);
   assert.match(app, /data-agent="\$\{safeName\}" data-model="\$\{safeModel\}"/);
   assert.ok(!app.includes('renderAgentPicker') && !app.includes('updateGroupBuilder'), 'the group builder and its agent picker are retired');

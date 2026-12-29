@@ -128,7 +128,7 @@ function desktop(answers) {
   const fetch = async (url, opts) => { env.posts.push({ url, method: opts && opts.method }); const a = answers.shift(); if (a instanceof Error) throw a; return a; };
   const document = { querySelectorAll: () => [] };
   const make = new Function('fetch', 'confirmCard', 'hubToast', 'hideHubToast', 'document',
-    `let __modelListCache = null;\n${extract(read('app.js'), 'testBeforeSwitch')}\nreturn testBeforeSwitch;`);
+    `const modelTail = (m) => String(m || '').split('/').pop();\nlet __modelListCache = null;\n${extract(read('app.js'), 'testBeforeSwitch')}\nreturn testBeforeSwitch;`);
   env.fn = make(fetch, (m) => { env.confirms.push(m); return false; }, (t) => env.toasts.push(t), () => { env.hidden++; }, document);
   return env;
 }
@@ -137,7 +137,7 @@ function phone(answers) {
   const api = async (url, opts) => { env.posts.push({ url, method: opts && opts.method }); const a = answers.shift(); if (a instanceof Error) throw a; return a; };
   const $ = () => ({ classList: { remove: () => { env.hidden++; } } });
   const make = new Function('api', 'confirmCard', 'toast', '$',
-    `let _modelListCache = null; const _modelHealth = {};\n${extract(read('mobile.js'), 'testBeforeSwitch')}\nreturn testBeforeSwitch;`);
+    `const modelTail = (m) => String(m || '').split('/').pop();\nlet _modelListCache = null; const _modelHealth = {};\n${extract(read('mobile.js'), 'testBeforeSwitch')}\nreturn testBeforeSwitch;`);
   env.fn = make(api, (m) => { env.confirms.push(m); return false; }, (t) => env.toasts.push(t), $);
   return env;
 }

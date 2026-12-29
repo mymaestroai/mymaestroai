@@ -109,9 +109,12 @@ test('exec argv: always /work, no cwd option', async () => {
   const { box, calls } = setup();
   await box.exec(NAME, ['cat', '--', 'a.txt'], { input: 'hi', timeoutMs: 5000, cwd: '/etc' });
   const c = calls.at(-1);
-  assert.deepStrictEqual(c.args, ['exec', '-i', '-u', '10001:10001', '-w', '/work', NAME, 'cat', '--', 'a.txt']);
+  // the command runs through the wrapper (own process group, pid file): everything after the box name is the wrapper, then argv
+  assert.deepStrictEqual(c.args.slice(0, 11), ['exec', '-i', '-u', '10001:10001', '-w', '/work', NAME, 'setsid', '-w', 'bash', '-c']);
+  assert.match(c.args[11], /^echo \$\$ > \/tmp\/\.hub-exec-[0-9a-f]+\.pid; .*"\$@"; rc=\$\?;/);
+  assert.deepStrictEqual(c.args.slice(12), ['hub', 'cat', '--', 'a.txt']);
   assert.strictEqual(c.opts.input, 'hi');
-  assert.strictEqual(c.opts.timeout, 5000);
+  assert.ok(c.opts.timeout > 5000, 'the docker client outlives the command limit');
   await assert.rejects(box.exec(NAME, ['a\0b']), /bad command/);
   await assert.rejects(box.exec(NAME, [5]), /bad command/);
   await assert.rejects(box.exec(NAME, []), /bad command/);

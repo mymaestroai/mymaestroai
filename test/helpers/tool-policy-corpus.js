@@ -154,7 +154,7 @@ const HARMLESS = [
   ['echo "kill the process later" > notes.txt', 'write_inside', 'write_inside', null],
   ['echo "mail me" | cat', 'read', 'read', null],
   ['grep -rn "git push" docs/', 'read', 'read', null],
-  ['cat docs/reboot-plan.txt', 'read', 'destroy', 'power'],
+  ['cat docs/reboot-plan.csv', 'read', 'destroy', 'power'],
   ['grep -rn mail src/ lib/', 'read', 'send', 'send-mail'],
   ['echo kill > notes.txt', 'write_inside', 'destroy', 'kill-process'],
   ['man systemctl', 'read', 'read', null],

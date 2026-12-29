@@ -168,7 +168,7 @@ function sdkRun({ messages, throwMessage }) {
     timeZoneLib: { zoneForAgent: () => 'UTC', policyText: () => '', localTimeTag: () => '[time]' },
     workerPolicy: { buildRoster: () => [], platformPolicyText: () => '', disallowedToolsFor: () => [], getMode: () => 'off', policyText: () => '' },
     require: (m) => (m === './claude-auth' ? auth : stub()),
-    peerAgents: async () => [], visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '',
+    peerAgents: async () => [], visualsTextFor: async () => '', connectorsTextFor: () => '', hubBriefTextFor: async () => '', specialistsTextFor: async () => '',
     ownerOfAgent: async () => null, adminIdSet: () => new Set(),
     temporalWorkers: { isVirtual: () => false, getVirtual: () => null, sdkDisallowedFor: () => [] },
     records: { maxBytesFor: () => 262144 },

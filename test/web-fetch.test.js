@@ -46,7 +46,7 @@ function rig(o = {}) {
     renderer: o.renderer === undefined ? null : o.renderer,
     isMemberOwned: (a) => !!(a && a.owner === 'member1'),
     blockedPorts: () => new Set(o.blockedPorts || [18080]),
-    log: () => {}, now: () => t,
+    log: () => {}, now: () => t, allowUrl: o.allowUrl,
   });
   return { wf, calls, execCalls, settings, tick: (ms) => { t += ms; } };
 }
@@ -386,6 +386,208 @@ test('a refusal at connect time (fetch failed, reason in cause) never goes to Ji
   const on = rig({ pages, webFetch: { jina: true } });
   await assert.rejects(() => on.wf.fetchPage('https://example.com/rebind'), /fetch failed|refused/);
   assert.ok(!on.calls.some(c => c.url.includes('r.jina.ai')), 'the URL never went to Jina');
+});
+
+// allowUrl: a per-instance veto asked for the first address and every redirect target, before DNS or the request.
+test('allowUrl that throws for the first URL refuses it and nothing is requested', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/ok': ok }, allowUrl: (u) => { if (u.hostname === 'example.com') throw new Error('blocked by policy'); } });
+  await assert.rejects(wf.fetchPage('https://example.com/ok'), /blocked by policy/);
+  assert.strictEqual(calls.length, 0, 'no request was made');
+});
+
+test('allowUrl refuses a redirect to a refused host, and the refused host is never requested', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/go': hop('https://tail.example/x'), 'https://tail.example/x': ok }, allowUrl: (u) => { if (u.hostname === 'tail.example') throw new Error('tail.example is not on the list'); } });
+  await assert.rejects(wf.fetchPage('https://example.com/go'), /redirected to a refused address/);
+  assert.ok(!calls.some(c => c.url.includes('tail.example')), 'the refused host was never requested');
+});
+
+test('allowUrl that allows both hosts of a redirect: the page is returned', async () => {
+  const { wf, calls } = rig({ pages: { 'https://example.com/go': hop('https://docs.github.com/x'), 'https://docs.github.com/x': ok }, allowUrl: () => {} });
+  const r = await wf.fetchPage('https://example.com/go');
+  assert.strictEqual(r.finalUrl, 'https://docs.github.com/x');
+  assert.match(r.markdown, /landed/);
+  assert.strictEqual(calls.length, 2);
+});
+
+test('with allowUrl set, Jina Reader is never used even when enabled', async () => {
+  const pages = { 'https://r.jina.ai/https://example.com/blocked': { body: 'Title: From Jina\n\nMarkdown body', type: 'text/markdown' } };
+  const r = rig({ pages, webFetch: { jina: true }, allowUrl: () => {} });
+  await assert.rejects(r.wf.fetchPage('https://example.com/blocked'), /HTTP 404/);
+  assert.ok(!r.calls.some(c => c.url.includes('r.jina.ai')), 'r.jina.ai is never requested');
+});
+
+test('full: true returns the whole page text; without it the page is truncated at the default maxLength', async () => {
+  const words = Array.from({ length: 20000 }, (_, i) => `word${i}`).join(' ');   // more than the default 20000-character limit
+  const page = `<html><head><title>Big</title></head><body><main><p>${words}</p></main></body></html>`;
+  const { wf } = rig({ pages: { 'https://example.com/big': { body: page } } });
+  const cut = await wf.fetchPage('https://example.com/big');
+  assert.strictEqual(cut.markdown.length, 20000);
+  assert.strictEqual(cut.truncated, true);
+  assert.ok(cut.length > 20000);
+  const whole = await wf.fetchPage('https://example.com/big', { full: true });
+  assert.strictEqual(whole.markdown.length, cut.length);
+  assert.strictEqual(whole.truncated, false);
+  assert.strictEqual(whole.offset, 0);
+  assert.strictEqual(whole.length, cut.length);
+});
+
+test('unreadable is true for an empty HTML page, a binary page and a PDF with no text, and absent for a normal page', async () => {
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(100)]);
+  const { wf } = rig({ pages: {
+    'https://example.com/shell': { body: '<html><head><title>App</title><script>boot()</script></head><body><div id="root"></div></body></html>' },
+    'https://example.com/a.zip': { body: Buffer.alloc(10), type: 'application/zip' },
+    'https://example.com/scan.pdf': { body: pdf, type: 'application/pdf' },
+    'https://example.com/good.txt': { body: 'plain text', type: 'text/plain' },
+  }, exec: async (file) => file === 'pdftotext' ? { stdout: '   ' } : undefined });
+  const shell = await wf.fetchPage('https://example.com/shell');
+  assert.match(shell.markdown, /no readable content extracted/);
+  assert.strictEqual(shell.unreadable, true);
+  const z = await wf.fetchPage('https://example.com/a.zip');
+  assert.match(z.markdown, /binary content/);
+  assert.strictEqual(z.unreadable, true);
+  const scanned = await wf.fetchPage('https://example.com/scan.pdf');
+  assert.strictEqual(scanned.markdown, '(no text in this PDF; it may be scanned)');
+  assert.strictEqual(scanned.unreadable, true);
+  const plain = await wf.fetchPage('https://example.com/good.txt');
+  assert.ok(!('unreadable' in plain), 'the property is absent for a normal page');
+});
+
+test('<sup> keeps its text behind a ^ (24,500<sup>1</sup> is not 24,5001), empty ones give nothing', () => {
+  const page = `<html><head><title>S</title></head><body><main><p>The limit is $24,500<sup>1</sup> and 10<sup>3</sup> cells, H<sub>2</sub>O</p>
+<p>${'filler text that makes the page long enough for the conversion. '.repeat(8)}</p></main></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/s');
+  assert.match(markdown, /\$24,500\^1 and 10\^3 cells/);
+});
+
+test('full: true reads the whole page, not only the densest block, and does not share a cache entry with a normal read', async () => {
+  const page = `<html><head><title>Rules</title></head><body><div class="content">${'long navigation text. '.repeat(30)}</div>
+<div><p>The elective deferral limit is $24,500.</p></div></body></html>`;
+  const { wf, calls } = rig({ pages: { 'https://example.com/rule': { body: page } }, webFetch: { cacheMinutes: 10 } });
+  const normal = await wf.fetchPage('https://example.com/rule');
+  assert.ok(!normal.markdown.includes('deferral limit'));
+  const whole = await wf.fetchPage('https://example.com/rule', { full: true });
+  assert.strictEqual(whole.cached, false);
+  assert.match(whole.markdown, /elective deferral limit is \$24,500/);
+  assert.strictEqual(calls.length, 2);
+  const again = await wf.fetchPage('https://example.com/rule');
+  assert.strictEqual(again.cached, true);
+  assert.ok(!again.markdown.includes('deferral limit'));
+  assert.match(htmlToMarkdown(page, '', { whole: true }).markdown, /deferral limit/);
+});
+
+// Side texts (dialogs, small .content blocks) must not stand in for the real content: only blocks with a fair share
+// of the page's running text (links not counted) are picked as main.
+test('the saved eCFR page: the real text wins over the hidden dialog help text', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const html = fs.readFileSync(path.join(__dirname, 'fixtures', 'web-fetch', 'ecfr-section.html'), 'utf8');
+  const { markdown } = htmlToMarkdown(html, 'https://www.ecfr.gov/current/title-29/section-825.200');
+  assert.ok(markdown.includes('limited to a total of 12 workweeks of leave during any 12-month period'), 'the real text is there');
+  assert.ok(markdown.includes('825.200'), 'the section number is there');
+  assert.ok(!markdown.includes('Navigate by entering citations'), 'the dialog help text is gone');
+  // The markdown starts with 'Table of Contents' or the section text, not the site menu; the real text comes early
+  // (after the page's own 'Table of Contents' utility bar); the site menu itself is gone.
+  const head = markdown.slice(0, 600);
+  assert.ok(head.includes('Table of Contents') || head.includes('825.200'), 'the page opens with the section text, not the menu');
+  assert.ok(markdown.indexOf('limited to a total of 12 workweeks') < 4000, 'the real text comes early');
+  assert.ok(!markdown.includes('Agency-prepared Indexes'), 'the site menu is gone');
+});
+
+// Without a main block, the whole body was used before, so a site menu came first; now the page is stepped into.
+test('no main block: a menu of links is stepped past and the page text is kept', () => {
+  const menu = Array.from({ length: 60 }, (_, i) => `<a href="/p${i}">Menu item number ${i} goes somewhere on the site</a>`).join(' ');
+  const text = 'Word '.repeat(1000);   // 5000 characters of running text
+  const page = `<!doctype html><html><body><div>${menu}</div><div>${text}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/x');
+  assert.ok(!markdown.includes('Menu item'), 'the menu is gone');
+  assert.ok(markdown.includes(text.trim()), 'the page text is there');
+});
+
+test('no main block: a short notice beside the text is kept, the whole body is used', () => {
+  const text = 'Word '.repeat(1000);   // 5000 characters of running text
+  const notice = 'Closed on Friday: the office does not answer that day.';
+  const smallMenu = '<a href="/a">Alpha</a> <a href="/b">Beta</a>';
+  const page = `<!doctype html><html><body><div>${smallMenu}</div><div>${text}</div><div>${notice}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/x');
+  assert.ok(markdown.includes(text.trim()), 'the page text is there');
+  assert.ok(markdown.includes(notice), 'the notice is kept (stepping into the text would have dropped it)');
+});
+
+test('whole: true keeps the menu of the no-main-block page', () => {
+  const menu = Array.from({ length: 60 }, (_, i) => `<a href="/p${i}">Menu item number ${i} goes somewhere on the site</a>`).join(' ');
+  const text = 'Word '.repeat(1000);
+  const page = `<!doctype html><html><body><div>${menu}</div><div>${text}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/x', { whole: true });
+  assert.ok(markdown.includes('Menu item number 0'), 'the menu stays in the whole text');
+  assert.ok(markdown.includes(text.trim()), 'the page text is there');
+});
+
+test('a dialog is stripped: its text never stands in for the real content (role=dialog, <dialog>, aria-modal)', () => {
+  const dialogText = 'Dialog side text that must never be mistaken for the page content, even when it is the only block matching the main selector. '.repeat(3).slice(0, 400);
+  const realParagraph = 'The real text of the page is spread over ordinary divs and is the content the reader came for. ';
+  const realDivs = Array.from({ length: 12 }, () => `<div><p>${realParagraph.repeat(5)}</p></div>`).join('\n');
+  const variants = [
+    `<div role="dialog" class="content">${dialogText}</div>`,
+    `<dialog class="content">${dialogText}</dialog>`,
+    `<div aria-modal="true"><div class="content">${dialogText}</div></div>`,
+  ];
+  for (const dialog of variants) {
+    const page = `<!doctype html><html><head><title>D</title></head><body><main>${realDivs}</main>${dialog}</body></html>`;
+    const { markdown } = htmlToMarkdown(page, 'https://example.com/d');
+    assert.ok(!markdown.includes(dialogText.slice(0, 60)), `dialog text gone (${dialog.slice(0, 30)}...)`);
+    assert.ok(markdown.includes(realParagraph.trim()), `real text there (${dialog.slice(0, 30)}...)`);
+  }
+});
+
+test('a side text without any dialog: a small .content block is not picked when the real text is elsewhere', () => {
+  const sideText = 'Choosing an item from citations and headings will bring you directly to the content of this page.'.repeat(3).slice(0, 300);
+  assert.ok(sideText.length >= 250, 'the side text is about 300 characters');
+  const realParagraph = 'The real text of the page is long and plain, spread over ordinary divs that hold what the reader came to read. ';
+  const realDivs = Array.from({ length: 30 }, () => `<div><p>${realParagraph.repeat(2)}</p></div>`).join('\n');
+  const page = `<!doctype html><html><head><title>S</title></head><body><div class="content">${sideText}</div>${realDivs}</body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/s');
+  // The pick falls back to the whole body (the side text may remain in it), but the real text must be there.
+  assert.ok(markdown.includes(realParagraph.trim()), 'the real text is there');
+  assert.ok(markdown.includes(sideText.slice(0, 80)), 'the body fallback kept the page whole');
+});
+
+test('links do not count toward running text: a main block of plain text wins over a link wall', () => {
+  const mainText = 'This is the main text of the page, written in ordinary words that a reader came here to read. ';
+  const mainParagraphs = mainText.repeat(Math.ceil(2000 / mainText.length)).slice(0, 2000);
+  const linkChunk = 'A link to another page somewhere on the site. ';
+  const linkText = linkChunk.repeat(Math.ceil(20000 / linkChunk.length)).slice(0, 20000);
+  const page = `<!doctype html><html><head><title>L</title></head><body><main><p>${mainParagraphs}</p></main>
+<div>${Array.from({ length: 40 }, () => `<a href="https://example.com/x">${linkText.slice(0, 500)}</a>`).join(' ')}</div></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/l');
+  assert.ok(markdown.includes(mainParagraphs.trim().slice(0, 60)), 'the main text is there');
+  assert.ok(!markdown.includes('A link to another page'), 'the link wall is not in the result');
+});
+
+test('a main block with 40% of the running text still wins alone', () => {
+  const mainText = 'The main content of this page, which the reader came to read and which should be picked. ';
+  const filler = 'Surrounding page text outside the main block that still counts toward the running total of the page. ';
+  // main block ~2200 characters of running text; the body ~5500, so the block holds about 40%.
+  const mainParagraphs = mainText.repeat(Math.ceil(2200 / mainText.length)).slice(0, 2200);
+  const fillerParagraphs = filler.repeat(Math.ceil(3300 / filler.length)).slice(0, 3300);
+  const page = `<!doctype html><html><head><title>M</title></head><body><div class="content"><p>${mainParagraphs}</p></div>
+<p>${fillerParagraphs}</p></body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/m');
+  assert.ok(markdown.includes(mainParagraphs.trim().slice(0, 60)), 'the main block is returned');
+  assert.ok(!markdown.includes(fillerParagraphs.trim().slice(0, 60)), 'the rest is not in the result');
+});
+
+test('with whole: true the dialogs are gone too and everything else is there', () => {
+  const realText = 'The full text of the page, kept whole even when a dialog sits beside it on the page. ';
+  const dialogText = 'Text inside a dialog that is stripped even in whole mode, because dialogs are chrome. ';
+  const page = `<!doctype html><html><head><title>W</title></head><body>
+<main><p>${realText.repeat(6)}</p></main>
+<div role="dialog" class="content"><p>${dialogText.repeat(6)}</p></div>
+<p>Aside note kept in the whole text.</p>
+</body></html>`;
+  const { markdown } = htmlToMarkdown(page, 'https://example.com/w', { whole: true });
+  assert.ok(markdown.includes(realText.trim()), 'the real text is there');
+  assert.ok(!markdown.includes(dialogText.trim()), 'the dialog text is gone');
+  assert.ok(markdown.includes('Aside note kept in the whole text.'), 'everything else is there');
 });
 
 // ── a body is read with a limit on the DECODED bytes; Stop reaches pdftotext; a too-complex render is not turned into "empty" ──

@@ -4,6 +4,8 @@
     "model": "claude-sdk/default",
     "display": "Maestro",
     "category": "primary",
-    "lead": true
+    "lead": true,
+    "icon": "🎻",
+    "blurb": "Your main assistant. Start here with anything."
   }
 ]

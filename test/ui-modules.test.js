@@ -10,7 +10,7 @@ const page = read('modules.html'), server = read('server.js'), access = read('li
 test('the page is admin-only and served at /modules; the API sits under /api/modules (admin by default)', () => {
   assert.match(access, /'\/modules', '\/modules\.html'/);
   assert.match(server, /else if \(pathname === '\/modules'\) \{\s*filePath = path\.join\(__dirname, 'modules\.html'\);/);
-  for (const r of ['step', 'check', 'settings', 'enable', 'disable', 'audit']) assert.match(server, new RegExp(`\\(step\\|check\\|settings\\|enable\\|disable\\|audit\\)`), r);
+  for (const r of ['step', 'check', 'settings', 'enable', 'disable', 'audit', 'reload']) assert.match(server, new RegExp(`\\(step\\|check\\|settings\\|enable\\|disable\\|audit\\|reload\\)`), r);
   assert.match(server, /mods\.runStep\(id, String\(b\.step \|\| ''\), b\.input \|\| \{\}\)/);
 });
 

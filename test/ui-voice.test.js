@@ -24,6 +24,34 @@ const memStore = (init) => {
 };
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
 
+test('voiceGettingReadyText: the one first-press sentence, the size in words (GB one decimal, MB rounded, 1000 MB reads 1.0 GB), no percentage', () => {
+  const { voiceGettingReadyText } = V;
+  assert.strictEqual(voiceGettingReadyText({ bytesTotal: 1157628004 }), 'Getting voice ready: downloading the speech engines (about 1.2 GB). It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({ downloadBytes: 640006006 }), 'Getting voice ready: downloading the speech engines (about 640 MB). It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({ bytesTotal: 999700000 }), 'Getting voice ready: downloading the speech engines (about 1.0 GB). It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({ downloadBytes: 1157628004 }), 'Getting voice ready: downloading the speech engines (about 1.2 GB). It takes a few minutes.', 'downloadBytes when bytesTotal is missing');
+  assert.strictEqual(voiceGettingReadyText(null), 'Getting voice ready: downloading the speech engines. It takes a few minutes.');
+  assert.strictEqual(voiceGettingReadyText({}), 'Getting voice ready: downloading the speech engines. It takes a few minutes.');
+});
+
+test('voiceStillReadyText / voiceGettingReadyLabel: the getting-ready button\'s words; the percentage is a whole 0..99, never 100, left out when unknown or failed', () => {
+  const { voiceStillReadyText, voiceGettingReadyLabel } = V;
+  assert.strictEqual(voiceStillReadyText({ installing: true, progress: 0.42 }), 'Still getting voice ready (42%).');
+  assert.strictEqual(voiceGettingReadyLabel({ installing: true, progress: 0.42 }), 'Getting voice ready, 42%');
+  assert.strictEqual(voiceStillReadyText({ installing: true, progress: 0 }), 'Still getting voice ready (0%).');
+  assert.strictEqual(voiceGettingReadyLabel({ installing: true, progress: 0.426 }), 'Getting voice ready, 43%', 'rounded to a whole number');
+  for (const p of [1, 0.996, 1.5]) {
+    assert.strictEqual(voiceStillReadyText({ installing: true, progress: p }), 'Still getting voice ready (99%).', `never 100: ${p}`);
+    assert.strictEqual(voiceGettingReadyLabel({ installing: true, progress: p }), 'Getting voice ready, 99%', `never 100: ${p}`);
+  }
+  assert.strictEqual(voiceGettingReadyLabel({ installing: true, progress: -0.2 }), 'Getting voice ready, 0%', 'never below 0');
+  for (const st of [null, undefined, {}, { installing: true }, { installing: true, progress: null }, { installing: true, progress: '' }, { installing: true, progress: 'x' }, { installing: true, progress: NaN },
+    { failed: true, progress: 0.4 }, { error: 'x', progress: 0.4 }, { ready: true, progress: 1 }]) {
+    assert.strictEqual(voiceStillReadyText(st), 'Still getting voice ready.', JSON.stringify(st));
+    assert.strictEqual(voiceGettingReadyLabel(st), 'Getting voice ready', JSON.stringify(st));
+  }
+});
+
 test('the pages carry the helpers byte for byte', () => {
   const lib = helperBlock(read('lib/ui-voice.js'), '');
   assert.ok(lib.includes('function voiceSpeechText'), 'block has content');

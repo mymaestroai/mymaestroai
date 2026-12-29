@@ -1,10 +1,13 @@
 'use strict';
 
+process.env.HUB_WALLET_OWNER = '0x' + '44'.repeat(20);   // a made-up owner address, set before the wallet service loads: without it the firewall reads data/settings.json
+
 const { describe, it } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs'), os = require('os'), path = require('path');
 const viem = require('viem');
 const { WalletExecutor, ExecutorError, AAVE_BASE: A } = require('../lib/wallet/executor');
+const { WalletService } = require('../lib/wallet/service');
 
 const WALLET = '0x1111111111111111111111111111111111111111';
 const MEME = '0x' + 'ee'.repeat(20);
@@ -14,7 +17,7 @@ const usdc = n => BigInt(Math.round(n * 1e6));
 /** Fake wallet service + fake chain. Records everything that would have touched money. */
 function rig({ debt = 180, aWeth = 0.136, hf = 1.74, paused = false, pausedMeme = false, unlocked = true, validAugustus = true, simFail = -1, receipt = 'success', quoteEth = '0.0075', slowApprove = 0, failRequote = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-'));
-  const state = { debt: usdc(debt), aWeth: viem.parseEther(String(aWeth)), now: 1_700_000_000_000, sent: [], audit: [], notices: [], simulated: [], quotes: 0, quoteEth };
+  const state = { debt: usdc(debt), aWeth: viem.parseEther(String(aWeth)), now: 1_700_000_000_000, sent: [], audit: [], notices: [], simulated: [], quotes: 0, quoteEth, allow: 0n, seenOld: undefined, lag: 0, reads: 0, svcSleeps: [] };
   const statusFor = step => typeof receipt === 'function' ? receipt(step) : receipt;
   const pub = {
     readContract: async ({ address, functionName, args }) => {
@@ -26,6 +29,8 @@ function rig({ debt = 180, aWeth = 0.136, hf = 1.74, paused = false, pausedMeme 
       if (functionName === 'getAssetPrice') return args[0].toLowerCase() === A.usdc.toLowerCase() ? 100000000n : 2773_00000000n;
       if (functionName === 'AUGUSTUS_REGISTRY') return '0x5555555555555555555555555555555555555555';
       if (functionName === 'isValidAugustus') return validAugustus;
+      // chain-like: a successful approve sets this; a revoke sets 0; `state.lag` = how many reads after an approval still answer with the old value (Infinity: never)
+      if (functionName === 'allowance') { state.reads++; if (state.lag > 0 && state.seenOld !== undefined) { state.lag--; return state.seenOld; } return state.allow; }
       throw new Error('unexpected read ' + functionName);
     },
     simulateBlocks: async ({ blocks }) => { state.simulated.push(blocks[0].calls); return [{ calls: blocks[0].calls.map((c, i) => i === simFail ? { status: 'failure', error: new Error('execution reverted: 35') } : { status: 'success', gasUsed: 100000n }) }]; },
@@ -34,7 +39,9 @@ function rig({ debt = 180, aWeth = 0.136, hf = 1.74, paused = false, pausedMeme 
     keystore: { isUnlocked: () => unlocked, exists: () => true, verify: p => p === 'test passphrase 123' },
     fetch: async (url, init) => { if (url.includes('/prices')) { state.quotes++; if (failRequote && state.quotes > 1) throw new Error('Velora down'); }
       return { ok: true, status: 200, json: async () => url.includes('/prices') ? { priceRoute: { srcAmount: viem.parseEther(state.quoteEth).toString() } } : { to: AUGUSTUS, data: '0xbeef' } }; },
-    clients: () => ({ public: pub }),
+    clients: () => ({ public: pub }), net: () => ({ key: 'base' }), now: () => state.now, sleep: async (ms) => { state.svcSleeps.push(ms); },
+    // the real allowance wait, retry and text
+    waitForAllowance: WalletService.prototype.waitForAllowance, sendAfterApproval: WalletService.prototype.sendAfterApproval, allowanceLate: WalletService.prototype.allowanceLate, waitMeta: WalletService.prototype.waitMeta,
     isPaused: (w) => paused || (w === 'meme' && pausedMeme),
     walletAddress: (name) => { if (name === 'bot') return WALLET; if (name === 'meme') return MEME; throw new Error(`No wallet named "${name}".`); },
     audit: (agent, action, params, result) => state.audit.push({ agent, action, params, result }),
@@ -42,6 +49,7 @@ function rig({ debt = 180, aWeth = 0.136, hf = 1.74, paused = false, pausedMeme 
       state.sent.push({ to, data, step: _meta.step, wallet });
       const st = statusFor(_meta.step); if (_meta.step.startsWith('approve')) state.now += slowApprove;
       if (_meta.step === 'swapAndRepay' && st === 'success') state.debt -= usdc(20);   // the repay happened
+      if (st === 'success' && String(data).startsWith('0x095ea7b3')) { state.seenOld = state.allow; state.allow = viem.decodeFunctionData({ abi: viem.erc20Abi, data }).args[1]; }
       return { ok: st === 'success', txHash: '0x' + String(state.sent.length).padStart(64, 'a'), status: st };
     },
   };

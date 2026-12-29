@@ -90,7 +90,7 @@ test('r4-B2 the lead search passes the freshness option to the hub search; witho
   const r1 = await captured.deps.search('recent work', null, { freshness: 'year' });
   assert.strictEqual(r1.via, 'hub search');
   assert.strictEqual(calls[0][0], 'recent work');
-  assert.deepStrictEqual(calls[0][1], { freshness: 'year' });
+  assert.strictEqual(calls[0][1].freshness, 'year');   // (the call also says whose research it is)
   await captured.deps.search('anything', null);
   assert.strictEqual(calls[1][0], 'anything');
   assert.strictEqual(calls[1][1].freshness, undefined);

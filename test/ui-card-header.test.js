@@ -470,6 +470,16 @@ test('r1: the hub\'s own confirm cards: the first option is the action, every ot
   assert.deepStrictEqual(ch.more.lines, ['If you press Yes, change it: Theme changes to light.', 'If you press No, leave it: nothing changes.']);
 });
 
+test('addon_setup is a hub confirm kind: card-reason KINDS, HUB_CONFIRM, the button lines and choicesOnly', () => {
+  assert.ok(require('../lib/card-reason.js').KINDS.includes('addon_setup'), 'card-reason KINDS');
+  assert.ok(CH.HUB_CONFIRM.has('addon_setup'), 'HUB_CONFIRM');
+  const opts = [{ label: 'Set it up' }, { label: 'Not now' }];
+  const m = CH.headerModel({ agent: 'hazel', kind: 'addon_setup', questions: [{ question: 'Set up this add-on?', options: opts }] }, { lookupAgent: lookup });
+  assert.deepStrictEqual(m.more.lines, ['If you press Set it up: Hazel goes ahead with it.', 'If you press Not now: nothing changes.']);
+  assert.strictEqual(m.more.undoLine, 'You can ask Hazel to undo it.');
+  assert.strictEqual(CH.choicesOnly({ kind: 'addon_setup', questions: [{ question: 'q', options: [{ label: 'Set it up' }, { label: 'Not now' }] }] }), true, 'one tap on one of its options');
+});
+
 test('r1: ask_user, team_plan, deep_research and unknown kinds get one line, never a guessed button line', () => {
   const opts = [{ label: 'Send it', description: 'I email it now' }, { label: 'Cancel' }, { label: 'Stop' }];
   for (const kind of ['ask_user', 'team_plan', 'something_new', undefined]) {
@@ -790,6 +800,57 @@ test('P4: phone: a question card waiting in the open chat folds the suggestion c
   assert.match(fnFrom(mob, 'closeQuestion'), /questionCardFoldSync\(\)/);
   assert.match(fnFrom(mob, 'openChat'), /chatEl\(\)\.innerHTML = '';\n\s*addNote\('Loading…'\);\n\s*if \(typeof questionCardFoldSync === 'function'\) questionCardFoldSync\(\);/);
   assert.doesNotMatch(app, /questionCardFoldSync|questionFold/);
+});
+
+// ── the change strip steps aside for a waiting question card (phone only) ─────────────────────────────────────────
+// While a question card waits in the open chat the strip of change lines keeps the space it would take; its class hides it
+// (mobile.html), nothing is emptied or dismissed. changeStripFoldSync judges by the boxes in the page (questionCardWaiting),
+// which the chat switch clears, so a card already waiting after a page reload hides the strip too.
+test('the change strip steps aside while a question card waits in the open chat, and comes back after (phone)', () => {
+  const mob = read('mobile.js');
+  const css = read('mobile.html');
+  assert.match(css, /\.change-strip\.change-strip-hidden \{ display: none; \}/, 'the class hides the strip');
+  // the page's own wiring: the fold sync and the chat switch call it; the strip's own load ends by it too (stripPaint rewrites the class)
+  assert.match(fnFrom(mob, 'questionCardFoldSync'), /changeStripFoldSync\(\)/);
+  assert.match(fnFrom(mob, 'openChat'), /changeStripLoad\(\);[^\n]*\n\s*changeStripFoldSync\(\);/);
+  assert.match(fnFrom(mob, 'changeStripLoad'), /\.then\(\(\) => changeStripFoldSync\(\)\)/);
+  assert.doesNotMatch(app, /changeStripFoldSync|change-strip-hidden/, 'the desktop page has none of it');
+  // the fake DOM: the strip in the page with its lines, and the real question functions sliced out of mobile.js
+  const p = phone();
+  const host = p.doc.body.appendChild(p.doc.createElement('div'));
+  host.id = 'change-strip'; host.className = 'change-strip'; host.setAttribute('class', 'change-strip');
+  const line = host.appendChild(p.doc.createElement('div')); line.className = 'change-line';
+  const undo = line.appendChild(p.doc.createElement('button')); undo.className = 'change-undo'; undo.textContent = 'Undo';
+  const hidden = () => host.classList.contains('change-strip-hidden');
+  vm.runInContext([
+    'var screen = "chat";',
+    ...['questionBoxWaiting', 'questionCardWaiting', 'questionCardFoldSync', 'changeStripFoldSync'].map((n) => fnFrom(mob, n)),
+    'this.fold = questionCardFoldSync;',
+  ].join('\n'), p.ctx);
+  assert.strictEqual(host.textContent.includes('Undo'), true, 'the lines and their Undo buttons are in the strip');
+  assert.strictEqual(hidden(), false, 'no card: the strip is shown');
+  // a card arrives in the open chat
+  p.ctx.show(ASK);
+  assert.strictEqual(hidden(), true, 'the strip steps aside, its lines still in the page');
+  assert.strictEqual(host.querySelectorAll('.change-undo').length, 1, 'the Undo button was not removed');
+  // answered: the box shows the done line (the page's submit) and leaves the page (retireSoon)
+  const box = p.messages.querySelector('.question');
+  box.innerHTML = '<div class="done">Answered</div>';
+  box.remove();
+  p.ctx.fold();   // what the page's submit and closeQuestion call
+  assert.strictEqual(hidden(), false, 'answered: the strip is back');
+  // withdrawn / timed out while the page is open: a closed box (no entry in questionBoxes) is not waiting
+  vm.runInContext(fnFrom(mob, 'closeQuestion') + '\nfunction questionNoAnswerLine(t) { return t; } this.close = closeQuestion;', p.ctx);
+  p.ctx.show({ ...ASK, request_id: 'r9' });
+  assert.strictEqual(hidden(), true, 'a new card: aside again');
+  p.ctx.close('r9', 'no_answer', 600);
+  assert.strictEqual(hidden(), false, 'timed out: the strip is back');
+  // a chat switch: the other chat has no waiting card (the switch clears the chat; the page's openChat calls both syncs)
+  p.ctx.show({ ...ASK, request_id: 'r10' });   // a new request id: the page's own ask_user would carry a new one
+  assert.strictEqual(hidden(), true, 'Hazel\'s card waits again');
+  p.messages.innerHTML = '';   // what openChat does before its fold sync
+  p.ctx.fold();
+  assert.strictEqual(hidden(), false, 'switched to a chat without a card: the strip is back');
 });
 
 test('P5: What is this? starts with the card\'s own "about" (heading "What it is"), as text, on both pages; none when empty or on an approval', () => {

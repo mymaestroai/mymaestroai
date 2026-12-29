@@ -38,13 +38,15 @@ fs.mkdirSync(path.dirname(GGUF), { recursive: true });
 fs.writeFileSync(GGUF, 'GGUF');
 const CMD = `env CUDA_VISIBLE_DEVICES=0 ${EXE} --serve --port \${PORT} --ctx 8192`;
 
+// no graphics card list (the tests never ask the real one: no nvidia-smi); a test of cards passes its own
+const NO_CARDS = { list: async () => ({ ok: true, cards: [] }) };
 let rediscovered = 0;
 let n = 0;
 function turn(over = {}) { return { turnId: `lm-t${++n}`, origin: { kind: 'user' }, personKey: admin.id, tainted: false, typed: '', voice: false, ...over }; }
 /** One local_model call; the fake card answers with `answer` (or a function of the card). Returns { out, cards, emitted }. */
 async function run(args, { t = turn(), answer = 'Confirm', stillOffered = () => true, deps = {} } = {}) {
   const cards = [], emitted = [];
-  const tool = lmTool.createLocalModelTool({ rediscover: () => { rediscovered++; return Promise.resolve(); }, ...deps });
+  const tool = lmTool.createLocalModelTool({ rediscover: () => { rediscovered++; return Promise.resolve(); }, gpuCards: NO_CARDS, ...deps });
   const ctx = {
     agentName: 'maestro', turn: t, stillOffered, emit: (ids) => emitted.push(...ids),
     ask: async (a) => { cards.push(a); return typeof answer === 'function' ? answer(a) : answer; },
@@ -146,7 +148,7 @@ test('add: a card with every detail row (the full command), then Confirm writes 
   assert.equal(c.change.noLabel, 'No, leave it');
   assert.equal(c.change.before, 'not there');
   assert.match(c.change.after, /^command /);
-  assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model.');
+  assert.equal(c.change.meaning, 'Adds a local model agents can use as local/tm1. The command runs on this computer when a request needs the model. Saving this stops the local models that are loaded now, also in the middle of an answer; they load again when next asked.');
   // extraArgs: a command engine runs its cmd as written (lib/local-models cmdFor), so the extra arguments are not stored and have no row
   assert.deepEqual(c.change.details.map((d) => d.label), ['Id', 'Engine', 'Context', 'Command', 'Environment', 'When idle / enabled']);
   assert.equal(label(c, 'Command'), CMD, 'the FULL command');
@@ -370,6 +372,17 @@ test('cleanChange keeps up to 10 string detail rows, cuts label to 40 and value 
   assert.equal(S.cleanChange({ name: 'N' }).details, undefined);
 });
 
+test('cleanChange keeps plain on a detail row only when it is boolean true', () => {
+  const c = S.cleanChange({ name: 'N', details: [
+    { label: 'p', value: 'v', plain: true },
+    { label: 's', value: 'v', plain: 'true' }, { label: 'n', value: 'v', plain: 1 }, { label: 'f', value: 'v', plain: false },
+    { label: 'o', value: 'v', plain: {} }, { label: 'u', value: 'v', plain: null },
+  ] });
+  assert.equal(c.details.length, 6);
+  assert.deepEqual(c.details[0], { label: 'p', value: 'v', plain: true });
+  for (const d of c.details.slice(1)) assert.ok(!('plain' in d), JSON.stringify(d));
+});
+
 test('an entry whose command (or other row) is longer than the card shows is refused before any card', async () => {
   const before = lmEntries();
   const longCmd = `${EXE} --serve --port \${PORT} ${'--flag value '.repeat(200)}`;
@@ -478,4 +491,165 @@ test('add: fields the engine does not use are not stored (the stored record is w
   // the safety net itself (add): a field away from its default that no row shows is named
   assert.deepEqual(lmTool.unseenOnAdd({ id: 'x', name: 'x', engine: 'command', cmd: CMD, path: '/p', mmproj: '', draft: '', draftArgs: '', ctx: 0, ngl: 3, maxOutput: 0, ttl: null, aliases: [], extraArgs: '', env: [], enabled: true, notes: '' }), ['path', 'ngl']);
   assert.deepEqual(lmTool.onlyUsedFields({ engine: 'llama.cpp', path: '/p', cmd: 'c', draft: '/d', draftArgs: '-y' }), { engine: 'llama.cpp', path: '/p', cmd: '', draft: '/d', draftArgs: '-y' }, 'draftArgs with a draft is used');
+});
+
+// ── the graphics card of a model (gpu, gpuName) ───────────────────────────────────────────────────────
+const U1 = 'GPU-11111111-2222-3333-4444-555555555555', U2 = 'GPU-66666666-7777-8888-9999-aaaaaaaaaaaa';
+const CARD1 = { uuid: U1, index: 0, name: 'NVIDIA GeForce RTX 5090', memoryMb: 32768, freeMb: 30000 };
+const CARD2 = { uuid: U2, index: 1, name: 'NVIDIA GeForce RTX 4090', memoryMb: 24576, freeMb: 20000 };
+/** A fake card list (lib/gpu-cards' shape: list, status, snapshot); labels as the real library makes them. */
+function fakeCards(cards, statuses = {}) {
+  const gc = require(path.join(inst.lib, 'gpu-cards'));
+  const withLabels = () => cards.map((c) => ({ ...c })).map((c, _i, all) => ({ ...c, label: gc.labelOf(c, all) }));
+  return { list: async () => ({ ok: true, cards: withLabels() }), status: async (u) => statuses[u] || 'present', snapshot: () => ({ ok: true, cards: withLabels() }) };
+}
+let cardEnvN = 0;
+/** A registry of its own (not the install's) with the fake cards, for deps.lm. */
+function cardLm(gc) {
+  const dir = fs.mkdtempSync(path.join(inst.root, 'cardlm-')); const n = ++cardEnvN;
+  const reg = L('local-models').createLocalModels({ dataDir: path.join(dir, `d${n}`), hubHome: dir, cards: gc });
+  return reg;
+}
+const engineRow = (card) => (card.change.details.find((d) => d.label === 'Engine') || {}).value;
+const LLAMA_ROW = 'llama.cpp, 99 layers on the GPU';
+
+test('a card by name: resolved before the card, the Engine row says it, the entry keeps its UUID and label; no new row', async () => {
+  const gc = fakeCards([CARD1, CARD2]); const reg = cardLm(gc);
+  const r = await run({ action: 'add', id: 'gc1', model: { engine: 'llama.cpp', path: GGUF, gpu: 'rtx 5090' } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(r.cards.length, 1, r.out);
+  assert.equal(engineRow(r.cards[0]), `${LLAMA_ROW}; graphics card: GeForce RTX 5090, 32 GB`);
+  assert.ok(r.cards[0].change.details.length <= 10);
+  const e = reg.models.get('gc1');
+  assert.equal(e.gpu, U1); assert.equal(e.gpuName, 'GeForce RTX 5090, 32 GB');
+  // a number and a UUID work too; an edit without gpu keeps the card and shows the card in its row
+  const r2 = await run({ action: 'edit', id: 'gc1', model: { gpu: '1' } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(reg.models.get('gc1').gpu, U2); assert.match(engineRow(r2.cards[0]), /graphics card: GeForce RTX 4090, 24 GB$/);
+  const r3 = await run({ action: 'edit', id: 'gc1', model: { ctx: 4096 } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(reg.models.get('gc1').gpu, U2, 'no gpu in the change keeps the stored card'); assert.match(engineRow(r3.cards[0]), /graphics card: GeForce RTX 4090, 24 GB$/);
+  const r4 = await run({ action: 'edit', id: 'gc1', model: { gpu: U1 } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(reg.models.get('gc1').gpu, U1, r4.out);
+});
+
+test('automatic after a card: the row says "graphics card: automatic" and the entry has no gpu; an entry that never had a card keeps today\'s row', async () => {
+  const gc = fakeCards([CARD1, CARD2]); const reg = cardLm(gc);
+  await run({ action: 'add', id: 'gc2', model: { engine: 'llama.cpp', path: GGUF, gpu: U1 } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(reg.models.get('gc2').gpu, U1);
+  const r = await run({ action: 'edit', id: 'gc2', model: { gpu: 'automatic' } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(engineRow(r.cards[0]), `${LLAMA_ROW}; graphics card: automatic`);
+  assert.equal(reg.models.get('gc2').gpu, undefined); assert.equal(reg.models.get('gc2').gpuName, undefined);
+  assert.ok(!('gpu' in reg.models.get('gc2')) || reg.models.get('gc2').gpu === undefined);
+  // no card before or after: today's text
+  const r2 = await run({ action: 'edit', id: 'gc2', model: { ctx: 2048 } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(engineRow(r2.cards[0]), LLAMA_ROW);
+  const r3 = await run({ action: 'add', id: 'gc3', model: { engine: 'command', cmd: CMD } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(engineRow(r3.cards[0]), 'command');
+});
+
+test('a card that is not found or not clear is refused in plain words before any card; the same on the second round', async () => {
+  const gc = fakeCards([CARD1, CARD2]); const reg = cardLm(gc);
+  let r = await run({ action: 'add', id: 'gc4', model: { engine: 'llama.cpp', path: GGUF, gpu: 'rtx 9999' } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(r.cards.length, 0); assert.match(r.out, /^Not changed: .*matches no graphics card/); assert.equal(reg.models.get('gc4'), null);
+  r = await run({ action: 'add', id: 'gc4', model: { engine: 'llama.cpp', path: GGUF, gpu: 'geforce' } }, { deps: { lm: reg, gpuCards: gc } });
+  assert.match(r.out, /^Not changed: .*more than one graphics card/); assert.equal(r.cards.length, 0);
+  // the second round: the entry changes while the card is open, and the card disappears: refused, not written
+  let gone = false;
+  const flaky = { ...gc, list: async () => (gone ? { ok: true, cards: [] } : gc.list()) };
+  const reg5 = cardLm(flaky);
+  await run({ action: 'add', id: 'gc5', model: { engine: 'llama.cpp', path: GGUF } }, { deps: { lm: reg5, gpuCards: flaky } });
+  const r5 = await run({ action: 'edit', id: 'gc5', model: { gpu: 'rtx 5090' } }, { deps: { lm: reg5, gpuCards: flaky }, answer: () => { gone = true; reg5.models.upsert({ ...reg5.models.get('gc5'), notes: 'changed meanwhile' }); return 'Confirm'; } });
+  assert.equal(r5.cards.length, 1, 'the second card is not raised: the card is gone'); assert.match(r5.out, /^Not changed: gpu: no graphics card was found/); assert.equal(reg5.models.get('gc5').gpu, undefined);
+});
+
+test('the safety nets know the card: unseenChanges and unseenOnAdd name nothing when only the card changes', () => {
+  const base = { id: 'x', name: 'x', engine: 'llama.cpp', path: GGUF, mmproj: '', draft: '', draftArgs: '', ctx: 0, ngl: 99, maxOutput: 0, effort: '', ttl: null, aliases: [], extraArgs: '', cmd: '', env: [], enabled: true, notes: '' };
+  const withCard = { ...base, gpu: U1, gpuName: 'GeForce RTX 5090, 32 GB' };
+  assert.deepEqual(lmTool.unseenChanges(base, withCard), []);
+  assert.deepEqual(lmTool.unseenChanges(withCard, base), []);
+  assert.deepEqual(lmTool.unseenChanges(withCard, { ...withCard, gpu: U2, gpuName: 'GeForce RTX 4090, 24 GB' }), []);
+  assert.deepEqual(lmTool.unseenChanges(withCard, { ...withCard, gpuName: 'Renamed, 32 GB' }), []);
+  assert.deepEqual(lmTool.unseenOnAdd(withCard), []);
+  assert.deepEqual(lmTool.unseenOnAdd(base), []);
+  assert.deepEqual(lmTool.unseenChanges({ ...base, gpuName: 'x' }, { ...base, gpuName: 'y' }), ['gpuName'], 'a name with no card is not shown by any row');
+});
+
+test('list: model.card and cards only with two or more cards or an entry that has one; a missing card says so as cardNote', async () => {
+  const one = fakeCards([CARD1]); const reg = cardLm(one);
+  await run({ action: 'add', id: 'gl1', model: { engine: 'llama.cpp', path: GGUF } }, { deps: { lm: reg, gpuCards: one } });
+  let j = JSON.parse((await run({ action: 'list' }, { deps: { lm: reg, gpuCards: one } })).out);
+  assert.equal(j.cards, undefined); assert.equal(j.models[0].card, undefined);
+  const two = fakeCards([CARD1, CARD2], { [U2]: 'missing' });
+  j = JSON.parse((await run({ action: 'list' }, { deps: { lm: reg, gpuCards: two } })).out);
+  assert.deepEqual(j.cards, [{ number: 0, name: 'NVIDIA GeForce RTX 5090', uuid: U1 }, { number: 1, name: 'NVIDIA GeForce RTX 4090', uuid: U2 }]);
+  assert.equal(j.models[0].card, 'automatic');
+  const reg2 = cardLm(two);
+  await run({ action: 'add', id: 'gl2', model: { engine: 'llama.cpp', path: GGUF, gpu: U1 } }, { deps: { lm: reg2, gpuCards: two } });
+  await run({ action: 'add', id: 'gl3', model: { engine: 'llama.cpp', path: GGUF, gpu: U2 } }, { deps: { lm: reg2, gpuCards: two } });
+  j = JSON.parse((await run({ action: 'list' }, { deps: { lm: reg2, gpuCards: two } })).out);
+  const m2 = j.models.find((m) => m.id === 'gl2'), m3 = j.models.find((m) => m.id === 'gl3');
+  assert.equal(m2.card, 'GeForce RTX 5090, 32 GB'); assert.equal(m2.cardNote, undefined);
+  assert.equal(m3.card, 'GeForce RTX 4090, 24 GB'); assert.match(m3.cardNote, /can't start because its graphics card, .*isn't available\.$/);
+  // one card on the computer but an entry has one: cards are listed
+  j = JSON.parse((await run({ action: 'list' }, { deps: { lm: reg2, gpuCards: one } })).out);
+  assert.equal(j.cards.length, 1);
+  assert.doesNotMatch(JSON.stringify(j), /CUDA_VISIBLE|\/tiny\.gguf/);
+});
+
+test('the tool offers gpu in its fields, description and zod shape; enable, disable and remove keep the card', async () => {
+  assert.ok(lmTool.zodShape(require('zod')).model.unwrap().shape.gpu, 'zod shape has gpu');
+  const props = JSON.stringify(lmTool.PARAMETERS);
+  assert.match(props, /which graphics card it runs on: automatic, or a card by its name, number or UUID as list shows them; models on different cards stay loaded at the same time/);
+  const gc = fakeCards([CARD1, CARD2]); const reg = cardLm(gc);
+  await run({ action: 'add', id: 'gd1', model: { engine: 'llama.cpp', path: GGUF, gpu: U1 } }, { deps: { lm: reg, gpuCards: gc } });
+  const d = await run({ action: 'disable', id: 'gd1' }, { deps: { lm: reg, gpuCards: gc } });
+  assert.match(engineRow(d.cards[0]), /graphics card: GeForce RTX 5090, 32 GB$/);
+  assert.equal(reg.models.get('gd1').gpu, U1); assert.equal(reg.models.get('gd1').enabled, false);
+  await run({ action: 'remove', id: 'gd1' }, { deps: { lm: reg, gpuCards: gc } });
+  assert.equal(reg.models.get('gd1'), null);
+});
+
+// ── the saving words and the card's warning on the confirm card ──────────────────────────────────────────────────────────────────────────────
+const SAVE_WORDS = 'Saving this stops the local models that are loaded now, also in the middle of an answer; they load again when next asked.';
+test('every change card (add, edit, enable, disable, remove) says once that saving stops the loaded models; the meaning stays within the card\'s 300 characters', async () => {
+  const gc = fakeCards([CARD1, CARD2]); const reg = cardLm(gc);
+  const deps = { lm: reg, gpuCards: gc };
+  const meanings = {};
+  for (const [action, args] of [
+    ['add', { action: 'add', id: 'sw1', model: { engine: 'llama.cpp', path: GGUF } }],
+    ['edit', { action: 'edit', id: 'sw1', model: { ctx: 4096 } }],
+    ['disable', { action: 'disable', id: 'sw1' }],
+    ['enable', { action: 'enable', id: 'sw1' }],
+    ['remove', { action: 'remove', id: 'sw1' }],
+  ]) {
+    const r = await run(args, { deps });
+    assert.equal(r.cards.length, 1, `${action}: ${r.out}`);
+    const m = r.cards[0].change.meaning; meanings[action] = m;
+    assert.equal(m.split(SAVE_WORDS).length - 1, 1, `${action}: said once: ${m}`);
+    assert.ok(m.length <= 300, `${action}: ${m.length}`);
+  }
+  assert.match(meanings.add, /^Adds a local model agents can use as local\/sw1\. The model file is loaded on this computer when a request needs it\. Saving this stops/);
+  assert.match(meanings.remove, /^Removes local\/sw1: agents set to it stop getting answers until they are given another model\. Saving this stops/);
+});
+
+test('a card the entry\'s engine is not built for, or a command whose program is not: the sentence is on the card too (Engine row); a failing lookup never stops the card', async () => {
+  const gc = fakeCards([CARD1, CARD2]); const reg = cardLm(gc);
+  const SENT = 'Tiny one can\'t run on GeForce RTX 5090, 32 GB because the installed local engine wasn\'t built for that card, so ask your Maestro to update the local engine.';
+  const llama = { ...reg, supportOf: () => false, unsupportedText: () => SENT, prepareCards: async () => {} };
+  const r = await run({ action: 'add', id: 'cw1', model: { engine: 'llama.cpp', path: GGUF, gpu: U1 } }, { deps: { lm: llama, gpuCards: gc } });
+  assert.equal(r.cards.length, 1, r.out);
+  assert.equal(engineRow(r.cards[0]), `${LLAMA_ROW}; graphics card: GeForce RTX 5090, 32 GB\n${SENT}`);
+  assert.ok(r.cards[0].change.details.length <= 10);
+  assert.ok(r.cards[0].change.meaning.includes(SAVE_WORDS));
+  // a command entry: cardWarning gives the sentence
+  const cmd = { ...reg, cardWarning: async () => 'Command one can\'t run on that card.' };
+  const rc = await run({ action: 'add', id: 'cw2', model: { engine: 'command', cmd: `${EXE} --serve --port \${PORT}`, gpu: U1 } }, { deps: { lm: cmd, gpuCards: gc } });
+  assert.match(engineRow(rc.cards[0]), /\nCommand one can't run on that card\.$/);
+  // supported (supportOf true / null), no card, remove and disable: no sentence
+  const ok = { ...reg, supportOf: () => true, unsupportedText: () => SENT, prepareCards: async () => {} };
+  assert.doesNotMatch(engineRow((await run({ action: 'add', id: 'cw3', model: { engine: 'llama.cpp', path: GGUF, gpu: U1 } }, { deps: { lm: ok, gpuCards: gc } })).cards[0]), /can't run/);
+  assert.equal(engineRow((await run({ action: 'add', id: 'cw4', model: { engine: 'llama.cpp', path: GGUF } }, { deps: { lm: llama, gpuCards: gc } })).cards[0]), LLAMA_ROW, 'automatic: no card, no sentence');
+  assert.doesNotMatch(engineRow((await run({ action: 'disable', id: 'cw3' }, { deps: { lm: llama, gpuCards: gc } })).cards[0]), /can't run/);
+  // lookups that throw: the card is still shown
+  const boom = { ...reg, cardWarning: async () => { throw new Error('x'); }, supportOf: () => { throw new Error('y'); }, unsupportedText: () => { throw new Error('z'); }, prepareCards: async () => { throw new Error('w'); } };
+  const rb = await run({ action: 'edit', id: 'cw3', model: { ctx: 2048 } }, { deps: { lm: boom, gpuCards: gc } });
+  assert.equal(rb.cards.length, 1, rb.out); assert.equal(engineRow(rb.cards[0]), `${LLAMA_ROW}; graphics card: GeForce RTX 5090, 32 GB`);
 });

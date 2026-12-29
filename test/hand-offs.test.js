@@ -1,5 +1,5 @@
 'use strict';
-const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true); require('node:test').after(() => untrustedLib.setEnabledForTest(null));
+const untrustedLib = require(require('node:path').join(__dirname, '..', 'lib', 'untrusted')); untrustedLib.setEnabledForTest(true);   // stays on until this process ends: a late hand-off callback after the last test must not read this install's real settings
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

@@ -152,6 +152,7 @@
     button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
     a { color: var(--accent-hover); }
 
+    #menu-boards[hidden] { display: none !important; }
     .screen { display: none; flex: 1; min-height: 0; flex-direction: column; }
     .screen.active { display: flex; }
     .topbar {
@@ -186,6 +187,13 @@
     .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(13px); }
     #agents-head.has-mode-toggle { gap: 4px; }
     #agents-head.has-mode-toggle h1 { flex-shrink: 1; min-width: 60px; }
+    /* The phone's header at 393 and 430 px: the compact sizes #chat-head uses, so the title keeps its width and the picker gives way. */
+    #agents-head.has-mode-toggle .iconbtn { min-width: 36px; }
+    #agents-head.has-mode-toggle .mode-toggle { gap: 3px; padding: 0 2px; font-size: 11px; }
+    #agents-head.has-mode-toggle .mode-toggle .mt-track { width: 26px; }
+    #agents-head.has-mode-toggle .mode-toggle[aria-checked="true"] .mt-knob { transform: translateX(9px); }
+    #agents-head.has-mode-toggle #owner-view { padding: 0 4px; }
+    @media (min-width: 381px) { #agents-head.has-mode-toggle h1 { flex-shrink: 0; } }
     #chat-head.has-mode-toggle { gap: 2px; }
     #chat-head.has-mode-toggle .iconbtn { min-width: 36px; }
     .iconbtn.spinning { animation: fspin 0.9s linear infinite; opacity: 0.7; pointer-events: none; }
@@ -238,6 +246,11 @@
     .view-switch button, .sa-switch button { flex: 1; min-height: 40px; padding: 0 12px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--text-dim); }
     .view-switch button.on, .sa-switch button.on { background: var(--accent-fill); color: var(--on-accent); }
     .sa-switch { flex: none; margin: 0 0 8px; }
+    /* "New agent" for a member with full control of their own agents (lib/ui-own-agents.js; the row is shown only for them) */
+    #own-new-row { margin: 8px 14px 0; }
+    #own-new-row[hidden] { display: none; }
+    .own-new-agent { display: block; width: 100%; min-height: 44px; padding: 0 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); color: var(--accent); font-size: 15px; font-weight: 600; text-align: left; }
+    .own-new-agent::before { content: '+ '; }
     /* Teams view: indent by depth, fold button, small labels, notes */
     /* Teams list (phone), as designed in teams-list-design.md. Rows are flat: a boss (main 60px / 16px name; a shared or Other agent 48px / 14px), its
        people one step in (leader 48px / 14px, worker 36px / 13px grey), a leader's workers one more step. Page x at 390px: main icon 14-50, name 62, dot centre 366;
@@ -823,6 +836,8 @@
     .question-fixed .qrows dd.qrow-note { grid-column: 1 / -1; color: var(--text-dim); font-size: 13px; }
     /* A change's own details (a local model's command, model file, arguments): in full, line breaks kept, long words wrapped */
     .question-fixed .qrows dd.qrow-detail { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; font-family: var(--font-mono); font-size: 12px; }
+    /* A detail row marked plain (change's details row plain: true): the page's normal text font and size, line breaks kept */
+    .question-fixed .qrows dd.qrow-detail.qrow-plain { font-family: inherit; font-size: inherit; }
     .question .qcancel { min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); }
     /* The answers stay in view: while any part of the card is on screen, its answer area sticks to the bottom of the chat's visible
        area (#chat-scroll; no ancestor between the box and it clips), on the card's own background with a line above it, over the card body.
@@ -867,6 +882,7 @@
     /* The strip above the lead's composer: what it changed in the last 24 h, each with Undo; the × dismisses */
     .change-strip { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 6px 44px 6px 12px; font-size: 13px; color: var(--text-dim); }
     .change-strip[hidden] { display: none; }
+    .change-strip.change-strip-hidden { display: none; }   /* a question card waits in the open chat: the strip steps aside, its lines stay in the page */
     .change-strip .change-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .change-strip .change-text { color: var(--text); overflow-wrap: anywhere; }
     .change-strip .change-undo { min-height: 36px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 8px; background: transparent; color: var(--text); font: inherit; }
@@ -1101,6 +1117,12 @@
   #mic-btn.listening { background: var(--voice-listening); color: var(--on-voice-listening); border-color: var(--voice-listening); }   /* a Tap to talk call while listening: green, not the red of recording or Hang up */
   #mic-btn[data-press]:not(.listening) { background: var(--voice-ready); color: var(--on-voice-ready); border-color: var(--voice-ready); }   /* a Tap to talk call, idle: the ready ink (hands-free never sets data-press, so .call stays red) */
   #mic-btn.busy { opacity: .55; pointer-events: none; }
+  /* Getting voice ready (the speech engines are downloading) or the setup failed: the mic and Simple's call button stay, dimmed, with the percentage as small text (data-pct). aria-disabled but still pressable (a press only says so); the size does not change: the text is laid over the button. */
+  #mic-btn.voice-getting, #simple-call-btn.voice-getting { position: relative; cursor: default; }
+  #mic-btn.voice-getting svg, #simple-call-btn.voice-getting svg { opacity: .4; }
+  #mic-btn.voice-getting[data-pct] svg, #simple-call-btn.voice-getting[data-pct] svg { transform: translateY(-4px); }   /* room for the percentage; the button keeps its size */
+  #mic-btn.voice-getting[data-pct]::after, #simple-call-btn.voice-getting[data-pct]::after { content: attr(data-pct); position: absolute; left: 0; right: 0; bottom: 3px; font-size: 10px; line-height: 1; font-weight: 600; text-align: center; color: var(--text); pointer-events: none; }
+  html.mm-simple #simple-call-btn.voice-getting { background: var(--bg-card); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }   /* not the filled call button: the ring is inside, the size stays */
   /* The one-time hint: a callout above the composer's row, an arrow down at the mic; inside a 390 px screen, never over the box or Send. */
   .voice-hint { --arrow-x: 60%; position: absolute; right: 8px; z-index: 32; box-sizing: border-box; width: min(250px, calc(100vw - 16px)); display: flex; align-items: flex-start; gap: 6px; padding: 9px 6px 9px 12px; border-radius: 12px;
     background: var(--bg-card); color: var(--text); border: 1px solid var(--border-strong, var(--border)); box-shadow: 0 -4px 18px var(--shadow-color); font-size: 14px; line-height: 1.35; }
@@ -1360,7 +1382,7 @@
   .file-card .fc-preview { max-height: 160px; max-width: 100%; object-fit: contain; border-radius: 6px; align-self: flex-start; }
   .file-card .fc-preview-link { color: var(--accent); font-size: 14px; padding: 6px 0; align-self: flex-start; }
   .file-card .fc-download { width: 100%; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--accent-fill); color: var(--on-accent); font-size: 16px; font-weight: 600; }
-  /* The Save / Share sheet */
+  /* The download sheet: Save to this phone, Share */
   #dl-sheet { width: min(94vw, 380px); }
   #dl-sheet h3 { margin: 0 0 6px; font-size: 16px; overflow-wrap: anywhere; }
   #dl-sheet .dl-size { font-size: 13px; color: var(--text-dim); margin-bottom: 8px; }
@@ -1368,6 +1390,7 @@
   #dl-sheet .dl-msg.err { color: var(--error); }
   #dl-sheet .dl-btns { display: flex; flex-direction: column; gap: 8px; }
   #dl-sheet .dl-btns button { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--border); color: var(--text); font-size: 16px; }
+  #dl-sheet .dl-btns button[hidden] { display: none; }
   #dl-sheet .dl-btns button.go { background: var(--accent-fill); color: var(--on-accent); font-weight: 600; }
   #dl-sheet .dl-btns button:disabled { opacity: .6; }
   /* Recall sheet (transcript search for the open agent) */
@@ -1484,6 +1507,8 @@
   .ac-select, .ac-input { width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--text); font: inherit; }
   .ac-select:disabled, .ac-input:disabled, .ac-action:disabled, .ac-reset:disabled, .ac-seg-b:disabled { opacity: 0.55; }
   .ac-value { color: var(--text-dim); }
+  .ac-clients { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  .ac-client { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer; }
   .ac-seg { display: flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; }
   .ac-seg-b { flex: 1; min-height: 44px; padding: 8px 12px; border: 0; background: var(--bg-input); color: var(--text); font: inherit; }
   .ac-seg-b.on { background: var(--accent-fill); color: var(--on-accent); }
@@ -1601,6 +1626,9 @@ html.mm-simple #simple-top .st-mark { margin-inline-end: 2px; }
 @media (max-width: 430px) { html.mm-simple #simple-top .simple-theme-btn { display: none; } }
 /* The Tasks screen has its own bar and is about every agent, not the chat's agent: while it shows, the 'Talking to' pill is not drawn, so nothing sits over or above its first row (row 1 of the top bar stays) */
 html.mm-simple.on-tasks #simple-top .st-pill { display: none; }
+/* a member with full control, on an agent of their own: the model picker under the "Talking to" pill (mobile.js simpleTopPaint) */
+html.mm-simple #simple-top #simple-model-pick { order: 7; flex: 1 1 100%; width: 100%; min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-card); color: var(--text); font: inherit; font-size: 16px; }
+html.mm-simple.on-tasks #simple-top #simple-model-pick { display: none; }
 
 /* Agent list screen (only reached when there is no chat to open) */
 html.mm-simple #screen-agents .view-switch { display: none; }
@@ -1887,6 +1915,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
     <div id="chip-row"><button id="working-chip" title="Tap to show only the agents that are working"></button><button id="bg-chip" title="Tap to open the first of these agents with its background work"></button><button type="button" id="chip-tasks" aria-label="Open Tasks: what your agents are working on">Tasks &rarr;</button></div>
     <div class="view-switch" role="tablist" aria-label="Agent list view"><button type="button" data-view="all" role="tab" aria-selected="true">All Agents</button><button type="button" data-view="teams" role="tab" aria-selected="false">Teams</button></div>
+    <div id="own-new-row" hidden><button type="button" id="own-new-agent" class="own-new-agent">New agent</button></div>
     <div class="scroll" id="agents-list"></div>
   </section>
 
@@ -2017,6 +2046,11 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div class="scroll" id="tasks-body"></div>
   </section>
 
+  <section id="screen-boards" class="screen">
+    <div class="tasks-bar"><button class="iconbtn" id="boards-back" aria-label="Back">&#x2190;</button><h1>Boards</h1></div>
+    <div class="scroll" id="boards-body"></div>
+  </section>
+
   <section id="screen-activity" class="screen">
     <div class="topbar"><h1>Activity</h1><button class="iconbtn" id="activity-refresh" aria-label="Refresh">&#x21BB;</button></div>
     <button class="pacing-bar" title="Tap to resume full parallel"></button>
@@ -2037,6 +2071,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
     <div id="menu-credit" hidden></div>
     <div id="menu-2fa-note" hidden>Two-factor is required for admins: set it up under Security</div>
     <button id="menu-simple">Switch to Simple</button>
+    <button id="menu-new-agent" hidden>&#x2795; New agent</button>
     <button id="menu-files">&#x1F4C1; Files</button>
     <button id="menu-reload">&#x21BB; Reload app</button>
     <button id="menu-profile">&#x1F464; Profile</button>
@@ -2067,6 +2102,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
       <div class="menu-group-title" id="menu-gt-tools">Tools</div>
       <a id="menu-activity" href="#activity"><span>&#x26A1; Activity</span><span class="menu-count" id="act-unread"></span></a>
       <button id="menu-tasks">&#x1F4CB; Tasks</button>
+      <button id="menu-boards" hidden>&#x1F4DD; Boards</button>
       <button id="menu-workers">&#x1F477; Worker history</button>
       <button id="menu-memory" hidden><span>&#x1F9E0; Memory</span><span class="menu-count" id="menu-memory-count"></span></button>
       <button id="menu-subs" hidden>&#x1F4CA; Subscriptions</button>
@@ -2128,6 +2164,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-agent-dot.js"></script>
   <script src="/ui-hand-off-card.js"></script>
   <script src="/ui-tasks.js"></script>
+  <script src="/ui-boards.js"></script>
   <script src="/ui-claude-signin.js"></script>
   <script src="/ui-codex-signin.js"></script>
   <script src="/ui-claude-account.js"></script>
@@ -2145,6 +2182,7 @@ html.mm-simple .sa-tm:focus-visible, html.mm-simple .sa-sec-h:focus-visible, htm
   <script src="/ui-card-header.js"></script>
   <script src="/ui-recommend.js"></script>
   <script src="/ui-confirm.js"></script>
+  <script src="/ui-own-agents.js"></script>
   <script src="/ui-refusals.js"></script>
   <script src="/ui-step-up-card.js"></script>
   <script src="/ui-agent-card.js"></script>

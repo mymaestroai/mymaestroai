@@ -10,7 +10,9 @@ const ISO = makeIsolatedInstall('member-fail-closed-iso-');   // the policy modu
 const { createAuth } = require(path.join(ISO.lib, 'auth'));
 const tp = require(path.join(ISO.lib, 'tool-policy'));
 
-const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'member-fail-closed-'));
+const made = [];
+const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'member-fail-closed-')); made.push(d); return d; };
+process.on('exit', () => { for (const d of made) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* the next run doesn't need it */ } } });
 const GOOD = { version: 1, users: [
   { id: 'u-owner', login: 'owner@example.com', name: 'Owner', role: 'admin' },
   { id: 'u-sam', login: 'sam@example.com', name: 'Sam', role: 'member', grants: { policy: { web: 'deny', read_outside: 'deny' } } },

@@ -47,40 +47,61 @@ async function measureSpeed(stepFn) {
   return res;
 }
 
-// Default sampler: total GPU memory in use (MB, summed over GPUs), or null when nvidia-smi is missing or fails.
+// Default sampler: the graphics memory in use (MB) of EACH card, [{ uuid, mb }], or null when nvidia-smi is missing or fails.
+// (Summed over all cards, another model's memory on another card would count as the tried model's.)
 function nvidiaSample() {
   return new Promise((resolve) => {
     try {
-      execFile('nvidia-smi', ['--query-gpu=memory.used', '--format=csv,noheader,nounits'], { timeout: 4000 }, (err, stdout) => {
+      execFile('nvidia-smi', ['--query-gpu=uuid,memory.used', '--format=csv,noheader,nounits'], { timeout: 4000 }, (err, stdout) => {
         if (err) return resolve(null);
-        const nums = String(stdout).split('\n').map((l) => parseFloat(l)).filter((n) => Number.isFinite(n));
-        resolve(nums.length ? nums.reduce((a, b) => a + b, 0) : null);
+        const cards = [];
+        for (const l of String(stdout).split('\n')) {
+          const [uuid, mb] = l.split(',').map((x) => x.trim());
+          if (uuid && Number.isFinite(parseFloat(mb))) cards.push({ uuid, mb: parseFloat(mb) });
+        }
+        resolve(cards.length ? cards : null);
       });
     } catch { resolve(null); }
   });
 }
+// A sample is a number (all cards together: a test's stand-in) or [{ uuid, mb }] (one entry per card).
+function cardsOf(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return [{ uuid: '', mb: v }];
+  if (Array.isArray(v)) { const a = v.filter((c) => c && Number.isFinite(c.mb)); return a.length ? a : null; }
+  return null;
+}
 
-// Sample GPU memory every intervalMs (500) while fn() runs. sample is injectable: async () => MB | null.
-// Returns { peakMb, value } : peakMb is null when the sampler never produced a number (no nvidia-smi); value is fn's result.
+// Sample GPU memory every intervalMs (500) while fn() runs. sample is injectable: async () => MB | [{ uuid, mb }] | null.
+// Returns { peakMb, value, cards } : peakMb is null when the sampler never produced a number (no nvidia-smi); value is fn's result.
+// peakMb is the peak of ONE card: the one named by `card` (its UUID; null when that card was never seen), else, with several cards,
+// the card whose use grew most during the run (peak minus its first reading), else the only one. cards: every card's peak.
 // An error from fn is rethrown after sampling stops.
-async function gpuPeakMb(fn, { sample = nvidiaSample, intervalMs = 500 } = {}) {
-  let peak = null;
+async function gpuPeakMb(fn, { sample = nvidiaSample, intervalMs = 500, card = null } = {}) {
+  const peaks = new Map();   // uuid -> { first, peak }
+  let seen = false;
   let busy = false;
   const take = async () => {
     if (busy) return;
     busy = true;
-    try { const v = await sample(); if (typeof v === 'number' && Number.isFinite(v)) peak = peak === null ? v : Math.max(peak, v); } catch { /* ignore */ }
+    try { const cs = cardsOf(await sample()); if (cs) { seen = true; for (const c of cs) { const p = peaks.get(c.uuid); if (!p) peaks.set(c.uuid, { first: c.mb, peak: c.mb }); else p.peak = Math.max(p.peak, c.mb); } } } catch { /* ignore */ }
     busy = false;
   };
+  const result = (value) => {
+    const all = [...peaks.entries()].map(([uuid, p]) => ({ uuid, peakMb: p.peak, grewMb: p.peak - p.first }));
+    let pick = null;
+    if (card) pick = all.find((c) => c.uuid === card) || null;
+    else if (all.length) pick = all.reduce((a, b) => (b.grewMb > a.grewMb ? b : a));
+    return { peakMb: pick ? pick.peakMb : null, value, cards: all };
+  };
   await take();
-  if (peak === null) return { peakMb: null, value: await fn() }; // no GPU tool: do not poll
+  if (!seen) return { peakMb: null, value: await fn(), cards: [] }; // no GPU tool: do not poll
   const timer = setInterval(take, intervalMs);
   try {
     const value = await fn();
     clearInterval(timer);
     busy = false;
     await take();
-    return { peakMb: peak, value };
+    return result(value);
   } finally { clearInterval(timer); }
 }
 

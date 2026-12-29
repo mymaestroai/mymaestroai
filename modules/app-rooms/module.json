@@ -1,0 +1,32 @@
+{
+  "id": "app-rooms", "name": "App rooms", "icon": "🖥", "category": "Computers",
+  "summary": "Desktop programs running sealed on this computer that agents you choose can look at and drive.",
+  "purpose": "let agents see and use a desktop program that runs sealed in a room",
+  "risk": "write",
+  "server": { "type": "mcp-stdio", "script": "server.js", "background": true, "callTimeoutSec": 300, "callerIdentity": true, "callerFiles": true, "hubHome": true },
+  "approvals": true,
+  "settings": [
+    { "key": "levels", "type": "list", "label": "What each agent may do", "default": [], "pattern": "^[a-z][a-z0-9_-]{0,63}:(look|act|drive)$", "help": "Choose each agent's level beside its name. Look = pictures and facts, and files out of a room; Act = also start and stop the program and pass files in; Drive = also click and type. Asking before each session is on by default." },
+    { "key": "no_ask_agents", "type": "list", "label": "Agents that are not asked", "default": [], "pattern": "^[a-z][a-z0-9_-]{0,63}$", "help": "Agents listed here start an Act or Drive session in a room without asking you each time, but only up to the level set above; every action is logged. Leave empty to be asked for every session." },
+    { "key": "approval_policy", "type": "list", "label": "How often each room asks", "default": [], "advanced": true, "pattern": "^[A-Za-z0-9@$_-]{1,100}:(day|trust:[a-z][a-z0-9_-]{0,63})$", "help": "<room>:day = one approval lasts until midnight; <room>:trust:<agent> = that agent is not asked in that room. A room that is not listed asks every session." },
+    { "key": "hands_model", "type": "string", "label": "Model for the fast helper (the room_do tool)", "default": "auto:hands", "advanced": true, "pattern": "^(auto:hands|[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99})$", "help": "The model that does routine clicking and typing in a room for an agent that has Drive level. auto:hands picks a fast model that can see pictures; a model that runs on this computer is used for an agent that must stay on this computer. Or give a model id." },
+    { "key": "hands_model_by_agent", "type": "list", "label": "Fast-helper model for each agent", "default": [], "advanced": true, "pattern": "^[a-z0-9_]{1,64}=(auto:hands|[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,99})$", "help": "One line per agent, written agent=model (for example agent_a=claude-haiku-5-5). That agent's room_do jobs use this model instead of the one above. The hub still checks that the model is allowed for that agent. A line that is not agent=model is ignored." },
+    { "key": "hands_max_cost_usd", "type": "number", "label": "Most one fast-helper job may cost (US dollars)", "default": 0.5, "advanced": true, "min": 0.01, "max": 5, "help": "A room_do job stops when its cost reaches this. A model on a subscription costs nothing." },
+    { "key": "session_minutes", "type": "number", "label": "How long a yes on your phone lasts (minutes)", "default": 30, "advanced": true, "min": 5, "max": 120, "help": "After you say yes to an agent's Act or Drive, the yes lasts this long. Then the agent has to ask again." }
+  ],
+  "levels": { "gatedTools": ["room_batch", "room_do", "room_start", "room_stop", "room_put", "room_propose"], "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"], "policy": "approval_policy" } },
+  "tools": {
+    "room_list": "read", "room_look": "read", "room_status": "read", "room_get": "read", "room_elements": "read",
+    "room_batch": "write", "room_do": "write", "room_start": "write", "room_stop": "write", "room_put": "write", "room_propose": "write",
+    "hands_look": "hub", "hands_elements": "hub", "hands_click": "hub", "hands_type": "hub", "hands_key": "hub", "hands_scroll": "hub", "hands_batch": "hub", "hands_done": "hub"
+  },
+  "agentTurns": { "tools": ["hands_look", "hands_elements", "hands_click", "hands_type", "hands_key", "hands_scroll", "hands_batch", "hands_done"], "maxConcurrent": 2, "perMinute": 20, "models": true },
+  "ui": { "socket": true, "page": "ui/index.html", "actions": ["list_rooms", "add_room", "remove_room", "install_app", "set_allow", "start_app", "stop_app"], "chat": ["add_room", "remove_room", "install_app", "set_allow"],
+    "chatHelp": {
+      "add_room": "args {id, name, launch, width, height, allow}: launch is the command that starts the program; width and height and allow are optional (allow is a list of host or host:port entries).",
+      "remove_room": "args {id}: takes the room off the list and keeps its files; deleting the files is done on the App rooms page.",
+      "install_app": "args {id, file}: file is the full path of an .AppImage or .deb inside the share folder; stop the room's program first.",
+      "set_allow": "args {id, allow}: allow is the full new list of host or host:port entries; an empty list means no network."
+    } },
+  "docs": { "guide": "guide.md" }
+}

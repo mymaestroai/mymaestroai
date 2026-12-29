@@ -118,6 +118,50 @@ function canChangeAgent(agent) {
 // A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
 function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
 function ownerView() { return localStorage.getItem(OWNER_VIEW_KEY) || 'mine'; }
+// "Full control of their own agents" (lib/ui-own-agents.js): a member whose /api/me carries `control`. Absent for everybody else: then none of this
+// changes anything. ownsAgent: an agent that is THEIRS (never one that is only shared with them).
+function ownControlOn() { return !!(window.hubOwnAgents && window.hubOwnAgents.has(hubMe)); }
+function ownsAgent(agent) {
+  const rec = typeof agent === 'string' ? agents.find(a => a && a.name === agent) : agent;
+  return !!(window.hubOwnAgents && window.hubOwnAgents.owns(hubMe, rec));
+}
+// The "New agent" sheet (full screen): on success the list is read again and the new agent's chat opens.
+function openOwnNewAgent() {
+  if (!window.hubOwnAgents) return;
+  window.hubOwnAgents.openNewAgent({
+    doc: document, win: window, phone: true, guard: dialogGuard, fetch: (u, i) => api(u, i), me: () => hubMe, agents: () => agents,
+    say: (t) => toast(t, 6000),
+    onCreated: async (made) => {
+      try { await loadAgents(); } catch { /* the event stream reads it again */ }
+      try { navigate('chat', made.name); } catch { /* the list shows it */ }
+    },
+  });
+}
+// The New agent row above the list (the normal view) follows the switch.
+function ownControlPaint() {
+  const on = ownControlOn();
+  const row = $('own-new-row'); if (row) row.hidden = !on;
+  const mi = $('menu-new-agent'); if (mi) { mi.hidden = !on; if (typeof menuGroupsSync === 'function') menuGroupsSync(); }   // the same, in the ⋮ menu
+}
+// Simple's agent list (the sheet and the wide sidebar): the last row opens the same sheet.
+function simpleOwnNewRow(list, opts) {
+  if (!ownControlOn()) return;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'sa-row sa-new'; b.setAttribute('data-own-new', '1');
+  b.innerHTML = '<span class="sa-ic" aria-hidden="true">+</span><span class="sa-txt"><b>New agent</b></span>';
+  b.addEventListener('click', () => { if (opts && typeof opts.onPick === 'function') opts.onPick(); openOwnNewAgent(); });
+  list.appendChild(b);
+}
+// The hub says this person's account changed (full control on or off): /api/me is read again; the button, the header picker and an open card follow at once.
+async function onAccountChanged() {
+  try { await loadMe(); } catch { /* offline: the page keeps what it has */ }
+  try { _modelListCache = null; } catch { /* not read yet */ }
+  try { const sp = $('simple-model-pick'); if (sp) sp.remove(); } catch { /* cosmetic */ }
+  try { if (window.hubOwnAgents) window.hubOwnAgents.accountChanged(hubMe); } catch { /* the sheet closes by itself */ }
+  try { ownControlPaint(); renderAgents(); } catch { /* the list is not drawn yet */ }
+  try { fillModelPick(); } catch { /* no chat open */ }
+  try { if (typeof simpleTopPaint === 'function') simpleTopPaint(); } catch { /* Simple is optional */ }
+  try { agentCardEmit('account_changed', {}); } catch { /* no card open */ }
+}
 
 function esc(s) {
   return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1175,8 +1219,9 @@ function timeLabel(ts) {
 
 // ── Agents ───────────────────────────────────────────────────────────────────
 
+function modelTail(model) { const m = String(model || ''); if (m === 'claude-sdk/default') return 'Claude (default)'; const t = m.split('/').pop(); return t === 'default' ? 'Default model' : t; }   // a model id's tail for people: the plain words for the default models, else the tail
 function shortModel(model) {
-  return String(model || '').split('/').pop().slice(0, 28);
+  return modelTail(model || '').slice(0, 28);
 }
 
 function agentByName(name) {
@@ -1242,9 +1287,10 @@ function healthNote(h) { return h && (h.state === 'fail' || h.state === 'warn') 
 // reply. Subscription models (Claude, Codex) are not tested per request.
 async function testBeforeSwitch(model) {
   if (!String(model).includes('/') || /^(claude-sdk|codex-cli|codex)\//.test(model)) return true;
+  if (typeof ownControlOn === 'function' && ownControlOn()) return true;   // a member's models are the ones an admin allowed them; the test route is an admin's, and the hub checks the model itself
   const h = _modelHealth[model];
   if (h && h.state === 'ok') return true;   // it has answered here
-  const name = String(model).split('/').pop();
+  const name = modelTail(model);
   toast(`Testing ${name} before switching…`, 90000);
   let r = null;
   const post = () => api('/api/models/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
@@ -1315,11 +1361,26 @@ function modelWords(a) { const m = String((a && a.model) || ''); const n = /^lin
 function modelText(a) { return AgentDot.isLinked(a) ? AgentDot.onPeer(a) : a && a.autoModel ? 'Auto' : modelWords(a); }
 // The chat header's name line: a linked agent reads '<display>, on <peer>'.
 function chatNameText(a, name) { return AgentDot.isLinked(a) ? `${a.display || name}, ${AgentDot.onPeer(a)}` : (a?.display || name); }
+// The picker of an agent a member with full control OWNS: the models of GET /api/my-models (name and how it is paid), the same picker and the same route.
+async function fillOwnModelPick(sel, wrap, a) {
+  try {
+    const m = await window.hubOwnAgents.loadModels((u, i) => api(u, i));
+    if (agentByName(current) !== a) return;   // the user moved on while the list loaded
+    const cur = String(a.model || '');
+    let html = a.autoModel ? `<optgroup label="Auto"><option value="${AUTO_PICK}">Auto</option></optgroup>` : '';   // Auto is an admin's choice: shown only when an admin set it
+    if (cur && !a.autoModel && !m.models.includes(cur)) html += `<option value="${esc(cur)}">${esc(mpLabel(cur))} (current)</option>`;
+    for (const it of m.items) html += `<option value="${esc(it.id)}">${esc(window.hubOwnAgents.modelLabel(it))}</option>`;
+    if (html && window.hubAgentCard) html += `<optgroup label="Settings"><option value="${CARD_PICK}">${esc(agentCardLastLine(a.name))}</option></optgroup>`;
+    sel.innerHTML = html; sel.value = a.autoModel ? AUTO_PICK : cur; sel.dataset.agent = a.name;
+    sel.hidden = !html; wrap && wrap.classList.toggle('pickable', !!html);
+  } catch (e) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); }
+}
 async function fillModelPick() {
   const sel = $('chat-model-pick'); const wrap = sel && sel.parentElement;
   if (!sel) return;
   const a = agentByName(current);
   const nameEl = $('chat-model'); if (nameEl) { if (a && AgentDot.isLinked(a)) nameEl.title = 'Lives ' + AgentDot.onPeer(a) + '. Change it there.'; else if (a && !canChangeAgent(a)) nameEl.title = MODEL_OWNER_ONLY_TEXT; else nameEl.removeAttribute('title'); }
+  if (a && ownControlOn() && ownsAgent(a)) { await fillOwnModelPick(sel, wrap, a); return; }   // full control: the picker of an agent they own, with their models only
   if (!a || !isAdmin() || !canChangeAgent(a)) { sel.hidden = true; wrap && wrap.classList.remove('pickable'); return; }   // the model picker: an admin, or the agent's owner (canChangeAgent)
   try {
     const models = await mpModelList();
@@ -4144,6 +4205,14 @@ function updateDots() {
 
 // ── Navigation ───────────────────────────────────────────────────────────────
 
+// Boards entry (lib/ui-boards.js): the menu button shows for an admin only while the behaviour change 'team-boards' is on (GET /api/boards says so; a member gets 403).
+let boardsEntryTimer = null;
+function boardsEntrySoon() {
+  if (typeof BoardsView === 'undefined') return;
+  const paint = async () => { const b = $('menu-boards'); if (!b) return; b.hidden = !(typeof isAdmin === 'function' && isAdmin() && await BoardsView.available()); };
+  paint();
+  if (!boardsEntryTimer) boardsEntryTimer = setInterval(paint, 300000);
+}
 // Simple: a run line or the working line opens Tasks AT one task: the hand-off id waits here until show('tasks') hands it to TasksView.
 let tasksFocusNext = null;
 function openTasksAt(id) {
@@ -4158,14 +4227,15 @@ function show(name) {
   screen = name;
   if (typeof document !== 'undefined' && document.documentElement) document.documentElement.classList.toggle('on-tasks', name === 'tasks');   // Simple: the 'Talking to' pill is hidden while the Tasks screen shows (CSS)
   if (typeof voiceHintSync === 'function') voiceHintSync();
-  for (const s of ['agents', 'chat', 'activity', 'tasks']) {
-    $(`screen-${s}`).classList.toggle('active', s === name);
+  for (const s of ['agents', 'chat', 'activity', 'tasks', 'boards']) {
+    $(`screen-${s}`)?.classList.toggle('active', s === name);   // a page without that screen (an older cached page) does not throw
     $(`tab-${s}`)?.classList.toggle('active', s === name);   // Activity has no tab: it opens from the ⋮ menu
   }
   $('menu').classList.remove('open');
   if (name === 'agents') renderAgents();
   if (name === 'activity') { actUnseen = 0; renderActivity(); loadActivityExtras(); }
   if (typeof TasksView !== 'undefined') { if (name === 'tasks') { TasksView.open($('tasks-body'), { phone: true, heading: false, ...(tasksFocus ? { focus: tasksFocus } : {}), viewerKey: () => (hubMe && hubMe.user && hubMe.user.id && String(hubMe.user.id) !== 'legacy' ? String(hubMe.user.id) : 'owner'), openChat: (agent) => { if (agent && agentByName(agent)) navigate('chat', agent); }, restart: () => confirmRestart(), isAdmin: () => !!hubMe && isAdmin() }); if (tasksFocus && tasksWasOpen && typeof TasksView.focus === 'function') TasksView.focus(tasksFocus); } else TasksView.close(); }   // Tasks: live only while its screen shows; "Answer →" and "Open chat" open that agent's chat
+  if (typeof BoardsView !== 'undefined') { if (name === 'boards') BoardsView.open($('boards-body'), { phone: true, heading: false, agents: () => (typeof agents !== 'undefined' && Array.isArray(agents) ? agents : []) }); else BoardsView.close(); }   // Boards (lib/ui-boards.js): live only while its screen shows
   if (typeof TasksView !== 'undefined' && name === 'tasks' && typeof TasksView.host === 'function') TasksView.host({ openChat: tasksOpenChatAt, answer: tasksAnswer });   // Go to the question and Send: the same chat actions as the desktop
   updateDots();
   if (typeof forYouPaint === 'function') forYouPaint();   // the "for you" bar sits under this screen's header
@@ -4175,6 +4245,7 @@ function hashFor(name, agent) {
   if (name === 'chat' && agent) return `#chat=${encodeURIComponent(agent)}`;
   if (name === 'activity') return '#activity';
   if (name === 'tasks') return '#tasks';
+  if (name === 'boards') return '#boards';
   return location.pathname + location.search;
 }
 
@@ -4187,7 +4258,7 @@ function navigate(name, agent) {
   if (name === 'agents' && screen === 'chat' && window.history.state?.pushed) { window.history.back(); return; }
   const state = { screen: name, agent: agent || null };
   const url = hashFor(name, agent);
-  if ((name === 'chat' && screen !== 'chat') || (name === 'tasks' && screen !== 'tasks')) pushRoute(state, url);   // Tasks opens on top too: back returns to where it was opened
+  if ((name === 'chat' && screen !== 'chat') || (name === 'tasks' && screen !== 'tasks') || (name === 'boards' && screen !== 'boards')) pushRoute(state, url);   // Tasks opens on top too: back returns to where it was opened
   else replaceRoute(state, url);
   applyRoute(state);
 }
@@ -4201,7 +4272,7 @@ function applyRoute(state) {
     show('chat');
     return openChat(state.agent);
   }
-  else show(state.screen === 'activity' ? 'activity' : state.screen === 'tasks' ? 'tasks' : 'agents');
+  else show(state.screen === 'activity' ? 'activity' : state.screen === 'tasks' ? 'tasks' : state.screen === 'boards' ? 'boards' : 'agents');
 }
 
 // "Ask Maestro about this" (the ⓘ sheet, lib/ui-settings-help.js): open the lead agent's chat and put the question in its message
@@ -4271,6 +4342,7 @@ function routeFromHash() {
   if (m) return { screen: 'chat', agent: decodeURIComponent(m[1]) };
   if (h === '#activity') return { screen: 'activity', agent: null };
   if (h === '#tasks') return { screen: 'tasks', agent: null };
+  if (h === '#boards') return { screen: 'boards', agent: null };
   return { screen: 'agents', agent: null };
 }
 
@@ -5965,6 +6037,27 @@ function voicePressButton(el, getCall, opts) {
       for (const [name, fn] of listeners) quiet(() => el.removeEventListener(name, fn));
     },
   };
+}
+
+// The one "Getting voice ready" sentence of the first press (desktop, phone and Simple mode): the size in words when it is
+// known (bytesTotal, else downloadBytes; a value that rounds to 1000 MB reads 1.0 GB), no percentage. st may be null.
+function voiceGettingReadyText(st) {
+  const bytes = Number(st && (st.bytesTotal || st.downloadBytes)) || 0;
+  const mb = bytes >= 1e6 ? Math.round(bytes / 1e6) : null;   // a value that rounds to 1000 MB reads 1.0 GB
+  const size = mb !== null && mb >= 1000 ? ` (about ${(mb / 1000).toFixed(1)} GB)` : mb !== null ? ` (about ${mb} MB)` : '';
+  return `Getting voice ready: downloading the speech engines${size}. It takes a few minutes.`;
+}
+// The short words of the getting-ready button and of a press on it. The percentage is a whole number 0..99 (never 100: at 100 voice is
+// ready and the normal button is back) and only while the progress is known and the setup has not failed; st may be null.
+function voiceStillReadyText(st) {
+  const p = st && !st.ready && !st.failed && !st.error && st.progress !== null && st.progress !== undefined && st.progress !== '' ? Number(st.progress) : NaN;
+  const pct = Number.isFinite(p) ? Math.max(0, Math.min(99, Math.round(p * 100))) : null;
+  return pct === null ? 'Still getting voice ready.' : `Still getting voice ready (${pct}%).`;
+}
+function voiceGettingReadyLabel(st) {
+  const p = st && !st.ready && !st.failed && !st.error && st.progress !== null && st.progress !== undefined && st.progress !== '' ? Number(st.progress) : NaN;
+  const pct = Number.isFinite(p) ? Math.max(0, Math.min(99, Math.round(p * 100))) : null;
+  return pct === null ? 'Getting voice ready' : `Getting voice ready, ${pct}%`;
 }
 // ── voice helpers (end) ──
 
@@ -10477,6 +10570,7 @@ async function openChat(name) {
   voiceStatusRefresh();   // the mic button shows only while the hub voice is on and ready
   researchLinePaint(); researchLineLoad(name);   // the deep research progress line
   changeStripLoad();   // what the lead changed in the last 24 h (only in the lead's chat)
+  changeStripFoldSync();   // at once: a question card already waiting (after a page reload, or another chat's boxes) is judged for this chat
   if (!same && $('files-sheet')?.open) filesRefresh(); // the Files sheet follows the open agent
   $('chat-icon').textContent = a?.icon || '🤖';
   $('chat-name').textContent = a?.display || name;
@@ -12441,7 +12535,7 @@ async function waitForModelChange(agent) {
   const boxWas = box ? box.readOnly : false;
   const btnWas = btn ? btn.disabled : false;
   const target = (modelChanges[agent] || {}).target;
-  const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
+  const short = target === AUTO_PICK ? 'Auto' : modelTail(target || 'the new model');
   const note = `Switching ${displayName(agent)} to ${short}… your message goes as soon as the switch is saved.`;
   let switched = false, ended = null, timer = null, final = null;
   try {
@@ -12478,7 +12572,7 @@ async function waitForModelChange(agent) {
   if (switched) return 'away';   // the caller says "Not sent: you switched chats."
   if (ended) {
     const t = (modelChanges[agent] || {}).target;
-    const to = t === AUTO_PICK ? 'Auto' : String(t || target || 'the new model').split('/').pop();
+    const to = t === AUTO_PICK ? 'Auto' : modelTail(t || target || 'the new model');
     toast(ended === 'cancelled'
       ? `Not sent: you cancelled while ${displayName(agent)} was switching to ${to}. Your message is still in the box.`
       : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`, 8000);
@@ -13257,22 +13351,101 @@ function voiceSpeedFor(agent) {
 function voiceEndPauseFor(agent) { const v = Number(voiceEffNow(agent).endPause); return VOICE_END_PAUSES.includes(v) ? v : 1200; }
 function voiceTakeDictated(agent) { const d = voiceDictatedFor === agent; voiceDictatedFor = null; return d; }
 function voiceOn() { return !!(voiceStatus && voiceStatus.enabled && voiceStatus.ready); }
-// ── The microphone appears only when voice is ready (on and everything downloaded); until then it is hidden, as before ──
+// Voice is on but has never been used: the speech engines are fetched the first time a voice control is pressed. Until then the mic stays shown.
+function voiceUnused() {
+  const st = voiceStatus;
+  return !!(st && st.enabled && st.platformSupported !== false && !st.ready && !st.installing && !st.failed && !st.error && st.wanted === false);
+}
+// Voice is being set up ('installing', or on and wanted and 'waiting') or the setup failed ('failed': it tries again by itself): '' otherwise (off,
+// unsupported, ready, never used). The mic and Simple's call button then STAY, dimmed with the percentage when known, and a press only says so.
+function voiceGettingKind() {
+  const st = voiceStatus;
+  if (!st || !st.enabled || st.platformSupported === false || st.ready) return '';
+  if (st.installing) return 'installing';
+  if (st.failed || st.error) return 'failed';
+  return st.wanted === false ? '' : 'waiting';
+}
+// The mic is shown when voice is ready, never used, getting ready or failed to set up; hidden when off or unsupported.
+function voiceMicShown() { return voiceOn() || voiceUnused() || !!voiceGettingKind(); }
+// The getting-ready look on the mic and on Simple's call button (class voice-getting, aria-disabled but still pressable, data-pct for the small
+// percentage, name and title), or taken off again (the painters of the buttons have set their normal name and title just before).
+function voiceGettingLook(b) {
+  if (!b || !b.classList) return;
+  if (!voiceGettingKind()) { if (b.classList.contains('voice-getting')) { b.classList.remove('voice-getting'); b.removeAttribute('aria-disabled'); b.removeAttribute('data-pct'); } return; }
+  const label = voiceGettingReadyLabel(voiceStatus), pct = /(\d+)%/.exec(label);
+  b.classList.add('voice-getting'); b.setAttribute('aria-disabled', 'true');
+  if (pct) b.setAttribute('data-pct', `${pct[1]}%`); else b.removeAttribute('data-pct');
+  b.setAttribute('aria-label', label); b.title = label;
+}
+// What stands in while a file of the speech engines cannot be had; the same words on both pages.
+function voiceFallbackText(st) {
+  const f = st && st.ready ? st.fallback : null;
+  if (!f || (!f.voice && !f.stt)) return '';
+  const parts = [];
+  if (f.voice === 'default') parts.push('The usual voice is missing, so another one speaks for now.');
+  else if (f.voice) parts.push('Some of the voices are missing for now.');
+  if (f.stt) parts.push('Speech is recognised by the smaller, less accurate model for now.');
+  parts.push(f.reason === 'unusable' ? 'The file arrived but could not be loaded. It is tried again once a day.' : f.reason === 'changed' ? 'A file changed at its publisher, and an update of My Maestro is needed to get it.' : 'A download did not work. It tries again by itself.');
+  return parts.join(' ');
+}
+// The plain reason the setup failed (the Voice sheet's words; it tries again by itself).
+function voiceFailedText(st) {
+  if (st && st.failReason === 'changed') return "Voice isn't ready: a file of the speech engines changed at its publisher. An update of My Maestro is needed.";
+  const mb = Math.round((Number(st && st.downloadBytes) || Number(st && st.bytesTotal) || 0) / 1e6);   // 0: size unknown, left out
+  const why = st && st.failReason === 'network' ? "this computer couldn't reach the internet to download the speech engines."
+    : st && st.failReason === 'disk' ? `not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.`
+    : st && st.failReason === 'damaged' ? 'a download was damaged.' : "the speech engines didn't install.";
+  return `Voice isn't ready: ${why} It tries again by itself.`;
+}
+// A press on the mic or Simple's call button while voice gets ready (or failed to): one short message, nothing recorded or started, no request but at
+// most one plain status read. Returns true when it handled the press.
+function voiceGettingPress() {
+  const g = voiceGettingKind();
+  if (!g) return false;
+  voiceMicHeldMs();   // the pointer of this press is used up
+  toast(g === 'failed' ? voiceFailedText(voiceStatus) : voiceStillReadyText(voiceStatus), 4000);
+  voiceStatusRefresh();
+  return true;
+}
+// A voice control was pressed: POST /api/voice/first-use (any signed-in person may) records it and starts the setup; the page then shows the
+// plain "Getting voice ready" state with progress and keeps reading the status until ready. Only a press sends it, never loading. Never throws.
+async function voiceFirstUse() {
+  let sent = false;
+  try {
+    const r = await api('/api/voice/first-use', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (r.ok) { voiceStatus = (await r.json()) || voiceStatus; sent = true; }
+  } catch { /* offline: the next press tries again */ }
+  if (!sent) { toast('Voice could not start getting ready. Try again in a moment.', 4000); return; }   // the previous status stays; nothing new is read
+  const b = $('mic-btn'); if (b) b.hidden = !voiceMicShown();
+  voiceMicPaint();
+  if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
+  voiceSpeakPaint();
+  paintVoiceSheet();
+  if (!voiceOn() && voiceStatus && voiceStatus.enabled) toast(voiceStatus.installing ? voiceGettingReadyText(voiceStatus) : voiceStatus.wanted === false ? 'Voice could not start getting ready. Try again in a moment.' : 'Getting voice ready. It starts now.', 4000);
+}
+// ── The microphone is the normal one only when voice is ready (on and everything downloaded); while it gets ready or failed it stays, dimmed; off: hidden ──
 function voiceAgentLabel() { try { return (current && typeof displayName === 'function' && displayName(current)) || 'your agent'; } catch { return 'your agent'; } }
 function voiceAdminLabel() { return (voiceStatus && voiceStatus.adminName) || 'an admin'; }
 function voiceReadyTitle(mode) {
   const a = voiceAgentLabel();
   return mode === 'press' ? `Talk to ${a}: tap to talk` : mode === 'tap' ? `Dictate a message to ${a}` : `Talk to ${a}: hands-free call`;
 }
-// While voice is on, supported and not ready yet, and the page is visible, the status is read every 20 s so the microphone
-// appears by itself when the download ends (one timer at most; it stops when voice is ready or off).
-let voiceReadyPollTimer = null;
-function voiceReadyPollSync() {
+// While voice is on, supported and not ready yet, and the page is visible, the status is read every 20 s (every 3 s while it is installing, so the
+// percentage moves and the normal mic returns soon after ready) so the microphone appears by itself when the download ends (one timer at most; it
+// stops when voice is ready or off; while the page is hidden the one timer only checks again every 20 s, nothing is read).
+const VOICE_READY_POLL_MS = 20000, VOICE_READY_POLL_INSTALLING_MS = 3000;
+let voiceReadyPollTimer = null, voiceReadyPollMs = 0;
+function voiceReadyPollNeed() {
   const st = voiceStatus;
-  const need = !!(st && st.enabled && st.platformSupported !== false && !st.ready);
-  if (!need) { clearTimeout(voiceReadyPollTimer); voiceReadyPollTimer = null; return; }
-  if (voiceReadyPollTimer) return;
-  voiceReadyPollTimer = setTimeout(() => { voiceReadyPollTimer = null; if (!document.hidden) voiceStatusRefresh(); else voiceReadyPollSync(); }, 20000);
+  return !!(st && st.enabled && st.platformSupported !== false && !st.ready && st.wanted !== false);   // not before the first use: nothing is being set up
+}
+function voiceReadyPollSync() {
+  if (!voiceReadyPollNeed()) { clearTimeout(voiceReadyPollTimer); voiceReadyPollTimer = null; voiceReadyPollMs = 0; return; }
+  const ms = voiceStatus.installing && !document.hidden ? VOICE_READY_POLL_INSTALLING_MS : VOICE_READY_POLL_MS;
+  if (voiceReadyPollTimer && voiceReadyPollMs === ms) return;   // one timer: a change of pace replaces it, never adds one
+  clearTimeout(voiceReadyPollTimer);
+  voiceReadyPollMs = ms;
+  voiceReadyPollTimer = setTimeout(() => { voiceReadyPollTimer = null; voiceReadyPollMs = 0; if (!document.hidden) voiceStatusRefresh(); else voiceReadyPollSync(); }, ms);
 }
 // ── One-time voice hint (phone): "New: talk to your agents. Tap the microphone." ──
 // Once per person per device (localStorage mm-voice-hint:<user id>, set the moment it is shown, when it is closed and when the mic is used).
@@ -13361,7 +13534,7 @@ function voiceHintWatch(on) {
 // The speaker on a reply is shown only when something can speak: the hub voice, or (when the box is ticked) an offline voice on this phone.
 let voiceLocalOk = false, voiceLocalProbed = false;
 function voiceSpeakPaint() {
-  const usable = voiceOn() || (!!voicePrefsNow().deviceVoiceFallback && voiceLocalOk);
+  const usable = voiceOn() || voiceUnused() || (!!voicePrefsNow().deviceVoiceFallback && voiceLocalOk);
   if (document.body) document.body.classList.toggle('no-speak', !usable);
 }
 function voiceLocalProbe() {
@@ -13379,7 +13552,7 @@ async function voiceStatusRefresh() {
     if (r.ok) voiceStatus = (await r.json()) || { enabled: false, ready: false };
   } catch { /* offline: keep what was known */ }
   const b = $('mic-btn');
-  if (b) { b.hidden = !voiceOn(); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
+  if (b) { b.hidden = !voiceMicShown(); if (!voiceOn() && voiceRec.state === 'recording') voiceMicCancel(); }
   if (!voiceOn() && voiceCall) { toast('Voice was turned off, the call ended'); voiceCallHangUp('voice.off'); }
   voiceMicPaint();
   if (typeof voiceReadyPollSync === 'function') voiceReadyPollSync();
@@ -13462,6 +13635,7 @@ function voiceMicPaint() {
   if (rec) b.textContent = `● ${Math.floor((Date.now() - voiceRec.t0) / 1000)}s`;
   else if (voiceRec.state === 'sending') b.textContent = '…';
   else if (!b.querySelector('svg') || b.querySelector('svg.hang')) b.innerHTML = VOICE_MIC_SVG;
+  voiceGettingLook(b);   // while voice gets ready: dimmed, with the percentage, named for it (its name and title override the ones above)
   const bar = $('voice-level'); if (bar) bar.hidden = !rec;
   if (!rec) voiceBarPaint(0);
 }
@@ -13486,11 +13660,13 @@ function voiceMicHeldMs() {
 async function voiceMicTap() {
   keepKeyboard && keepKeyboard.elsewhere();   // the mic button took the touch: the keyboard guard must not bring the keyboard back
   if (voiceCall) { if (voiceCall.press) return; voiceCallHangUp(); return; }   // during a call it is the red phone: it hangs up first, whatever else is busy (in a Tap to talk call it is the press button, voicePressButton; Hang up is the panel's)
+  if (voiceGettingPress()) return;   // getting voice ready (or the setup failed): one short message, nothing starts, and the one-time hint is kept for when voice is ready
   if (typeof voiceHintDone === 'function') voiceHintDone();   // the microphone is used: the one-time hint is over
   if (voicePressEndedAt && Date.now() - voicePressEndedAt < 1000) return;   // the trailing click of a press that outlived a Tap to talk call
   if (voiceRec.state === 'starting' || voiceRec.state === 'sending' || voiceRec.guard.pending || voiceTest.guard.pending) return;
   if (voiceRec.state === 'recording') { voiceMicStop(); return; }
   if (!current) { toast('Pick an agent first'); return; }
+  if (voiceUnused()) { voiceFirstUse(); return; }   // the first press of a voice control: the setup starts (the mic is shown only when ready or never used)
   // hands-free and Tap to talk: a tap starts a call (voiceCallStart reads which; it runs synchronously, for iOS). Tap to talk: a pointer held for VOICE_PRESS_HOLD_MS or
   // more has already been let go, so that call comes up idle (nothing is heard until the next press); a tap starts it and listens.
   const held = voiceMicHeldMs() >= VOICE_PRESS_HOLD_MS;
@@ -13828,11 +14004,18 @@ async function voiceSpeak(markdown, agent, el) {
   }
   if (my === voicePlay.token) voiceStopPlayback();
 }
+// A pressed read-aloud control before voice was ever used starts the setup; true means nothing can speak yet.
+function voicePressFirstUse() {
+  if (voiceOn() || !voiceUnused()) return false;
+  voiceFirstUse();
+  return !voicePrefsNow().deviceVoiceFallback;
+}
 function voiceSpeakToggle(msgEl) {
   if (voicePlay.el === msgEl) { voiceStopPlayback(); return; }
   const text = rawText.get(msgEl);
   if (text === undefined || text === '') { toast('Nothing to read yet'); return; }
   voiceUnlockAudio();
+  if (voicePressFirstUse()) return;
   voiceSpeak(text, current, msgEl);
 }
 // A call starting or ending drops any read-aloud still owed to an earlier dictation.
@@ -13927,6 +14110,7 @@ document.addEventListener('click', (e) => {
   const holder = narrateHolders.get(b.dataset.msg), n = narrateGet();
   if (!holder || !n) return;
   if (typeof voiceUnlockAudio === 'function') { try { voiceUnlockAudio(); } catch { /* the first sentence decides */ } }   // inside the tap: the phone's audio may start
+  if (voicePressFirstUse()) return;
   const r = holder.rsn || { text: '', total: 0, live: false };
   const res = n.toggle(b.dataset.msg, { text: r.text, total: r.total, live: r.live, chatId: holder.agent });
   if (res && res.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: res.blocked, action: hubMe && hubMe.isAdmin === true ? { label: 'Open Voice settings', run: () => openVoiceSheet() } : null });
@@ -15178,6 +15362,7 @@ function voiceLinkMake(vc) {
 // The tap on the mic button. call.start() runs synchronously in the tap (the controller starts the microphone and
 // the audio context first, which iOS only allows inside the tap), so nothing is awaited before it.
 function voiceCallStart() {
+  if (!voiceCall && voiceGettingPress()) return;   // getting voice ready (or the setup failed): the call does not start, one short message says why (every way in: the mic, Simple's call button, "Call again")
   if (typeof voiceAutoReadReset === 'function') voiceAutoReadReset();   // a reply to an earlier dictation is not read aloud over the call
   if (voiceCall) return;
   if (typeof voiceHintHide === 'function') voiceHintHide();   // a call is starting: the one-time hint goes
@@ -15186,7 +15371,7 @@ function voiceCallStart() {
   if (typeof plusSheetShow === 'function') plusSheetShow(false);
   const agent = current;
   if (!agent) { toast('Pick an agent first'); return; }
-  if (!voiceOn()) { toast('Voice is not ready on your Maestro yet'); return; }
+  if (!voiceOn()) { if (voiceUnused()) voiceFirstUse(); else toast('Voice is not ready on your Maestro yet'); return; }
   if (voiceRec.state === 'recording' || voiceRec.state === 'starting') voiceMicCancel();   // dictation stops first
   if (voiceTest.handle) voiceTestStop();
   voiceRoomStop();
@@ -15952,7 +16137,7 @@ function voiceSheet() {
   sh.querySelector('.vs-read').addEventListener('change', (e) => voicePrefsSave({ readAloud: !!e.target.checked }));
   sh.querySelector('.vs-fallback').addEventListener('change', (e) => { voicePrefsSave({ deviceVoiceFallback: !!e.target.checked }); voiceSpeakPaint(); });
   sh.querySelector('.vs-test').addEventListener('click', voiceTestToggle);
-  sh.querySelector('.vs-sample').addEventListener('click', () => { voiceUnlockAudio(); voiceSpeak('This is how replies will sound.', current, null); });
+  sh.querySelector('.vs-sample').addEventListener('click', () => { voiceUnlockAudio(); if (voicePressFirstUse()) return; voiceSpeak('This is how replies will sound.', current, null); });
   sh.closeSheet = close;
   document.body.appendChild(sh);
   return sh;
@@ -16005,7 +16190,7 @@ function paintVoiceSheet() {
   const prog = sh.querySelector('.vs-progress'), progLine = sh.querySelector('.vs-progress-line');
   let noteText, showBox = false, boxText = '', btnText = 'Enable voice', retryBtn = false;
   const mb = Math.round((Number(st.downloadBytes) || Number(st.bytesTotal) || 0) / 1e6);   // 0: size unknown, left out
-  if (voiceOn()) noteText = `Voice is on and ready. Tap the mic beside the message box to ${p.mode === 'tap' ? 'dictate' : p.mode === 'press' ? 'start a Tap to talk call' : 'start a hands-free call'}.`;
+  if (voiceOn()) { const fb = voiceFallbackText(st); noteText = `Voice is on and ready. Tap the mic beside the message box to ${p.mode === 'tap' ? 'dictate' : p.mode === 'press' ? 'start a Tap to talk call' : 'start a hands-free call'}.${fb ? ` ${fb}` : ''}`; }
   else if (unsupported) noteText = VOICE_UNSUPPORTED_TEXT;
   else if (st.enabled === false) {   // OFF comes before installing/failed (as desktop voiceKind does): an admin sees "Enable voice", never "Retry now"
     if (admin) { noteText = 'Voice is off.'; showBox = true; boxText = VOICE_ENABLE_TEXT; }
@@ -16015,12 +16200,10 @@ function paintVoiceSheet() {
     noteText = `Getting voice ready: downloading the speech engines${mb ? `, about ${mb} MB` : ''}${pct}.`;
     showBox = true;
   } else if (failed) {
-    const why = st.failReason === 'network' ? "this computer couldn't reach the internet to download the speech engines."
-      : st.failReason === 'disk' ? `not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.`
-      : st.failReason === 'damaged' ? 'a download was damaged.' : "the speech engines didn't install.";
-    noteText = `Voice isn't ready: ${why} It tries again by itself.`;
+    noteText = voiceFailedText(st);   // the same words a press on the dimmed mic shows
     if (admin) { showBox = true; btnText = 'Retry now'; retryBtn = true; boxText = st.error || ''; }   // the raw error is for admins only, in small text
-  } else if (st.enabled) noteText = `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are to be downloaded.'} It starts by itself.`;
+  } else if (voiceUnused()) noteText = 'Voice gets ready the first time you use it.';
+  else if (st.enabled) noteText = `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are to be downloaded.'} It starts by itself.`;
   else if (admin) { noteText = 'Voice is off.'; showBox = true; boxText = VOICE_ENABLE_TEXT; }
   else noteText = `Voice is off. ${adminWho} can turn it on, from the Voice menu on their phone or in Settings, Voice on the computer.`;
   note.textContent = noteText;
@@ -16047,7 +16230,7 @@ let voiceSheetPollTimer = null, voiceSheetEnableBusy = false, voiceSheetRetry = 
 function voiceSheetPollStop() { clearTimeout(voiceSheetPollTimer); voiceSheetPollTimer = null; }
 function voiceSheetPollSync() {
   const sh = $('voice-sheet'), st = voiceStatus || {};
-  const need = !!sh && sh.classList.contains('open') && !voiceOn() && (!!st.installing || (!!st.enabled && !st.failed));
+  const need = !!sh && sh.classList.contains('open') && !voiceOn() && (!!st.installing || (!!st.enabled && !st.failed && !voiceUnused()));
   if (!need) { voiceSheetPollStop(); return; }
   if (voiceSheetPollTimer) return;
   voiceSheetPollTimer = setTimeout(() => { voiceSheetPollTimer = null; voiceStatusRefresh(); }, 2000);
@@ -17066,6 +17249,7 @@ function showQuestion(data, onAnswered) {
       const dd = document.createElement('dd');
       if (!k) dd.className = 'qrow-note';
       else if (kind === 'detail') dd.className = 'qrow-detail';   // a change's own detail (a model's command...): shown in full
+      else if (kind === 'detail-plain') dd.className = 'qrow-detail qrow-plain';   // a detail row marked plain: the page's normal font and size
       dd.textContent = v;
       rows.appendChild(dd);
     }
@@ -17354,10 +17538,13 @@ function questionCardOnScreen(agent, requestId) {
   if (requestId) return questionBoxWaiting(questionBoxes.get(String(requestId)));
   return questionCardWaiting();
 }
-// A question box came, was answered or went: the suggestion card and the "for you" bar follow.
+// A question box came, was answered or went: the suggestion card and the "for you" bar follow, and the change strip steps aside
+// while a question card waits in the open chat (changeStripFoldSync) so the card keeps the space; the strip comes back when it is
+// answered, times out, is withdrawn, or the open chat has no waiting card.
 function questionCardFoldSync() {
   if (typeof teamSetupSlotPaint === 'function') teamSetupSlotPaint();
   if (typeof forYouPaint === 'function') forYouPaint();
+  if (typeof changeStripFoldSync === 'function') changeStripFoldSync();
 }
 
 // ── Action approvals: tool calls the agent's policy marks "ask" ─────────────
@@ -18214,10 +18401,11 @@ function hubAwayKind(s) {
   const p = s.lastProbe || {};
   if (s.online === false) return 'unreachable';
   const st = Number(p.status);
+  const signal = s.pageStarted === true || (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000);
+  if (st === 503 && p.starting === true) return signal ? 'restarting' : 'starting';
   if (st === 502 || st === 503 || st === 504) return 'restarting';
   if (p.error && Number.isFinite(s.errorSince) && now - s.errorSince > 60000) return 'unreachable';
-  if (s.pageStarted === true) return 'restarting';
-  if (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000) return 'restarting';
+  if (signal) return 'restarting';
   return 'unreachable';
 }
 let hubAnnouncedAt = 0, hubPageRestartAt = 0;
@@ -18273,6 +18461,7 @@ function connectEvents() {
   on('provider_recovered', (ev) => { if (ev && ev.provider) clearPacing(ev.provider); });
   on('turn_start', onTurnStart);
   on('background', onBackgroundEvent);
+  on('boards_changed', () => { if (typeof BoardsView !== 'undefined') BoardsView.onChanged(); });   // the Boards screen looks again (about a second later)
   on('tasks_changed', () => { if (typeof TasksView !== 'undefined') { TasksView.onChanged(); if (typeof window.tasksLinkSoon === 'function') window.tasksLinkSoon(); } });   // the Tasks screen looks again (about a second later)
   on('turn_delta', onTurnDelta);
   on('turn_reasoning', onTurnReasoning);
@@ -18409,6 +18598,8 @@ function connectEvents() {
   on('agent_updated', (ev) => { agentCardEmit('agent_updated', ev); });
   on('agent_renamed', (ev) => { agentCardEmit('agent_renamed', ev); });
   on('settings_changed', (ev) => { agentCardEmit('settings_changed', ev); });
+  // This person's account changed (an admin switched "Full control of their own agents" on or off): /api/me is read again and the pages redraw.
+  on('account_changed', () => { onAccountChanged(); });
   // A model or a search key changed: whether some agents still can't search the web (the search card) may have changed with it.
   on('agent_updated', () => { if (isAdmin()) searchSetupLoadSoon(); });
   on('settings_changed', () => { if (isAdmin()) searchSetupLoadSoon(); });
@@ -18417,7 +18608,7 @@ function connectEvents() {
   $('chat-name')?.addEventListener('click', (e) => { if (current && agentByName(current) && openAgentCard(current)) e.stopPropagation(); });   // the name opens the agent's card (the ⋮ menu's "Agent settings" item is gone); the status line under it still shows what the agent is doing
   $('chat-title')?.addEventListener('click', showChatStatus);   // the name or the status under it: what the agent is doing, in full
   $('chat-effort-pick')?.addEventListener('change', changeEffortFromPick);
-  on('model_fallback', (ev) => toast(`${displayName(ev.agent)}: ${String(ev.from || '').split('/').pop()} at its weekly limit; running on ${String(ev.to || '').split('/').pop()} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'it resets'}`));
+  on('model_fallback', (ev) => toast(`${displayName(ev.agent)}: ${modelTail(ev.from || '')} at its weekly limit; running on ${modelTail(ev.to || '')} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'it resets'}`));
   // Plan warnings and refusals (lib/plan-usage): no pop-up over the input; the usage in the chat header updates.
   on('plan_limit', () => refreshPlanUsage());
   on('plan_extra_usage', () => refreshPlanUsage());
@@ -18645,13 +18836,25 @@ function researchLineApply(ev) {
 function researchLinePaint() { researchLineFill(document.getElementById('research-lines'), screen === 'chat' ? current : null); }
 // The change strip (lib/ui-settings-help.js stripLoad): one line per change the lead made in the last 24 h, with Undo, above the composer
 // of the lead's chat. State from GET /api/settings-journal?by=lead&since=; loaded when the chat opens and on settings_changed.
+// stripPaint rewrites the host's class, so after it lands changeStripFoldSync steps aside for a question card waiting in the chat.
 function changeStripLoad() {
   const H = window.hubSettingsHelp, host = document.getElementById('change-strip');
   if (!host) return;
   const lead = agents.find((x) => x && x.lead);
   if (!H || !lead || current !== lead.name) { host.textContent = ''; host.hidden = true; return; }
   let store = null; try { store = localStorage; } catch { store = null; }
-  H.stripLoad(host, { doc: document, fetch: (u, o) => fetch(u, o), storage: store }).catch(() => {});
+  H.stripLoad(host, { doc: document, fetch: (u, o) => fetch(u, o), storage: store }).then(() => changeStripFoldSync()).catch(() => {});
+}
+// While a question card waits in the chat on screen the strip steps aside (display none by a class on the strip), so the card keeps
+// the space: the lines and their Undo buttons stay in the page, nothing is emptied or dismissed; the class is off again when there
+// is no waiting card (answered, timed out, withdrawn, or a chat with no waiting card is open). questionCardFoldSync calls it when a
+// card comes, is answered or goes; openChat calls it too (a switch, and a card already waiting after a page reload); the strip's own
+// load ends here, after stripPaint has rewritten the class.
+function changeStripFoldSync() {
+  const host = document.getElementById('change-strip');
+  if (!host || !host.classList) return;
+  if (typeof questionCardWaiting === 'function' && questionCardWaiting()) host.classList.add('change-strip-hidden');
+  else host.classList.remove('change-strip-hidden');
 }
 async function researchLineLoad(agent) {
   if (!agent) return;
@@ -19441,7 +19644,12 @@ function wire() {
   $('tab-agents').addEventListener('click', () => { navigate('agents'); if (approvals.size && approvalsHidden) { approvalsHidden = false; paintApprovals(); } });
   $('tab-chat').addEventListener('click', () => navigate('chat'));
   $('menu-tasks')?.addEventListener('click', () => navigate('tasks'));   // the Tasks screen (lib/ui-tasks.js)
+  $('own-new-agent')?.addEventListener('click', openOwnNewAgent);   // "New agent": a member with full control (the row is hidden for everybody else)
+  $('menu-new-agent')?.addEventListener('click', () => { $('menu').classList.remove('open'); openOwnNewAgent(); });   // the same, in the ⋮ menu
   $('tasks-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
+  $('menu-boards')?.addEventListener('click', () => navigate('boards'));   // the Boards screen (lib/ui-boards.js): admins, with team boards on
+  $('boards-back')?.addEventListener('click', () => { if (window.history.state?.pushed) window.history.back(); else navigate('agents'); });
+  boardsEntrySoon();
   $('menu-activity')?.addEventListener('click', (e) => { e.preventDefault(); navigate('activity'); });   // a #activity link: one history entry
   $('tab-activity')?.addEventListener('click', () => navigate('activity'));   // a page cached before the move still has the tab
   $('chat-back').addEventListener('click', goBackFromChat);
@@ -20025,6 +20233,7 @@ async function loadMe() {
       typeof menuGroupsSync === 'function' && menuGroupsSync();
       // Signed in: recorded-call pieces the hub never acknowledged (a closed app, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
       if (hubMe && hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, { credentials: 'include', ...i }), { userId: hubMe.user.id }); } catch { /* the call code is not up yet */ } }, 0);
+      try { ownControlPaint(); } catch { /* the New agent row is optional */ }   // full control: the row above the agent list
       try { if (typeof forYouLoadAccount === 'function') forYouLoadAccount(); } catch { /* the "for you" notice: this account's list only */ }
     }
   } catch {}
@@ -20982,16 +21191,22 @@ async function uploadFileForChat(file) {
     toast(`Could not upload ${file.name}: ${e.message}`);
   }
 }
-// ── Save / Share sheet: the phone's Download ──
-// A download card's button and the Files rows open this sheet. "Save / Share" fetches the file with the app's own session
-// (never an open URL), then hands it to the phone's share sheet as a File (or, where files cannot be shared, saves the blob
-// through a temporary link). The private URL is never shared and never put in a link. A folder's zip comes through here too
-// (up to 100 MiB; its size is shown as "about N" because the zip is compressed): the phone never navigates to the zip URL.
+// ── Download sheet: the phone's Download ──
+// A download card's button and the Files rows open this sheet. "Save to this phone" and "Share" both fetch the file with the
+// app's own session (never an open URL), once: the other button reuses it. Save puts the blob in the phone's Downloads through a
+// temporary link and never opens the share sheet, which on Android has no way to save to the phone. Only on an iPhone or iPad
+// Save opens the share sheet, for its "Save to Files" (an installed web app there does not reliably save through a link).
+// Share hands the phone's share sheet the File. The private URL is never shared and never put in a link. A folder's zip comes
+// through here too (up to 100 MiB; its size is shown as "about N" because the zip is compressed): the phone never navigates to
+// the zip URL.
 const DL_MAX_BYTES = 100 * 1024 * 1024;
 const DL_TIMEOUT_MS = 120000;
 const DL_TOO_BIG = 'This file is larger than 100 MB. Open your Maestro on a computer to download it.';
 const DL_ZIP_TOO_BIG = 'This folder is larger than 100 MB. Download it as a zip on a computer.';
 const DL_FAILED = "The download didn't finish. Try again.";
+const DL_CANT_SHARE = "This phone can't share this kind of file. You can save it instead.";
+const DL_SHARE_FAILED = "The share list didn't open. Try again.";
+const DL_FILES_HINT = 'choose "Save to Files" in the list that opens.';
 // The File's type without MIME parameters ("text/plain; charset=utf-8" -> "text/plain"): iOS canShare refuses a type with parameters.
 function dlFileType(mime, blobType) {
   const t = String(mime || blobType || '').split(';')[0].trim();
@@ -21006,14 +21221,23 @@ function dlStatusMessage(status) {
 function dlProgressText(done, total) {
   return total > 0 ? `Preparing… ${humanSize(done)} of ${humanSize(total)}` : `Preparing… ${humanSize(done)}`;
 }
-// What to do next. Before sharing: { canShareFiles } -> 'share' or 'fallback'. After navigator.share threw: { errorName }
-// -> 'tap' (the tap went stale while the file was prepared: ask for a fresh one), 'close' (the person cancelled: not an error)
-// or 'failed'.
-function dlNextStep({ canShareFiles, errorName } = {}) {
+// An iPhone, iPod or iPad; an iPad may report itself as a Mac, but no Mac has a touch screen.
+function dlIsApple(nav) {
+  const ua = String((nav && nav.userAgent) || '');
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && Number(nav.maxTouchPoints) > 1);
+}
+// What a press does with the fetched file: 'share' (the share sheet), 'link' (save through a link) or 'cant' (Share, but this
+// file cannot be shared here).
+function dlNextStep({ action, apple, canShareFiles } = {}) {
+  if (action === 'share') return canShareFiles ? 'share' : 'cant';
+  return apple && canShareFiles ? 'share' : 'link';
+}
+// After navigator.share threw: 'close' (the person cancelled: not an error), 'tap' (the tap went stale while the file was
+// prepared: ask for a fresh one), 'cant' (a fresh tap was refused too: this kind of file is not allowed) or 'failed'.
+function dlShareErrorStep(errorName, freshTap) {
   if (errorName === 'AbortError') return 'close';
-  if (errorName === 'NotAllowedError') return 'tap';
-  if (errorName) return 'failed';
-  return canShareFiles ? 'share' : 'fallback';
+  if (errorName === 'NotAllowedError') return freshTap ? 'cant' : 'tap';
+  return 'failed';
 }
 // The inline (preview) address of a download URL, only for pictures and PDFs; the hub serves no inline form of an svg.
 function dlPreviewUrl(url, name) {
@@ -21072,7 +21296,12 @@ function dlShareFiles(nav, file) {
 function dlCanShareFile(nav, file) {
   try { return !!(nav.canShare && nav.canShare({ files: [file] }) && nav.share); } catch { return false; }
 }
-// No file sharing here: the blob's own object URL through a temporary link, revoked after a minute.
+// Before the fetch: can this browser share files at all? With a type we know, this file's; else a plain text file, which every
+// browser that shares files takes (an unknown type would be refused, and hide Share for a file that can be shared).
+function dlCanShareAny(nav, name, mime) {
+  try { return dlCanShareFile(nav, mime ? new File([], name, { type: dlFileType(mime) }) : new File([], 'file.txt', { type: 'text/plain' })); } catch { return false; }
+}
+// Save on the phone itself: the blob's own object URL through a temporary link, revoked after a minute.
 function dlSaveViaLink(file, env) {
   const doc = (env && env.document) || document, U = (env && env.URL) || URL, later = (env && env.setTimeout) || setTimeout;
   const href = U.createObjectURL(file);
@@ -21081,30 +21310,31 @@ function dlSaveViaLink(file, env) {
   doc.body.appendChild(a); a.click(); a.remove();
   later(() => U.revokeObjectURL(href), 60000);
 }
-const dlState = { ctl: null, file: null, tap: false, busy: false, url: '', name: '', size: 0, mime: '', approx: false, blocked: '' };
+const dlState = { ctl: null, file: null, tap: '', busy: false, url: '', name: '', size: 0, mime: '', approx: false, blocked: '' };
 function dlSay(text, kind) {
   const el = $('dl-msg');
   if (el) { el.textContent = text || ''; el.className = 'dl-msg' + (kind ? ' ' + kind : ''); }
 }
 function dlGoPaint() {
-  const b = $('dl-go');
-  if (!b) return;
-  b.disabled = !!dlState.busy || !!dlState.blocked;
-  b.textContent = dlState.tap ? 'Tap to save' : 'Save / Share';
+  const off = !!dlState.busy || !!dlState.blocked;
+  const b = $('dl-go'), sh = $('dl-share');
+  if (b) { b.disabled = off; b.textContent = dlState.tap === 'save' ? 'Tap to save' : 'Save to this phone'; }
+  if (sh) { sh.disabled = off; sh.textContent = dlState.tap === 'share' ? 'Tap to share' : 'Share'; }
 }
 function dlClose() {
   if (dlState.ctl) { try { dlState.ctl.abort(); } catch { /* already over */ } dlState.ctl = null; }   // closing stops the fetch
   const sh = $('dl-sheet');
   if (sh) { if (sh.open) sh.close(); dialogGuard.closed(sh); }
-  dlState.file = null; dlState.tap = false; dlState.busy = false;
+  dlState.file = null; dlState.tap = ''; dlState.busy = false;
 }
 function openDownloadSheet(o) {
   const url = o && typeof o.url === 'string' && o.url.startsWith('/api/files/') ? o.url : '';
   const sh = $('dl-sheet');
   if (!url || !sh) { toast('That file cannot be downloaded'); return; }
   if (dlState.ctl) { try { dlState.ctl.abort(); } catch { /* already over */ } }
-  Object.assign(dlState, { ctl: null, file: null, tap: false, busy: false, url, name: String(o.name || 'file'), size: Number(o.size) || 0, mime: String(o.mime || ''), approx: !!o.approx, blocked: typeof o.blocked === 'string' ? o.blocked : '' });
+  Object.assign(dlState, { ctl: null, file: null, tap: '', busy: false, url, name: String(o.name || 'file'), size: Number(o.size) || 0, mime: String(o.mime || ''), approx: !!o.approx, blocked: typeof o.blocked === 'string' ? o.blocked : '' });
   const preview = dlPreviewUrl(url, dlState.name);
+  const canShare = dlCanShareAny(navigator, dlState.name, dlState.mime);
   sh.setAttribute('role', 'dialog');
   sh.setAttribute('aria-modal', 'true');
   sh.setAttribute('aria-labelledby', 'dl-title');
@@ -21113,19 +21343,28 @@ function openDownloadSheet(o) {
     <div class="dl-size">${dlState.size ? esc((dlState.approx ? 'about ' : '') + humanSize(dlState.size)) : ''}</div>
     <div class="dl-msg" id="dl-msg" role="status" aria-live="polite"></div>
     <div class="dl-btns">
-      <button type="button" class="go" id="dl-go">Save / Share</button>
+      <button type="button" class="go" id="dl-go">Save to this phone</button>
+      ${canShare ? '<button type="button" id="dl-share">Share</button>' : ''}
       ${preview ? '<button type="button" id="dl-preview">Preview</button>' : ''}
       <button type="button" id="dl-close">Close</button>
     </div>`;
-  $('dl-go').addEventListener('click', () => { if (dlState.tap && dlState.file) dlTapSave(); else dlStart(); });
+  $('dl-go').addEventListener('click', () => dlPress('save'));
+  if (canShare) $('dl-share').addEventListener('click', () => dlPress('share'));
   if (preview) $('dl-preview').addEventListener('click', () => window.open(preview, '_blank', 'noopener'));
   $('dl-close').addEventListener('click', () => dialogRequestClose(sh, 'close'));
   if (!sh.open) sh.showModal();
   dialogGuard.open(sh, { close: dlClose });   // Back, Escape and Close all come here
-  if (dlState.blocked) { dlSay(dlState.blocked, 'err'); dlGoPaint(); }   // e.g. a folder too big for the phone: the message, no Save / Share
+  if (dlState.blocked) { dlSay(dlState.blocked, 'err'); dlGoPaint(); }   // e.g. a folder too big for the phone: the message, no Save, no Share
+  else if (canShare && dlIsApple(navigator)) dlSay(`To save, ${DL_FILES_HINT}`);
   $('dl-go').focus();
 }
-async function dlStart() {
+// Save or Share was pressed. A file already fetched in this sheet is used right here, in the click handler, before anything is
+// awaited (navigator.share needs a fresh tap); else it is fetched first.
+function dlPress(action) {
+  if (dlState.busy || dlState.blocked) return;
+  if (dlState.file) dlDeliver(action, dlState.file, true); else dlStart(action);
+}
+async function dlStart(action) {
   if (dlState.busy || dlState.blocked) return;
   dlState.busy = true; dlGoPaint();
   const sizeHint = dlState.approx ? 0 : dlState.size;   // a compressed zip's size is only a guess: no "of N"
@@ -21146,30 +21385,43 @@ async function dlStart() {
   }
   dlState.ctl = null;
   dlState.file = file;
-  const step = dlNextStep({ canShareFiles: dlCanShareFile(navigator, file) });
-  if (step === 'share') {
-    dlSay('Opening the share sheet…');
-    dlShareFiles(navigator, file).then(() => dlClose(), dlOnShareError);
-  } else {
-    try { dlSaveViaLink(file); dlState.busy = false; dlGoPaint(); dlSay('Saved. Look in your downloads.', 'ok'); }
-    catch { dlState.busy = false; dlGoPaint(); dlSay(DL_FAILED, 'err'); }
-  }
+  dlDeliver(action, file, false);
 }
-function dlOnShareError(e) {
-  const step = dlNextStep({ canShareFiles: true, errorName: e && e.name });
+function dlDeliver(action, file, freshTap) {
+  const step = dlNextStep({ action, apple: dlIsApple(navigator), canShareFiles: dlCanShareFile(navigator, file) });
+  dlState.tap = '';
+  if (step === 'share') {
+    const p = dlShareFiles(navigator, file);
+    dlState.busy = true; dlGoPaint();
+    dlSay(action === 'save' ? `To save, ${DL_FILES_HINT}` : 'Opening the share list…');
+    // a late answer for a sheet that was closed or reopened for another file changes nothing
+    p.then(() => { if (dlState.file === file) dlClose(); }, (e) => { if (dlState.file === file) dlOnShareError(e, action, freshTap); });
+    return;
+  }
+  dlState.busy = false; dlGoPaint();
+  if (step === 'cant') dlCantShare(); else dlSaveHere(file);
+}
+function dlSaveHere(file) {
+  try { dlSaveViaLink(file); } catch { dlSay(DL_FAILED, 'err'); return; }
+  dlSay('Saved. Look in the Downloads folder.', 'ok');
+}
+function dlCantShare() {
+  const sh = $('dl-share');
+  if (sh) sh.hidden = true;
+  dlSay(DL_CANT_SHARE, 'err');
+}
+function dlOnShareError(e, action, freshTap) {
+  const step = dlShareErrorStep(e && e.name, freshTap);
   if (step === 'close') { dlClose(); return; }   // the person cancelled the share sheet
   dlState.busy = false;
-  if (step === 'tap') { dlState.tap = true; dlGoPaint(); dlSay('Ready. Tap to save.'); return; }   // the first tap went stale while preparing
+  if (step === 'tap') {   // the first tap went stale while preparing: the same button again, for the same action
+    dlState.tap = action; dlGoPaint();
+    dlSay(action === 'save' ? `Ready. Tap to save, then ${DL_FILES_HINT}` : 'Ready. Tap to share.');
+    return;
+  }
   dlGoPaint();
-  dlSay(DL_FAILED, 'err');
-}
-// The fresh tap: share is called right here, in the click handler, before anything is awaited.
-function dlTapSave() {
-  const file = dlState.file;
-  if (!file) return;
-  const p = dlShareFiles(navigator, file);
-  dlState.busy = true; dlGoPaint();
-  p.then(() => dlClose(), dlOnShareError);
+  if (step === 'cant') { if (action === 'save') dlSaveHere(dlState.file); else dlCantShare(); return; }
+  dlSay(action === 'save' ? DL_FAILED : DL_SHARE_FAILED, 'err');
 }
 // A card's Download button (phone form of lib/ui-file-card.js).
 document.addEventListener('click', (e) => {
@@ -21223,7 +21475,7 @@ function onFilesRecentClick(e) {
   if (f) openDownloadSheet({ url: f.download, name: f.name, size: f.size, mime: f.mime || '' });
 }
 // A folder as one zip. The same URL with &check=1 first: the hub refuses a too-big folder in plain words (its JSON error is
-// shown on the sheet's message line). An ok answer up to 100 MiB opens the Save / Share sheet on the zip URL (the app's own
+// shown on the sheet's message line). An ok answer up to 100 MiB opens the download sheet on the zip URL (the app's own
 // session fetches it; the page never navigates to the zip URL, which in the installed iPhone app opens an out-of-scope Safari
 // view that asks to sign in again); a larger folder shows DL_ZIP_TOO_BIG on the sheet's message line.
 async function filesZip(rel) {
@@ -22294,7 +22546,36 @@ function simpleTopPaint() {
   if (typeof refusalsPaint === 'function') refusalsPaint();
   $('simple-avatar').textContent = simpleInitial(hubMe);
   simpleToggleSync();
+  simpleOwnModelPaint(a);
   simpleSidePaint();
+}
+// Simple, a member with full control: a model picker under the "Talking to" pill for an agent they OWN (their models only: GET /api/my-models). The same
+// change as the header picker (queueModelChange: POST /api/agents/<name>/model); a refusal shows the hub's own words. Nothing for anyone else.
+function simpleOwnModelPaint(a) {
+  let sel = $('simple-model-pick');
+  if (!a || !ownControlOn() || !ownsAgent(a)) { if (sel) sel.remove(); return; }
+  const top = $('simple-top'); if (!top) return;
+  if (!sel) {
+    sel = document.createElement('select'); sel.id = 'simple-model-pick'; sel.setAttribute('aria-label', "Change this agent's model");
+    sel.addEventListener('change', () => {
+      const name = sel.dataset.agent;
+      const back = () => { const n = agentByName(name); if (n && n.model) sel.value = n.model; };
+      Promise.resolve(queueModelChange(name, sel.value)).then(back, back);
+    });
+    top.appendChild(sel);
+  }
+  const key = `${a.name}|${a.model || ''}`;
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key; sel.dataset.agent = a.name;
+  window.hubOwnAgents.loadModels((u, i) => api(u, i)).then((m) => {
+    if (sel.dataset.key !== key) return;
+    sel.textContent = '';
+    const cur = String(a.model || '');
+    const add = (v, text) => { const o = document.createElement('option'); o.value = v; o.textContent = text; sel.appendChild(o); };
+    if (cur && !m.models.includes(cur)) add(cur, mpLabel(cur));
+    for (const it of m.items) add(it.id, window.hubOwnAgents.modelLabel(it));
+    sel.hidden = false; sel.value = cur;
+  }, () => { if (sel.dataset.key === key) { sel.hidden = true; sel.dataset.key = ''; } });
 }
 function simpleDialog(id) {
   let d = $(id);
@@ -22481,9 +22762,10 @@ function simpleTeamsFill(list, opts) {
 }
 function simpleAgentListFill(list, opts) {
   list.textContent = '';
-  if (!agents.length) { list.textContent = 'No agents yet.'; return; }
+  const ownRow = () => { if (typeof simpleOwnNewRow === 'function') simpleOwnNewRow(list, opts); };   // a member with full control: "New agent" as the last row
+  if (!agents.length) { list.textContent = 'No agents yet.'; ownRow(); return; }
   if (window.hubTeams) simpleSwitch(list);
-  if (window.hubTeams && teamsView() === 'teams') { simpleTeamsFill(list, opts); return; }
+  if (window.hubTeams && teamsView() === 'teams') { simpleTeamsFill(list, opts); ownRow(); return; }
   const m = simpleAgentSheetModel(agents, current, simpleMoreGet(), isBusy, bgCountOf);
   for (const a of m.primary) list.appendChild(simpleAgentRow(a, opts));
   if (m.hasMore) {
@@ -22498,6 +22780,7 @@ function simpleAgentListFill(list, opts) {
     const h = document.createElement('div'); h.className = 'sa-head'; h.textContent = grp.label; list.appendChild(h);
     for (const a of grp.items) list.appendChild(simpleAgentRow(a, opts));
   }
+  ownRow();
 }
 // After a fold the repaint replaces the control: the one with the same data-fold (agent name or section key) gets the focus back, in the sheet and in the sidebar.
 function simpleFoldFocus(key) {
@@ -22761,7 +23044,7 @@ function simpleComposerEnsure() {
   sheet.id = 'simple-effort-sheet'; sheet.setAttribute('role', 'menu'); sheet.setAttribute('aria-label', 'Reasoning level'); sheet.hidden = true;
   $('composer').appendChild(sheet);
   onComposerTap(eb, () => simpleEffortSheet(sheet.hidden));   // acts on the touch like the other composer buttons (the keyboard stays)
-  onComposerTap(cb, () => { if (typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp(); else { if (typeof voiceHintDone === 'function') voiceHintDone(); voiceCallStart(); } simpleCallPaint(); });
+  onComposerTap(cb, () => { if (typeof voiceCall !== 'undefined' && voiceCall) voiceCallHangUp(); else if (!voiceGettingPress()) { if (typeof voiceHintDone === 'function') voiceHintDone(); voiceCallStart(); } simpleCallPaint(); });   // getting voice ready: one short message, no call, and the one-time hint stays for when voice is ready
   sheet.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-level]'); if (!b || !current) return;
     window.hubSimple.setEffort(current, b.dataset.level);
@@ -22813,7 +23096,8 @@ function simpleCallPaint() {
   if (cb.dataset.icon !== icon) { cb.innerHTML = up ? VOICE_HANGUP_SVG : SIMPLE_CALL_WAVE_SVG; cb.dataset.icon = icon; }
   const a = typeof agentByName === 'function' ? agentByName(current) : null;
   cb.setAttribute('aria-label', up ? 'End the call' : `Talk to ${a ? (a.display || a.name) : 'your agent'}`);
-  cb.title = up ? 'End the voice call' : typeof voiceReadyTitle === 'function' ? voiceReadyTitle(voicePrefsNow().mode === 'press' ? 'press' : 'hands') : 'Start a voice call';   // names the agent; the button itself follows #mic-btn[hidden] (CSS), so it exists only when voice is ready
+  cb.title = up ? 'End the voice call' : typeof voiceReadyTitle === 'function' ? voiceReadyTitle(voicePrefsNow().mode === 'press' ? 'press' : 'hands') : 'Start a voice call';   // names the agent; the button itself follows #mic-btn[hidden] (CSS): it shows when the mic does (ready, never used, getting ready, failed)
+  if (!up) voiceGettingLook(cb);   // getting voice ready: dimmed, the percentage, named for it
 }
 function simpleRoute(route) {
   if (!simpleOn() || !route) return;

@@ -217,6 +217,7 @@ async function loadList() {
         ${m.risk === 'money' ? '<span class="pill money">money</span>' : ''}<span class="pill ${esc(m.state)}">${esc(STATE_LABEL[m.state] || m.state)}</span></div>
       <div class="sum">${esc(m.summary)}</div>
       ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
+      ${m.needsRestart ? `<div class="actions"><button class="primary" onclick="event.stopPropagation(); reloadModule('${esc(m.id)}', this)">Apply new code</button></div>` : ''}
       ${catalogLine(m.catalog)}
       ${checkLine(m.lastCheck)}
     </div>`).join('')}</div>`).join('') || '<p class="dim">No data connectors are installed in your Maestro.</p>';
@@ -250,6 +251,7 @@ function render() {
       ${m.risk === 'money' ? '<span class="pill money">money</span>' : ''}<span class="pill ${esc(m.state)}">${esc(STATE_LABEL[m.state] || m.state)}</span>
       <span class="spacer"></span>${openUiLink(m)}<button onclick="closePanel()">Close</button></div>
     ${m.problems && m.problems.length ? `<div class="msg err show">This module's files have problems: ${esc(m.problems.join('; '))}</div>` : ''}
+    ${m.needsRestart ? `<div class="msg warn show">Its code has changed since the server started; the agents are still using the old code. <button class="primary" onclick="reloadModule('${esc(m.id)}', this)">Apply new code</button> — this restarts only this module (a session on the computer ends); restarting My Maestro applies it too.</div>` : ''}
     <div class="layout">
       <div><ol class="steps">${steps}<li class="${selected === null ? 'cur' : ''}" onclick="selectStep(null)"><span class="mark">⚙</span>${m.finishedAt ? 'Status and limits' : 'Overview'}</li></ol></div>
       <div id="step-area">${selected ? stepHtml(m.steps.find(s => s.id === selected)) : overviewHtml()}</div>
@@ -1070,6 +1072,9 @@ async function runCheck(stepId, btn) {
   await doStep(stepId, { acknowledged: !!(ack && ack.checked), ...(choice !== undefined ? { choice } : {}) }, btn);
 }
 async function toggle(on, btn) { await busy(btn, async () => { try { current = (await api('POST', `/api/modules/${current.id}/${on ? 'enable' : 'disable'}`)).module; render(); loadList(); } catch (e) { setMsg('err', e.message); } }); }
+// The module's server is a child of the guard, which loads the module's code once at start: a code change reaches the agents
+// only when the process starts fresh. This restarts just that module's connector (no hub restart; a session on the computer ends).
+async function reloadModule(id, btn) { await busy(btn, async () => { try { const r = await api('POST', `/api/modules/${id}/reload`, {}); current = r.module || current; render(); loadList(); } catch (e) { setMsg('err', e.message); } }); }
 async function recheck(btn) { await busy(btn, async () => { try { const r = await api('POST', `/api/modules/${current.id}/check`, {}); current = r.module; render(); setMsg(r.check.ok ? 'ok' : 'err', r.check.summary + (r.check.lines.length ? '\n' + r.check.lines.join('\n') : '')); loadList(); } catch (e) { setMsg('err', e.message); } }); }
 async function saveAll(btn) { await busy(btn, async () => { try { current = (await api('POST', `/api/modules/${current.id}/settings`, { values: readSettings() })).module; render(); setMsg('ok', 'Saved. The new limits apply to the next call.'); } catch (e) { setMsg('err', e.message); } }); }
 async function showAudit(btn) {

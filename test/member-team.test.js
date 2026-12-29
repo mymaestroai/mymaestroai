@@ -107,7 +107,7 @@ test('the member caps reach a member\'s temporary workers: the worker\'s turn na
   // ... and the turn's member origin (never Ultra, Standard speed) is judged on those names
   // member origin (test/member-origin.test.js): origin.member, set by the hub on what a member's turn started, also counts
   assert.match(SDK, /const memberOrigin = !!\(turnOrigin && turnOrigin\.member === true\) \|\| mailboxMember \|\| originFromMemberAgent\(\[turnOrigin && turnOrigin\.from, turnOrigin && turnOrigin\.by, turnOrigin && turnOrigin\.agent, consulted_by,/);
-  assert.match(SDK, /const turnTier = \(memberTurn \|\| memberOrigin\) \? 'standard' : await agentTier\(agent\);/);
+  assert.match(SDK, /const turnTier = \(memberTurn \|\| memberOrigin\) && !require\('\.\/own-agents'\)\.personOf\(agent\) \? 'standard' : await agentTier\(agent\);/);
   const ctx = {}; vm.createContext(ctx);
   vm.runInContext(grab('function originFromMemberAgent(') + '\nthis.f = originFromMemberAgent;', ctx);
   const users = { sam1: { role: 'member' }, admin1: { role: 'admin' } };

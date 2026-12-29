@@ -336,13 +336,17 @@ test('clean --expired: cleans only ended copies, skips failures and reports each
 const fs = require('fs');
 const os = require('os');
 const REPO = path.join(__dirname, '..');
-function fakeApp(parent) {
+function fakeApp(parent, { selfcheck = true } = {}) {
   const app = path.join(parent, 'app');
   fs.mkdirSync(path.join(app, 'lib'), { recursive: true });
   fs.mkdirSync(path.join(app, 'templates'), { recursive: true });
   fs.mkdirSync(path.join(app, 'data'), { recursive: true });
   fs.copyFileSync(path.join(REPO, 'lib', 'behaviour-changes.js'), path.join(app, 'lib', 'behaviour-changes.js'));
   fs.copyFileSync(path.join(REPO, 'templates', 'behaviour-changes.json'), path.join(app, 'templates', 'behaviour-changes.json'));
+  if (selfcheck) {
+    fs.mkdirSync(path.join(app, 'lib', 'selfcheck'), { recursive: true });
+    fs.copyFileSync(path.join(REPO, 'lib', 'selfcheck', 'new-install.js'), path.join(app, 'lib', 'selfcheck', 'new-install.js'));
+  }
   return app;
 }
 const noAt = (s) => Object.fromEntries(Object.entries(s.entries).map(([k, v]) => [k, { ...v, at: 'x' }]));
@@ -405,13 +409,59 @@ test('help text and parseArgs show --existing-install', () => {
   assert.strictEqual(tc.parseArgs(['start', '--existing-install']).flags['existing-install'], true);
 });
 
-test('the copy writes settings.json with the client update restart off (source level)', () => {
+test('the copy writes settings.json exactly once from copySettings (source level)', () => {
   const src = require('fs').readFileSync(require.resolve('../scripts/test-copy.js'), 'utf8');
   const code = src.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
   const lines = code.split('\n').filter(l => l.includes("'settings.json'"));
   assert.strictEqual(lines.length, 1, 'scripts/test-copy.js writes the copy settings.json exactly once');
-  assert.match(lines[0], /clientUpdateRestart: 'off'/);
-  assert.match(lines[0], /sandboxDefaults: \{ member: 'off', admin: 'off' \}/);
+  assert.match(lines[0], /copySettings\(app, existingInstall\)/);
+  assert.ok(!/sandboxDefaults|clientUpdateRestart/.test(lines[0]), 'the keys are built inside copySettings, not in the write');
+});
+
+// ── copySettings: the self-check off, like a real new install ──
+test('copySettings: a new-install copy records selfCheck off and keeps the present keys', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-settings-'));
+  try {
+    const app = fakeApp(path.join(tmp, 'copy'));
+    const s = tc.copySettings(app, false);
+    assert.deepStrictEqual(s.selfCheck, { enabled: false });
+    assert.deepStrictEqual(s.sandboxDefaults, { member: 'off', admin: 'off' });
+    assert.strictEqual(s.clientUpdateRestart, 'off');
+    // same value the real first-run seeding produces (no second copy of the value)
+    assert.deepStrictEqual(require('../lib/selfcheck/new-install.js').seedNewInstall({ getSetting: () => undefined, updateSettings: () => {} }), true);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('copySettings: --existing-install records nothing', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-settings-'));
+  try {
+    const app = fakeApp(path.join(tmp, 'copy'));
+    const s = tc.copySettings(app, true);
+    assert.strictEqual(s.selfCheck, undefined);
+    assert.deepStrictEqual(Object.keys(s).sort(), ['clientUpdateRestart', 'sandboxDefaults']);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('copySettings: an older clone without the file works, no selfCheck and no throw', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-settings-'));
+  try {
+    const app = fakeApp(path.join(tmp, 'copy'), { selfcheck: false });
+    const s = tc.copySettings(app, false);
+    assert.strictEqual(s.selfCheck, undefined);
+    assert.strictEqual(s.clientUpdateRestart, 'off');
+    assert.deepStrictEqual(s.sandboxDefaults, { member: 'off', admin: 'off' });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('copySettings: a symlinked seeding file that leads outside the copy is refused', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-settings-'));
+  try {
+    const app = fakeApp(path.join(tmp, 'copy'));
+    const target = path.join(app, 'lib', 'selfcheck', 'new-install.js');
+    fs.rmSync(target);
+    fs.symlinkSync(path.join(REPO, 'lib', 'selfcheck', 'new-install.js'), target);
+    assert.throws(() => tc.copySettings(app, false), /outside the copy/);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test('lib/component-watch.js reads clientUpdateRestart and off means no restart', () => {

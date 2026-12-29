@@ -79,6 +79,8 @@ test('plain words: the three newest entries read as the owner asked', () => {
   assert.strictEqual(by('verified-figures-guidance').title, 'Your agents use one shared list of checked figures');
   assert.strictEqual(by('consult-ask-back').title, 'Agents can ask each other one quick question');
   assert.match(by('consult-ask-back').costs, /15 minutes \(30 if the helper was busy/);
+  assert.strictEqual(by('team-boards').title, 'Agents can keep shared notes for a team');
+  assert.strictEqual(by('team-boards').recommend, 'on');
 });
 
 test('chat card: an entry with a summary shows the summary and the costs in full', () => {

@@ -28,7 +28,12 @@ process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }
 let seq = 0;
 const fresh = (name) => { const d = path.join(tmp, `${name}-${++seq}`); fs.mkdirSync(d, { recursive: true }); return d; };
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-const ENV = { PATH: process.env.PATH || '/usr/bin:/bin', HOME: tmp };
+// the build script lists the graphics cards through nvidia-smi: this one (first on the PATH, in every child this file starts) is
+// "no card here"; the real nvidia-smi is never run
+const STUB = fresh('stub');
+fs.writeFileSync(path.join(STUB, 'nvidia-smi'), '#!/bin/sh\nexit 6\n', { mode: 0o755 });
+const ENV = { PATH: `${STUB}:${process.env.PATH || '/usr/bin:/bin'}`, HOME: tmp };
+const NO_CARDS = { list: async () => ({ ok: true, cards: [] }) };
 
 // ── the fake llama-server: --version prints "version: <N> (abc1234)" (N from the file "version" beside it); otherwise it serves /health
 // on --port (503 for a model whose file name has "stuck" in it) and logs its arguments to args.log beside it ──────────────────────────────
@@ -52,7 +57,28 @@ fs.appendFileSync(path.join(__dirname, 'args.log'), a.join(' ') + '\\n');
 fs.appendFileSync(path.join(__dirname, 'pids.log'), process.pid + '\\n');
 const port = Number(a[a.indexOf('--port') + 1]); const model = a[a.indexOf('-m') + 1] || '';
 process.stdout.write('fake llama-server loading ' + model + '\\n');
-http.createServer((q, r) => { if (q.url === '/health') { if (/stuck/.test(model)) { r.statusCode = 503; return r.end('{"error":"loading"}'); } r.statusCode = 200; return r.end('{"status":"ok"}'); } r.statusCode = 404; r.end(); }).listen(port, '127.0.0.1');
+// a run with CUDA_VISIBLE_DEVICES defined (a card run has the card's UUID, a run without a card an empty value) is logged in env.log; a model file
+// with "crashcard" in its name dies on a card (a non-empty value), "nokernel" loads there but answers its request with HTTP 500, "slowcard" never
+// answers the request; "longtrace" fails at once with an out-of-memory line and then 80 lines of backtrace (exit 134)
+if (process.env.CUDA_VISIBLE_DEVICES !== undefined) {
+  fs.appendFileSync(path.join(__dirname, 'env.log'), ['CVD=' + process.env.CUDA_VISIBLE_DEVICES, 'CDO=' + process.env.CUDA_DEVICE_ORDER, 'FOO=' + process.env.FOO, 'ARGS=' + a.join(' ')].join(' | ') + '\\n');
+  if (process.env.CUDA_VISIBLE_DEVICES !== '' && /crashcard/.test(model)) { process.stderr.write('CUDA error: no kernel image is available for execution on the device\\n'); process.exit(139); }
+}
+if (/longtrace/.test(model)) {
+  let t = 'ggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate: out of memory\\n';
+  for (let i = 1; i <= 80; i++) t += '/lib/libggml-base.so(frame_' + i + '+0x10) [0x7f00]\\n';
+  process.stderr.write(t, () => process.exit(134));
+  return;
+}
+http.createServer((q, r) => {
+  if (q.url === '/health') { if (/stuck/.test(model)) { r.statusCode = 503; return r.end('{"error":"loading"}'); } r.statusCode = 200; return r.end('{"status":"ok"}'); }
+  if (q.url === '/completion' && q.method === 'POST') {
+    let body = ''; q.on('data', (d) => { body += d; });
+    q.on('end', () => { fs.appendFileSync(path.join(__dirname, 'req.log'), body + '\\n'); if (/slowcard/.test(model)) return; r.statusCode = /nokernel/.test(model) ? 500 : 200; r.end('{"content":"x"}'); });
+    return;
+  }
+  r.statusCode = 404; r.end();
+}).listen(port, '127.0.0.1');
 process.on('SIGTERM', () => process.exit(0));
 `, { mode: 0o755 });
 /** A fake llama-server at file (its folder is made) that reports build `number`. */
@@ -126,7 +152,7 @@ function makeTool(env, over = {}) {
   const jr = { jobs: new Map(), run: async (o) => { jobs.push(o); return { id: `job${jobs.length}` }; }, tasksRows: () => rows };
   const tool = lmTool.createLocalModelTool({
     lm: env.lm, dataDir: env.data, journal: env.journal, engineApiBase: apiBase, allowHttp: true, gitUrl: REPO_URL, buildPart: buildPart('derive'),
-    freeBytes: () => 1e12, personOf: () => ({ id: 'owner-1', isAdmin: true }), rediscover: () => Promise.resolve(), jobRunner: () => jr,
+    gpuCards: NO_CARDS, buildChips: async () => [], freeBytes: () => 1e12, personOf: () => ({ id: 'owner-1', isAdmin: true }), rediscover: () => Promise.resolve(), jobRunner: () => jr,
     healthMs: 3000, pollMs: 100, idle: { count: () => 0, checkMs: 5, maxMs: 25 }, ...over,
   });
   return { tool, jobs, rows, jr };
@@ -545,8 +571,8 @@ test('in-flight local requests: counted from the send until the answer is over; 
   assert.equal(b.ended(), 1);
   const src = fs.readFileSync(path.join(inst.lib, 'gateway-client.js'), 'utf8');
   // counted per local engine (local, ninfer, ollama, lmstudio) since model sharing; count() with no provider is still the 'local' count
-  assert.match(src, /LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/, 'counted for the local engines');
-  assert.equal((src.match(/LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider\)/g) || []).length, 2, 'the plain call and the stream');
+  assert.match(src, /LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider, undefined, modelId, \{ linked: options\.linkedRun === true \}\)/, 'counted for the local engines');
+  assert.equal((src.match(/LOCAL_INFLIGHT_PROVIDERS\.has\(provider\) \? localInflight\.begin\(provider, undefined, modelId, \{ linked: options\.linkedRun === true \}\)/g) || []).length, 2, 'the plain call and the stream');
   assert.ok(/LOCAL_INFLIGHT_PROVIDERS = new Set\(\[[^\]]*'local'/.test(src), "the 'local' provider is among them");
 });
 
@@ -859,4 +885,592 @@ test('after Undo, asking again switches back to the kept build (a switch-only ca
   assert.match(r.out, /^Switching to b12000/);
   assert.equal((await engine.whenSettled(env.data)).switched, true);
   assert.equal(env.lm.state().llamaServer, nb);
+  assert.ok(engine.readManifest(env.data)[0].tested > 0, 'the passed build is marked as tested');
+});
+
+// ── two graphics cards: the chips in the build, the same release built again, the checks of the new build, a run on each card ──────────────────
+const CARD_A = { uuid: 'GPU-aaaaaaaa-1111-2222-3333-444444444444', index: 0, name: 'NVIDIA GeForce RTX 5090', label: 'RTX 5090', memoryMb: 32768, freeMb: 30000, chip: 120 };
+const CARD_B = { uuid: 'GPU-bbbbbbbb-1111-2222-3333-444444444444', index: 1, name: 'NVIDIA GeForce RTX 3090', label: 'RTX 3090', memoryMb: 24576, freeMb: 22000, chip: 86 };
+const cardsOf = (...cards) => ({ list: async () => ({ ok: true, cards }) });
+/** The stand-in for lib/gpu-chips: the program holds code for exactly `built` (a list of chips), or null = unreadable. */
+const chipsOfBuild = (built) => ({ chipsOf: async () => built, runsOn: (code, chip) => (code && Number.isFinite(chip) ? code.includes(chip) : null) });
+const readLog = (file) => { try { return fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean); } catch { return []; } };
+/** Makes a model file of `mb` megabytes (a real file: the update measures it) and registers it. */
+function addModel(env, id, mb, extra = {}) {
+  const file = path.join(env.dir, `${id}.gguf`); fs.writeFileSync(file, Buffer.alloc(mb * 1024 * 1024));
+  env.lm.models.upsert({ id, engine: 'llama.cpp', path: file, ctx: 4096, extraArgs: '--no-warmup', ...extra });
+  return file;
+}
+/** Asks for the update with two cards, confirms, and runs the script's own function in this process: { t, spec, logs, run(opts) -> promise }. */
+async function inProcess(env, { over = {}, cards = cardsOf(CARD_A, CARD_B) } = {}) {
+  const t = makeTool(env, { gpuCards: cards, buildChips: async () => [86, 120], ...over });
+  await call(t, {});
+  const spec = specOf(t); const logs = [];
+  return { t, spec, logs, run: (o = {}) => engine.runUpdate(spec, { log: (l) => logs.push(l), gpuCards: cards, ...o }) };
+}
+
+test('the build gets the chips of every card: the build part is asked with them, the card says in one phrase which cards the build is for; one chip says nothing more', async () => {
+  const env = newEnv(); const asked = [];
+  const part = (dest, o) => { asked.push(o); return buildPart('derive')(dest); };
+  const t2 = makeTool(env, { gpuCards: cardsOf(CARD_A, CARD_B), buildChips: async () => [86, 120], buildPart: part });
+  const r2 = await call(t2, {}, { answer: 'Cancel' });
+  assert.ok(asked.length >= 1 && asked.every((o) => JSON.stringify(o) === '{"chips":[86,120]}'), JSON.stringify(asked));
+  assert.equal(row(r2.cards[0], 'Built for'), 'RTX 5090 and RTX 3090 (chips 86 and 120)');
+  assert.match(row(r2.cards[0], 'What happens'), /on every graphics card/);
+  assert.ok(r2.cards[0].change.details.length <= 10);
+  asked.length = 0;
+  const t1 = makeTool(env, { gpuCards: cardsOf(CARD_A), buildChips: async () => [120], buildPart: part });
+  const r1 = await call(t1, {}, { answer: 'Cancel' });
+  assert.ok(asked.every((o) => JSON.stringify(o) === '{"chips":[120]}'));
+  assert.equal(row(r1.cards[0], 'Built for'), undefined, 'one chip: the card is as it was');
+  assert.deepEqual(r1.cards[0].change.details.map((d) => d.label), ['Running build', 'Newest release', 'Builds into', 'Disk space', 'Expected build time', 'What happens']);
+  // the chips cannot be read: an empty list, the card as it was
+  const t0 = makeTool(env, { buildChips: async () => { throw new Error('no'); }, buildPart: part });
+  assert.equal(row((await call(t0, {}, { answer: 'Cancel' })).cards[0], 'Built for'), undefined);
+});
+
+test('the same release, a missing card: offered as a rebuild into llama.cpp-<tag>-r2 (then -r3), with the words; otherwise still "already the newest"', async () => {
+  const env = newEnv({ old: 12000 });
+  const over = { gpuCards: cardsOf(CARD_A, CARD_B), buildChips: async () => [86, 120] };
+  // all cards covered, or the code unreadable: as today
+  for (const built of [[86, 120], [86, 120, 75], null]) {
+    const t = makeTool(env, { ...over, gpuChips: chipsOfBuild(built) });
+    const r = await call(t, {});
+    assert.match(r.out, /^The local engine is already the newest release \(b12000\)\. Nothing to do\.$/, String(built)); assert.equal(r.cards.length, 0);
+  }
+  // no card listed: as today
+  assert.match((await call(makeTool(env, { gpuCards: NO_CARDS, gpuChips: chipsOfBuild([120]) }), {})).out, /already the newest/);
+  // the build holds code for the 5090 only
+  const t = makeTool(env, { ...over, gpuChips: chipsOfBuild([120]) });
+  const r = await call(t, {});
+  assert.equal(r.cards.length, 1);
+  const c = r.cards[0];
+  assert.equal(c.question, 'Build the local engine b12000 again for every graphics card?');
+  const dest = path.join(env.root, 'llama.cpp-b12000-r2');
+  assert.equal(row(c, 'Builds into'), dest);
+  assert.equal(row(c, 'Why again'), 'The installed build is already the newest release, but it was not built for RTX 3090; this builds it again for every graphics card in this computer.');
+  assert.ok(c.change.meaning.startsWith('The installed build is already the newest release, but it was not built for RTX 3090;') && c.change.meaning.length <= 300);
+  assert.equal(row(c, 'Built for'), 'RTX 5090 and RTX 3090 (chips 86 and 120)');
+  assert.match(r.out, /^Started the engine rebuild of b12000 \(job job1\)\. It builds in .*llama\.cpp-b12000-r2,/);
+  const spec = specOf(t);
+  assert.equal(spec.dir, dest); assert.equal(spec.tag, 'b12000'); assert.equal(spec.rebuild, true); assert.equal(spec.inUse, env.oldBin);
+  // the script builds it there (the stand-in nvidia-smi lists no card), the manifest holds the folder as a rebuild of b12000
+  const run = await runScript(specFileOf(t));
+  assert.equal(run.status, 0, run.stdout);
+  assert.match(run.stdout, /No NVIDIA graphics card was listed/);
+  assert.ok(fs.existsSync(path.join(dest, 'build', 'bin', 'llama-server')));
+  assert.equal(fs.existsSync(path.join(env.root, 'llama.cpp-b12000')), false, 'the plain folder is not used');
+  const mf = engine.readManifest(env.data);
+  assert.deepEqual(mf.map((x) => [path.basename(x.dir), x.tag, x.number, x.rev]), [['llama.cpp-b12000-r2', 'b12000', 12000, 2]]);
+  // a build of this hub in -r2 (it is in the manifest, not in use) is replaced, and the card says so: this one is complete but the stand-in
+  // chips say it still lacks the 3090's chip, so it is replaced for that; an unfinished one (no program in it) says "unfinished"
+  fs.unlinkSync(engine.pendingFileOf(env.data, 'job1'));   // the job of the first ask is over
+  const t2 = makeTool(env, { ...over, gpuChips: chipsOfBuild([120]) });
+  const r2 = await call(t2, {}, { answer: 'Cancel' });
+  assert.equal(row(r2.cards[0], 'Builds into'), `${dest} (replaces the earlier build in it, which was not built for every graphics card)`);
+  fs.rmSync(path.join(dest, 'build'), { recursive: true, force: true });
+  const r2b = await call(makeTool(env, { ...over, gpuChips: chipsOfBuild([120]) }), {}, { answer: 'Cancel' });
+  assert.equal(row(r2b.cards[0], 'Builds into'), `${dest} (replaces the unfinished build of an earlier try)`);
+  // the first folder name that is free: -r2 is taken by something that is not ours, so -r3
+  const env3 = newEnv({ old: 12000 });
+  fs.mkdirSync(path.join(env3.root, 'llama.cpp-b12000-r2'), { recursive: true });
+  const t3 = makeTool(env3, { ...over, gpuChips: chipsOfBuild([120]) });
+  const r3 = await call(t3, {}, { answer: 'Cancel' });
+  assert.equal(row(r3.cards[0], 'Builds into'), path.join(env3.root, 'llama.cpp-b12000-r3'));
+});
+
+test('folder names: exactly llama.cpp-bNNNNN and llama.cpp-bNNNNN-rN; every other name is refused by the manifest, the script and the cleanup', async () => {
+  const ok = ['llama.cpp-b1', 'llama.cpp-b12000', 'llama.cpp-b12000-r2', 'llama.cpp-b12000-r9', 'llama.cpp-b12000-r10', 'llama.cpp-b12000-r999'];
+  const bad = ['llama.cpp-b12000-r1', 'llama.cpp-b12000-r0', 'llama.cpp-b12000-r02', 'llama.cpp-b12000-r', 'llama.cpp-b12000-rx', 'llama.cpp-b12000-r2x', 'llama.cpp-b12000-r1000',
+    'llama.cpp-b12000-r2-r3', 'llama.cpp-b12000-', 'llama.cpp-b12000.bak', 'llama.cpp-b12000_r2', 'llama.cpp-b12000-R2', 'llama.cpp-b12000-r-2', 'llama.cpp-b123456789', 'llama.cpp-b', 'llama.cpp-12000', 'llama.cpp', 'xllama.cpp-b12000', 'llama.cpp-b12000\n', ' llama.cpp-b12000', 'llama.cpp-b12000-r2\n'];
+  for (const n of ok) assert.ok(engine.FOLDER_RE.test(n), n);
+  for (const n of bad) { assert.equal(engine.FOLDER_RE.test(n), false, JSON.stringify(n)); assert.equal(engine.folderInfo(n), null, JSON.stringify(n)); }
+  assert.deepEqual(engine.folderInfo('llama.cpp-b12000-r3'), { tag: 'b12000', number: 12000, rev: 3 });
+  assert.deepEqual(engine.folderInfo('llama.cpp-b12000'), { tag: 'b12000', number: 12000, rev: 1 });
+  // the manifest: a file holding good and bad entries gives back only the good ones; addToManifest refuses a bad name
+  const dd = fresh('mf'); const root = path.join(dd, 'local-models');
+  fs.mkdirSync(path.join(dd, 'engine-update'), { recursive: true });
+  fs.writeFileSync(path.join(dd, 'engine-update', 'manifest.json'), JSON.stringify({ version: 1, items: [...ok, ...bad].map((n) => ({ dir: path.join(root, n), at: 1 })).concat([{ dir: 'llama.cpp-b12000-r2' }, { dir: path.join(root, 'sub', 'x', 'llama.cpp-b12000-r1') }]) }));
+  assert.deepEqual(engine.readManifest(dd).map((x) => path.basename(x.dir)), ok);
+  assert.throws(() => engine.addToManifest(dd, path.join(root, 'llama.cpp-b12000-r1')), /llama\.cpp-<tag>/);
+  assert.throws(() => engine.addToManifest(dd, path.join(root, 'llama.cpp-b12000.bak')), /llama\.cpp-<tag>/);
+  engine.addToManifest(dd, path.join(root, 'llama.cpp-b12001-r4'));
+  assert.ok(engine.readManifest(dd).some((x) => path.basename(x.dir) === 'llama.cpp-b12001-r4'));
+  // unfinishedBuild: a bad name is never one, the folder in use never
+  for (const n of ['llama.cpp-b12000-r1', 'llama.cpp-b12000.bak']) { fs.mkdirSync(path.join(root, n), { recursive: true }); assert.equal(engine.unfinishedBuild(dd, path.join(root, n)), false, n); }
+  fs.mkdirSync(path.join(root, 'llama.cpp-b12000-r2'), { recursive: true });
+  assert.equal(engine.unfinishedBuild(dd, path.join(root, 'llama.cpp-b12000-r2')), true);
+  assert.equal(engine.unfinishedBuild(dd, path.join(root, 'llama.cpp-b12000-r2'), { inUse: path.join(root, 'llama.cpp-b12000-r2', 'build', 'bin', 'llama-server') }), false, 'the build in use is never unfinished');
+  // the script: a folder name of another tag, of -r1, of an extra part, outside the local-models folder
+  const env = newEnv({ old: 12000 });
+  const t = makeTool(env, { gpuCards: cardsOf(CARD_A, CARD_B), buildChips: async () => [86, 120], gpuChips: chipsOfBuild([120]) });
+  await call(t, {});
+  const spec = specOf(t);
+  for (const name of ['llama.cpp-b12001-r2', 'llama.cpp-b12000-r1', 'llama.cpp-b12000-r2-x', 'llama.cpp-b12000-r1000', 'llama.cpp-b12000.bak']) {
+    await assert.rejects(engine.runUpdate({ ...spec, dir: path.join(env.root, name) }, { log() {}, gpuCards: NO_CARDS }), /not llama\.cpp-<tag>/, name);
+    assert.equal(fs.existsSync(path.join(env.root, name)), false);
+  }
+  await assert.rejects(engine.runUpdate({ ...spec, dir: path.join(env.root, 'sub', 'llama.cpp-b12000-r2') }, { log() {}, gpuCards: NO_CARDS }), /not llama\.cpp-<tag>/);
+  await assert.rejects(engine.runUpdate({ ...spec, dir: path.join(env.root, 'llama.cpp-b12000-r2'), inUse: path.join(env.root, 'llama.cpp-b12000-r2', 'build', 'bin', 'llama-server') }, { log() {}, gpuCards: NO_CARDS }), /engine in use/);
+});
+
+test('cleanup: a rebuild of the same release is newer than its first build; the one in use and the previous build stay, an older release goes, nothing unlisted is touched', () => {
+  const dd = fresh('cl'); const root = path.join(dd, 'local-models'); fs.mkdirSync(root, { recursive: true });
+  const mk = (n) => { const d = path.join(root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); fs.writeFileSync(path.join(d, 'build', 'bin', 'llama-server'), ''); engine.addToManifest(dd, d); return d; };
+  const old = mk('llama.cpp-b11000'), first = mk('llama.cpp-b12000'), r2 = mk('llama.cpp-b12000-r2'), r3 = mk('llama.cpp-b12000-r3');
+  const stray = path.join(root, 'llama.cpp-b12000-r1'); fs.mkdirSync(stray);   // not a build folder name: not in the manifest, never touched
+  const bin = (d) => path.join(d, 'build', 'bin', 'llama-server');
+  const lm = { files: { dir: root }, state: () => ({ llamaServer: bin(r3) }) };
+  // r3 is new, r2 was running: the first build and the old release go; r2 (previous) and r3 stay
+  const gone = engine.cleanupOld({ dataDir: dd, lm, newDir: r3, previousBin: bin(r2) });
+  assert.deepEqual(gone.sort(), [old, first].sort());
+  assert.ok(fs.existsSync(r2) && fs.existsSync(r3) && fs.existsSync(stray));
+  assert.deepEqual(engine.readManifest(dd).map((x) => path.basename(x.dir)).sort(), ['llama.cpp-b12000-r2', 'llama.cpp-b12000-r3']);
+  // the folder in use is never removed, even when it is not the previous one
+  const dd2 = fresh('cl2'); const root2 = path.join(dd2, 'local-models'); fs.mkdirSync(root2, { recursive: true });
+  const mk2 = (n) => { const d = path.join(root2, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); engine.addToManifest(dd2, d); return d; };
+  const a = mk2('llama.cpp-b12000'), b = mk2('llama.cpp-b12001'), c = mk2('llama.cpp-b12001-r2');
+  const lm2 = { files: { dir: root2 }, state: () => ({ llamaServer: bin(a) }) };
+  assert.deepEqual(engine.cleanupOld({ dataDir: dd2, lm: lm2, newDir: c, previousBin: bin(b) }), [], 'b12000 is in use: kept');
+  assert.ok(fs.existsSync(a));
+  assert.equal(engine.summaryOf(bin(c)), 'build b12001-r2');
+});
+
+// ── a command entry that starts its llama-server from an old build keeps that folder ────────────────────────────────────────────────────────
+/** A cleanup set-up: b11000 and b11500 are old, b12000 was running, b12001 is new; models is what the stand-in state lists (changeable through the returned object). */
+function cleanupSet(models) {
+  const dd = fresh('cu'); const root = path.join(dd, 'local-models'); fs.mkdirSync(root, { recursive: true });
+  const mk = (n) => { const d = path.join(root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); fs.writeFileSync(path.join(d, 'build', 'bin', 'llama-server'), ''); engine.addToManifest(dd, d); return d; };
+  const o = { dd, root, a: mk('llama.cpp-b11000'), b: mk('llama.cpp-b11500'), prev: mk('llama.cpp-b12000'), cur: mk('llama.cpp-b12001'), models, logs: [] };
+  const bin = (d) => path.join(d, 'build', 'bin', 'llama-server');
+  const lm = { files: { dir: root }, state: () => ({ llamaServer: bin(o.cur), models: o.models }) };
+  o.run = () => engine.cleanupOld({ dataDir: dd, lm, newDir: o.cur, previousBin: bin(o.prev), log: (l) => o.logs.push(l) });
+  o.names = () => engine.readManifest(dd).map((x) => path.basename(x.dir)).sort();
+  return o;
+}
+const cmdOf = (dir) => `${path.join(dir, 'build', 'bin', 'llama-server')} --port \${PORT} -m /m/x.gguf`;
+
+test('cleanup: an old build a command entry starts from is kept on disk and in the manifest (a switched-off entry too); another old build goes; once no entry names it, the next cleanup removes it', () => {
+  const o = cleanupSet([]);
+  o.models = [{ id: 'mine', engine: 'command', cmd: cmdOf(o.a), enabled: false }];
+  const gone = o.run();
+  assert.deepEqual(gone, [o.b], 'only the other old build goes');
+  assert.ok(fs.existsSync(o.a) && !fs.existsSync(o.b));
+  assert.deepEqual(o.names(), ['llama.cpp-b11000', 'llama.cpp-b12000', 'llama.cpp-b12001'], 'still in the manifest');
+  assert.ok(o.logs.some((l) => l.includes(o.a) && l.includes('mine')), o.logs.join('\n'));
+  // the entry names something else now: the kept folder goes and leaves the manifest
+  o.models = [{ id: 'mine', engine: 'command', cmd: cmdOf(o.cur) }];
+  assert.deepEqual(o.run(), [o.a]);
+  assert.equal(fs.existsSync(o.a), false);
+  assert.deepEqual(o.names(), ['llama.cpp-b12000', 'llama.cpp-b12001']);
+  // unreadable entries: nothing is deleted
+  const p = cleanupSet([]);
+  const lm2 = { files: { dir: p.root }, state: () => { throw new Error('unreadable'); } };
+  assert.deepEqual(engine.cleanupOld({ dataDir: p.dd, lm: lm2, newDir: p.cur, previousBin: path.join(p.prev, 'build', 'bin', 'llama-server') }), []);
+  assert.ok(fs.existsSync(p.a) && fs.existsSync(p.b));
+});
+
+test('cleanup: llama.cpp-b12000-r2 is another folder than llama.cpp-b12000, both ways; every occurrence in the text counts', () => {
+  const dd = fresh('cr'); const root = path.join(dd, 'local-models'); fs.mkdirSync(root, { recursive: true });
+  const mk = (n) => { const d = path.join(root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); engine.addToManifest(dd, d); return d; };
+  const plain = mk('llama.cpp-b12000'), r2 = mk('llama.cpp-b12000-r2'), cur = mk('llama.cpp-b12002');
+  const run = (models, newDir, prev) => engine.cleanupOld({ dataDir: dd, lm: { files: { dir: root }, state: () => ({ llamaServer: '', models }) }, newDir, previousBin: path.join(prev, 'build', 'bin', 'llama-server') });
+  const cmd = (...ds) => `${ds.map((d) => `${d}/build/bin/llama-server`).join(' ; ')} --port \${PORT}`;
+  // an entry naming the -r2 folder does not keep the plain one (the plain one is older: it goes)
+  assert.equal(engine.entryUsing({ state: () => ({ models: [{ id: 'x', engine: 'command', cmd: cmd(r2) }] }) }, plain), null);
+  assert.equal(engine.entryUsing({ state: () => ({ models: [{ id: 'x', engine: 'command', cmd: cmd(plain) }] }) }, r2), null);
+  // naming the -r2 folder first and the plain one later keeps the plain one
+  assert.equal(engine.entryUsing({ state: () => ({ models: [{ id: 'x', engine: 'command', cmd: cmd(r2, plain) }] }) }, plain), 'x');
+  assert.deepEqual(run([{ id: 'x', engine: 'command', cmd: cmd(r2, plain) }], cur, cur), [], 'both are named: both stay');
+  assert.ok(fs.existsSync(plain) && fs.existsSync(r2));
+  assert.deepEqual(run([{ id: 'x', engine: 'command', cmd: cmd(r2) }], cur, cur), [plain], 'only -r2 is named: the plain build goes');
+});
+
+test('entryUsing: an env line, a quoted path, a path at the end of the text; an entry of another engine does not count; no models list is none', () => {
+  const dir = '/x/llama.cpp-b12987';
+  const of = (...models) => engine.entryUsing({ state: () => ({ models }) }, dir);
+  assert.equal(of({ id: 'e', engine: 'command', cmd: 'serve --port ${PORT}', env: ['A=1', `LD_LIBRARY_PATH=${dir}/build/bin`] }), 'e');
+  assert.equal(of({ id: 'q', engine: 'command', cmd: `cd '${dir}' && ./build/bin/llama-server --port \${PORT}` }), 'q');
+  assert.equal(of({ id: 'z', engine: 'command', cmd: `serve --port \${PORT} --dir ${dir}` }), 'z');
+  assert.equal(of({ id: 'r', engine: 'command', cmd: `${dir}-r2/build/bin/llama-server --port \${PORT}` }), null);
+  assert.equal(of({ id: 'd', engine: 'command', cmd: `${dir}.bak/llama-server --port \${PORT}` }), null);
+  assert.equal(of({ id: 'l', engine: 'llama.cpp', cmd: `${dir}/build/bin/llama-server`, env: [`LD_LIBRARY_PATH=${dir}/build/bin`] }), null, 'only a command entry');
+  assert.equal(of({ id: 'first', engine: 'command', cmd: `${dir}/a ${'${PORT}'}` }, { id: 'second', engine: 'command', cmd: `${dir}/b ${'${PORT}'}` }), 'first');
+  assert.equal(engine.entryUsing({ state: () => ({}) }, dir), null, 'no models list');
+  assert.equal(of(), null);
+});
+
+test('a real registry: a command entry with the folder in its command (and one in an env line) keeps that build through a cleanup; the field names are the real ones', () => {
+  const env = newEnv({ old: 12000, models: [] });
+  const mk = (n) => { const d = path.join(env.root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); fs.writeFileSync(path.join(d, 'build', 'bin', 'llama-server'), ''); engine.addToManifest(env.data, d); return d; };
+  const a = mk('llama.cpp-b11000'), b = mk('llama.cpp-b11500'), prev = mk('llama.cpp-b12000'), cur = mk('llama.cpp-b12001');
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: `${a}/build/bin/llama-server --port \${PORT} -m /models/x.gguf`, enabled: false });
+  assert.equal(engine.entryUsing(env.lm, a), 'cmdmodel');
+  assert.equal(engine.entryUsing(env.lm, b), null);
+  assert.deepEqual(engine.cleanupOld({ dataDir: env.data, lm: env.lm, newDir: cur, previousBin: path.join(prev, 'build', 'bin', 'llama-server') }), [b]);
+  assert.ok(fs.existsSync(a));
+  // the same through an env line of a command entry
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: 'serve --port ${PORT}', env: [`LD_LIBRARY_PATH=${a}/build/bin`] });
+  assert.equal(engine.entryUsing(env.lm, a), 'cmdmodel');
+  assert.deepEqual(engine.cleanupOld({ dataDir: env.data, lm: env.lm, newDir: cur, previousBin: path.join(prev, 'build', 'bin', 'llama-server') }), []);
+  assert.ok(fs.existsSync(a));
+});
+
+test('a build folder a command entry starts from is not replaced: refused by the tool before any card, and by the script with the folder still there', async () => {
+  const env = newEnv();
+  const dest = path.join(env.root, 'llama.cpp-b12000');
+  fs.mkdirSync(dest, { recursive: true }); engine.addToManifest(env.data, dest);   // an unfinished build of an earlier try (no program in it)
+  // no entry names it: the card says it is replaced, and the job starts
+  const t = makeTool(env);
+  const ok = await call(t, {}, { answer: 'Cancel' });
+  assert.equal(row(ok.cards[0], 'Builds into'), `${dest} (replaces the unfinished build of an earlier try)`);
+  // an entry names it: refused before any card and any job
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: `cd '${dest}' && ./build/bin/llama-server --port \${PORT}` });
+  const t2 = makeTool(env);
+  const r = await call(t2, {});
+  assert.equal(r.cards.length, 0); assert.equal(t2.jobs.length, 0);
+  assert.match(r.out, new RegExp(`the folder ${dest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} would be built again, but the local model cmdmodel uses it\\. Change that model's command first, then ask again\\.`));
+  // the script: a spec that asks for the replace (made before the entry was written) is stopped, the folder stays
+  env.lm.models.remove('cmdmodel');
+  const t3 = makeTool(env);
+  await call(t3, {});
+  const specFile = specFileOf(t3);
+  env.lm.models.upsert({ id: 'cmdmodel', engine: 'command', cmd: `${dest}/build/bin/llama-server --port \${PORT}` });
+  const run = await runScript(specFile);
+  assert.equal(run.status, 1, run.stdout);
+  assert.match(run.stdout, /is used by the local model cmdmodel: it is not removed\. Change that model's command first\./);
+  assert.ok(fs.existsSync(dest), 'the folder is still there');
+});
+
+test('the new build must hold code for every listed card: a build without the second chip throws, names the card, runs no test and switches nothing', async () => {
+  const env = newEnv({ models: [] });
+  addModel(env, 'good', 5);
+  const smoked = [];
+  const p = await inProcess(env);
+  await assert.rejects(p.run({ gpuChips: chipsOfBuild([120]), smoke: async (o) => { smoked.push(o); } }), (e) => { assert.equal(e.message, 'the new engine was not built for RTX 3090. Nothing was switched'); return true; });
+  assert.equal(smoked.length, 0, 'no model was run');
+  assert.equal(engine.readReady(env.data), null); assert.equal(env.lm.state().llamaServer, env.oldBin); assert.equal(engineEntries(env).length, 0);
+  // the script prints it and exits non-zero (the job fails: no ready record, no switch)
+  assert.ok(!p.logs.some((l) => /Done: the engine/.test(l)));
+  // both chips present: it goes on; a chip that cannot be read, or no code found: logged, not refused
+  const env2 = newEnv({ models: [] }); addModel(env2, 'good', 5);
+  const ok = await inProcess(env2, {}); const smoked2 = [];
+  await ok.run({ gpuChips: chipsOfBuild([86, 120]), smoke: async (o) => { smoked2.push(o.m.id + (o.card ? `@${o.card.label}` : '')); } });
+  assert.ok(ok.logs.some((l) => /holds code for RTX 3090/.test(l)));
+  assert.deepEqual(smoked2, ['good', 'good@RTX 5090', 'good@RTX 3090']);
+  const unread = await inProcess(newEnv({ models: [] }), {}); const smoked3 = [];
+  await unread.run({ gpuChips: chipsOfBuild(null), smoke: async (o) => { smoked3.push(o); } });
+  assert.ok(unread.logs.some((l) => /code of the new engine could not be read for RTX 5090/.test(l)) && unread.logs.some((l) => /could not be read for RTX 3090/.test(l)));
+  // no card, a failed listing: said in the log, the update goes on as today
+  const none = await inProcess(newEnv({ models: [] }), { cards: NO_CARDS });
+  await none.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]), smoke: async () => {} });
+  assert.ok(none.logs.some((l) => /No NVIDIA graphics card was listed/.test(l)));
+  const failed = await inProcess(newEnv({ models: [] }), { cards: NO_CARDS });
+  await failed.run({ gpuCards: { list: async () => ({ ok: false, cards: [] }) }, gpuChips: chipsOfBuild([]), smoke: async () => {} });
+  assert.ok(failed.logs.some((l) => /could not be listed/.test(l)) && failed.logs.some((l) => /No NVIDIA graphics card was listed/.test(l)));
+});
+
+test('a run on each card: the smallest enabled model file, its path only, -ngl 99 -c 512, CUDA_VISIBLE_DEVICES=<uuid> and the device order, one request of one token; a card without room is skipped with its words', async () => {
+  const env = newEnv({ models: [] });
+  addModel(env, 'big', 40);
+  addModel(env, 'small', 10, { mmproj: '/x/mmproj.gguf', draft: '/x/draft.gguf', env: ['FOO=bar', 'CUDA_VISIBLE_DEVICES=7', 'CUDA_DEVICE_ORDER=FASTEST_FIRST'] });
+  env.lm.models.upsert({ id: 'tiny-off', engine: 'llama.cpp', path: path.join(env.dir, 'big.gguf'), enabled: false });
+  const need = Math.ceil(10 * 1.2 + 1536);   // 1548 MB
+  const roomy = { ...CARD_A, freeMb: need + 5 }, tight = { ...CARD_B, freeMb: need - 1 };
+  const p = await inProcess(env, { cards: cardsOf(roomy, tight) });
+  await p.run({ gpuChips: chipsOfBuild([86, 120]) });
+  const dir = path.join(env.root, 'llama.cpp-b12000', 'build', 'bin');
+  const args = readLog(path.join(dir, 'args.log'));
+  assert.equal(args.length, 3, 'two models without a card, then one run on the card with room');
+  assert.match(args[2], new RegExp(`^-m ${path.join(env.dir, 'small.gguf').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -ngl 99 --jinja -fa on -c 512 -ngl 99 -c 512 --port \\d+ --host 127\\.0\\.0\\.1$`), args[2]);
+  assert.doesNotMatch(args[2], /mmproj|-md|no-warmup/, 'no projector, draft or extra arguments');
+  const envLines = readLog(path.join(dir, 'env.log'));
+  assert.equal(envLines.length, 3, 'every run is logged: the two runs without a card (an empty CUDA_VISIBLE_DEVICES) and the run on the card');
+  assert.match(envLines[0], /^CVD= \| CDO=undefined \| FOO=undefined \|/, 'the first no-card run sees no card');
+  assert.match(envLines[1], /^CVD= \| CDO=FASTEST_FIRST \| FOO=bar \|/, 'the entry\'s CUDA_VISIBLE_DEVICES=7 does not reach a run without a card; its other env lines are kept');
+  const runLine = envLines[2];
+  assert.match(runLine, new RegExp(`^CVD=${roomy.uuid} \\| CDO=PCI_BUS_ID \\| FOO=bar \\|`), 'the entry\'s other env lines are kept, its CUDA_VISIBLE_DEVICES one is not');
+  assert.equal(envLines.filter((l) => l.includes(roomy.uuid)).length, 1);
+  assert.equal(readLog(path.join(dir, 'req.log')).length, 1);
+  assert.deepEqual(JSON.parse(readLog(path.join(dir, 'req.log'))[0]).n_predict, 1);
+  assert.ok(p.logs.includes(`no room on RTX 3090 for a test run; its chip is in the build`));
+  assert.ok(!p.logs.some((l) => /no room on RTX 5090/.test(l)));
+  // exactly at the line: room (freeMb = 1.2 x file + 1536 MB); a card that does not report its free memory has no room either
+  const eenv = newEnv({ models: [] }); addModel(eenv, 'one', 10);
+  const edge = await inProcess(eenv, { cards: cardsOf({ ...CARD_A, freeMb: need }, { ...CARD_B, freeMb: null }) });
+  await edge.run({ gpuChips: chipsOfBuild([86, 120]) });
+  assert.ok(edge.logs.some((l) => /^Card test: one on RTX 5090/.test(l)));
+  assert.ok(edge.logs.includes('no room on RTX 3090 for a test run; its chip is in the build'));
+});
+
+test('a run on a card that crashes, loads but cannot compute, or never answers its request: the update throws naming the card and the model, and nothing is switched', async () => {
+  for (const [name, expect] of [['crashcard', /the test run on RTX 5090 failed with the model crashcard: the new llama-server stopped \(exit code 139\)\..*no kernel image/s], ['nokernel', /the test run on RTX 5090 failed with the model nokernel: the request of one token was answered HTTP 500\./], ['slowcard', /the test run on RTX 5090 failed with the model slowcard: the request of one token got no answer/]]) {
+    const env = newEnv({ models: [] }); addModel(env, name, 5);
+    const p = await inProcess(env, { cards: cardsOf(CARD_A) });
+    p.spec.requestMs = 700;
+    await assert.rejects(p.run({ gpuChips: chipsOfBuild([120]) }), (e) => { assert.match(e.message, expect); assert.match(e.message, /Nothing was switched$/); return true; }, name);
+    assert.equal(engine.readReady(env.data), null); assert.equal(env.lm.state().llamaServer, env.oldBin);
+    assert.ok(p.logs.some((l) => /Smoke test 1 of 1/.test(l)), 'the test without a card passed first');
+  }
+});
+
+test('a run without a card gets an empty CUDA_VISIBLE_DEVICES, whatever the entry\'s env says; its other env lines are kept', async () => {
+  const env = newEnv({ models: [] });
+  addModel(env, 'withline', 5, { env: ['FOO=bar', 'CUDA_VISIBLE_DEVICES=7'] });
+  addModel(env, 'noline', 5);
+  const p = await inProcess(env, { cards: NO_CARDS });
+  await p.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]) });
+  const lines = readLog(path.join(env.root, 'llama.cpp-b12000', 'build', 'bin', 'env.log'));
+  assert.equal(lines.length, 2, lines.join('\n'));
+  assert.match(lines[0], /^CVD= \| CDO=undefined \| FOO=bar \|/, 'the entry\'s own CUDA_VISIBLE_DEVICES=7 is overridden, FOO stays');
+  assert.match(lines[1], /^CVD= \| CDO=undefined \| FOO=undefined \|/, 'an entry without such a line gets the empty value too');
+});
+
+test('a failed smoke test: a long crash trace keeps the early error line and the last lines, bounded, no line twice; without an early error the text is as before', async () => {
+  const env = newEnv({ models: [] }); addModel(env, 'longtrace', 5);
+  const p = await inProcess(env, { cards: NO_CARDS });
+  await assert.rejects(p.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]) }), (e) => {
+    assert.match(e.message, /^the smoke test failed for the model longtrace: the new llama-server stopped \(exit code 134\)\./);
+    assert.match(e.message, /\nFirst error lines of its output:\nggml_backend_cuda_buffer_type_alloc_buffer: failed to allocate: out of memory\nLast lines of its output:\n/);
+    assert.match(e.message, /frame_80\+0x10\) \[0x7f00\]\nNothing was switched$/, 'the last lines are there');
+    const ls = e.message.split('\n');
+    assert.ok(ls.length <= 30, `bounded: ${ls.length} lines`);
+    assert.equal(new Set(ls).size, ls.length, 'no line twice');
+    assert.equal(e.message.split('out of memory').length - 1, 1, 'the error line is shown once');
+    return true;
+  });
+  // no early error: exactly today's text
+  const env2 = newEnv({ models: [] }); addModel(env2, 'stuck', 5);
+  const p2 = await inProcess(env2, { cards: NO_CARDS }); p2.spec.healthMs = 400; p2.spec.pollMs = 50;
+  await assert.rejects(p2.run({ gpuCards: NO_CARDS, gpuChips: chipsOfBuild([]) }), (e) => {
+    assert.doesNotMatch(e.message, /First error lines/);
+    assert.match(e.message, /^the smoke test failed for the model stuck: \/health did not answer ok within \d+ seconds\.\nLast lines of its output:\nfake llama-server loading .*stuck\.gguf\nNothing was switched$/);
+    return true;
+  });
+  // a crash on a card: its one error line is among the last lines, so it is not shown twice
+  const env3 = newEnv({ models: [] }); addModel(env3, 'crashcard', 5);
+  const p3 = await inProcess(env3, { cards: cardsOf(CARD_A) });
+  await assert.rejects(p3.run({ gpuChips: chipsOfBuild([120]) }), (e) => { assert.doesNotMatch(e.message, /First error lines/); assert.equal(e.message.split('no kernel image').length - 1, 1); return true; });
+});
+
+test('the script as a process: no card (the stand-in nvidia-smi fails) is said in the log and the update goes on as before', async () => {
+  const env = newEnv({ models: ['good'] });
+  const t = makeTool(env); await call(t, {});
+  const r = await runScript(specFileOf(t));
+  assert.equal(r.status, 0, r.stdout);
+  assert.match(r.stdout, /No NVIDIA graphics card was listed: no card is checked or tested/);
+  assert.match(r.stdout, /Done: the engine b12000 is built and tested/);
+});
+
+// ── a build whose test failed stays complete in its folder: the next engine_update tests it again instead of switching to it untested ────────────
+const manifestFileOf = (env) => path.join(engine.stateDirOf(env.data), 'manifest.json');
+/** Rewrites the manifest by hand (fn gets each item): the manifest of an older hub has no `tested`. */
+function editManifest(env, fn) { const m = JSON.parse(fs.readFileSync(manifestFileOf(env), 'utf8')); m.items.forEach(fn); fs.writeFileSync(manifestFileOf(env), JSON.stringify(m)); }
+const FINE_MODEL = { id: 'stuck', engine: 'llama.cpp', path: '/models/fine.gguf', ctx: 4096, extraArgs: '--no-warmup' };   // the "stuck" model, now one that answers
+const failedOf = (env, id = 'job1') => engine.jobFinished(jobRec(id, { status: 'failed', exitCode: 1 }), { dataDir: env.data, lm: env.lm, journal: env.journal });
+const undo = (env) => { const r = env.journal.restoreFor(engineEntries(env)[0].id, { user: 'owner-1', isAdmin: true, isAdminSession: true }); env.lm = lmMod.createLocalModels({ dataDir: env.data }); return r; };
+
+test('a failed test leaves the complete build: the next ask is a retest card (no disk space), the script only tests it (no fetch, no build, same file), a pass marks it tested and the switch follows', async () => {
+  const env = newEnv({ models: ['good', 'stuck'] });
+  const dest = path.join(env.root, 'llama.cpp-b12000'); const bin = newBinOf(env);
+  const t = makeTool(env, { healthMs: 1200 });
+  await call(t, {});
+  const r1 = await runScript(specFileOf(t));
+  assert.notEqual(r1.status, 0); assert.match(r1.stdout, /the smoke test failed for the model stuck/); assert.doesNotMatch(r1.stdout, /To build it again/, 'a first build says nothing about building again');
+  failedOf(env);
+  assert.ok(fs.existsSync(bin), 'the failed test leaves the complete build');
+  assert.equal(engine.readManifest(env.data)[0].tested, undefined);
+  const before = fs.statSync(bin);
+  // the second ask: the retest card
+  const t2 = makeTool(env, { healthMs: 1200 });
+  const r2 = await call(t2, {});
+  const c = r2.cards[0];
+  assert.equal(c.question, 'Test the local engine b12000 again and update to it?');
+  assert.deepEqual(c.change.details.map((d) => d.label), ['Running build', 'Newest release', 'Already built in', 'Expected test time', 'What happens']);
+  assert.equal(row(c, 'Already built in'), dest); assert.equal(row(c, 'Expected test time'), 'a few minutes');
+  const what = 'This engine was built earlier but has not passed its tests. It is not built again, only tested, with every enabled llama.cpp model. It is switched on only if it passes; Undo switches back.';
+  assert.equal(row(c, 'What happens'), what); assert.doesNotMatch(row(c, 'What happens'), /already built and tested/);
+  assert.equal(c.change.meaning, `${what} Nothing changes until you confirm.`); assert.ok(c.change.meaning.length <= 300);
+  assert.equal(t2.jobs.length, 1); assert.equal(t2.jobs[0].name, 'test local engine b12000');
+  const spec = specOf(t2); assert.equal(spec.retest, true); assert.equal(spec.replace, undefined); assert.equal(spec.dir, dest); assert.equal(spec.expectMs, 5 * 60000);
+  assert.match(r2.out, /^Started testing the engine b12000 \(job job1\)\. It is not built again: it is tested in .*llama\.cpp-b12000, a few minutes, and runs in the background/);
+  assert.match(r2.out, /switched on only if it passes, and when no local model is busy/);
+  assert.equal(env.lm.state().llamaServer, env.oldBin, 'the running engine is not touched');
+  assert.equal(engine.expectedTime([{ name: 'test local engine b12000', status: 'finished', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-01T00:03:00Z' }], false).text, 'about 10 to 20 minutes', 'a retest is not a build time');
+  // the model still fails: non-zero, the way to build it again, nothing switched, not marked
+  const r3 = await runScript(specFileOf(t2));
+  assert.notEqual(r3.status, 0);
+  assert.match(r3.stdout, /Testing the build of b12000 that is already in .*llama\.cpp-b12000 again \(it is not built again\)/);
+  assert.match(r3.stdout, /the smoke test failed for the model stuck/);
+  assert.equal(r3.stdout.split(`To build it again instead, remove the folder ${dest} first.`).length - 1, 1);
+  assert.match(r3.stdout, /Nothing was switched\nTo build it again instead/);
+  assert.doesNotMatch(r3.stdout, /Fetching|Updating the local engine|Building b12000|^built$/m);
+  failedOf(env);
+  assert.equal(env.lm.state().llamaServer, env.oldBin); assert.equal(engineEntries(env).length, 0); assert.equal(engine.readManifest(env.data)[0].tested, undefined); assert.equal(engine.readReady(env.data), null);
+  // the cause is gone: a third ask, the script passes without building, the item is tested and the end hook switches
+  env.lm.models.upsert(FINE_MODEL);
+  const t3 = makeTool(env);
+  const r4 = await call(t3, {});
+  assert.equal(r4.cards[0].question, 'Test the local engine b12000 again and update to it?');
+  const r5 = await runScript(specFileOf(t3));
+  assert.equal(r5.status, 0, r5.stdout);
+  assert.doesNotMatch(r5.stdout, /Fetching|Updating the local engine|Building b12000|^built$/m);
+  assert.match(r5.stdout, /Done: the engine b12000 is built and tested in /);
+  assert.ok(engine.readManifest(env.data)[0].tested > 0);
+  const after = fs.statSync(bin);
+  assert.equal(after.ino, before.ino); assert.equal(after.mtimeMs, before.mtimeMs, 'the file was not built again');
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, checkMs: 5, maxMs: 1000 });
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  assert.equal(env.lm.state().llamaServer, bin);
+});
+
+test('a retest of a folder that is not an unfinished build of this hub is refused by the script (no removal, no build); a retest is only for a build that prints its commit', async () => {
+  const env = newEnv({ models: [] });
+  const t = makeTool(env); await call(t, {});
+  const spec = specOf(t); const dest = spec.dir;
+  const retestSpec = (over = {}) => engine.writeSpec(env.data, { ...spec, retest: true, ...over });
+  // the folder is not there
+  let r = await runScript(retestSpec());
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /is not there as an unfinished build of this hub: it is not tested again/); assert.doesNotMatch(r.stdout, /To build it again/);
+  assert.equal(fs.existsSync(dest), false, 'nothing was fetched');
+  // a folder that is not in the manifest
+  makeFake(path.join(dest, 'build', 'bin', 'llama-server'), 12000);
+  r = await runScript(retestSpec());
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /is not there as an unfinished build of this hub/); assert.ok(fs.existsSync(dest));
+  // listed, complete, but its build prints no commit: refused, with the way to build it again
+  engine.addToManifest(env.data, dest);
+  fs.writeFileSync(path.join(dest, 'build', 'bin', 'llama-server'), '#!/bin/sh\necho "version: 12000" >&2\n', { mode: 0o755 });
+  r = await runScript(retestSpec());
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /without a commit to compare with/); assert.match(r.stdout, /To build it again instead, remove the folder .*first\.$/m);
+  // the same build as a plain (not retest) run is a build in a folder that is already there: refused as before
+  r = await runScript(engine.writeSpec(env.data, spec));
+  assert.notEqual(r.status, 0); assert.match(r.stdout, /is already there \(a link, a file or a folder\): it is not touched\. Remove it first\.$/m);
+});
+
+test('a build that passed, Undo, ask again: switch-only as before, and its manifest item is tested; the same for a rebuild folder -r2', async () => {
+  const env = newEnv({ old: 12000 });
+  const chips = { chipsOf: async (b) => (String(b).includes('-r2') ? [86, 120] : [120]), runsOn: chipsOfBuild([]).runsOn };
+  const over = { gpuCards: cardsOf(CARD_A, CARD_B), buildChips: async () => [86, 120], gpuChips: chips };
+  const t = makeTool(env, over); await call(t, {});
+  assert.equal(specOf(t).rebuild, true);
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  assert.ok(engine.readManifest(env.data)[0].tested > 0);
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, checkMs: 5, maxMs: 1000 });
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  const r2bin = path.join(env.root, 'llama.cpp-b12000-r2', 'build', 'bin', 'llama-server');
+  assert.equal(env.lm.state().llamaServer, r2bin);
+  assert.equal(undo(env).ok, true); assert.equal(env.lm.state().llamaServer, env.oldBin);
+  const t2 = makeTool(env, over);
+  const r = await call(t2, {});
+  assert.deepEqual(r.cards[0].change.details.map((d) => d.label), ['Running build', 'Newest release', 'Why again', 'Built in', 'What happens']);
+  assert.match(row(r.cards[0], 'What happens'), /already built and tested/);
+  assert.equal(t2.jobs.length, 0, 'no rebuild'); assert.match(r.out, /^Switching to b12000/);
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  assert.equal(env.lm.state().llamaServer, r2bin);
+});
+
+test('a manifest from before the field (no `tested`): a real switch and Undo still give switch-only; a failed build never switched, or a switch older than the build, gives the retest', async () => {
+  // a real switch, then Undo, then the field is removed by hand: the journal shows the build was switched to once
+  const env = newEnv(); const t = makeTool(env); await call(t, {});
+  assert.equal((await runScript(specFileOf(t))).status, 0);
+  engine.jobFinished(jobRec('job1'), { dataDir: env.data, lm: env.lm, journal: env.journal, count: () => 0, checkMs: 5, maxMs: 1000 });
+  assert.equal((await engine.whenSettled(env.data)).switched, true);
+  assert.equal(undo(env).ok, true);
+  editManifest(env, (x) => { delete x.tested; });
+  assert.equal(engine.readManifest(env.data)[0].tested, undefined);
+  const t2 = makeTool(env);
+  const r = await call(t2, {});
+  assert.match(row(r.cards[0], 'What happens'), /already built and tested/); assert.equal(t2.jobs.length, 0); assert.match(r.out, /^Switching to b12000/);
+  await engine.whenSettled(env.data);
+  // the same history, but the folder was built again after that switch (its `at` is later than the entries): the journal does not rescue it
+  const env2 = newEnv(); const u = makeTool(env2); await call(u, {});
+  assert.equal((await runScript(specFileOf(u))).status, 0);
+  engine.jobFinished(jobRec('job1'), { dataDir: env2.data, lm: env2.lm, journal: env2.journal, count: () => 0, checkMs: 5, maxMs: 1000 });
+  assert.equal((await engine.whenSettled(env2.data)).switched, true);
+  assert.equal(undo(env2).ok, true);
+  editManifest(env2, (x) => { delete x.tested; x.at = Date.now() + 60000; });
+  const u2 = makeTool(env2);
+  const r2 = await call(u2, {});
+  assert.equal(r2.cards[0].question, 'Test the local engine b12000 again and update to it?');
+  assert.equal(u2.jobs.length, 1); assert.equal(specOf(u2).retest, true);
+  // the rule itself, with stand-in manifests and journals
+  const dd = fresh('bt'); const dir = path.join(dd, 'local-models', 'llama.cpp-b12000'); const bin = path.join(dir, 'build', 'bin', 'llama-server');
+  fs.mkdirSync(path.dirname(bin), { recursive: true });
+  const put = (item) => { fs.mkdirSync(engine.stateDirOf(dd), { recursive: true }); fs.writeFileSync(path.join(engine.stateDirOf(dd), 'manifest.json'), JSON.stringify({ version: 1, items: item ? [{ dir, ...item }] : [] })); };
+  const asked = [];
+  const jr = (...es) => ({ list: (o) => { asked.push(o); return es; } });
+  const bt = (journal, inUse = '') => engine.buildTested({ dataDir: dd, dir, bin, inUse, journal });
+  put({ at: 1000 });
+  assert.equal(bt(jr()), false, 'never switched: not tested');
+  assert.deepEqual(asked[0], { store: 'localengine', key: 'localengine.llamaServer', limit: 500 });
+  assert.equal(bt(jr({ at: 1500, before: '/x', after: bin })), true, 'switched to it');
+  assert.equal(bt(jr({ at: 1500, before: bin, after: '/x' })), true, 'switched away from it');
+  assert.equal(bt(jr({ at: 1000, after: bin })), true, 'at the very start counts');
+  assert.equal(bt(jr({ at: 999, after: bin }, { at: 500, before: bin })), false, 'older than the build: does not count');
+  assert.equal(bt(jr({ at: 1500, before: '/x', after: '/y' })), false, 'another build');
+  assert.equal(bt({ list: () => { throw new Error('no journal'); } }), false, 'a journal that cannot be read');
+  assert.equal(bt({ list: () => { throw new Error('no journal'); } }, bin), true, 'the engine in use needs no journal');
+  assert.equal(bt(jr(), path.join(dir, 'build', 'bin', 'llama-server')), true, 'the engine in use counts');
+  put({ at: 0 }); assert.equal(bt(jr({ at: 1, after: bin })), true, 'no `at`: every entry counts');
+  put({ at: 1000, tested: 5 }); assert.equal(bt({ list: () => { throw new Error('unused'); } }), true, 'tested: no journal needed');
+  put(null); assert.equal(bt(jr({ at: 1500, after: bin })), false, 'not listed');
+});
+
+test('a complete build that never passed and lacks a card\'s chip is replaced (the card says why, with the disk rows); a listed card with an unreadable build is not "lacking"', async () => {
+  const env = newEnv({ models: ['good', 'stuck'] });
+  const dest = path.join(env.root, 'llama.cpp-b12000');
+  const t = makeTool(env, { healthMs: 1200 }); await call(t, {});
+  assert.notEqual((await runScript(specFileOf(t))).status, 0); failedOf(env);
+  const over = { gpuCards: cardsOf(CARD_A, CARD_B), buildChips: async () => [86, 120] };
+  const t2 = makeTool(env, { ...over, gpuChips: chipsOfBuild([120]) });
+  const r = await call(t2, {});
+  const c = r.cards[0];
+  assert.equal(c.question, 'Update the local engine to b12000?');
+  assert.equal(row(c, 'Builds into'), `${dest} (replaces the earlier build in it, which was not built for every graphics card)`);
+  assert.ok(row(c, 'Disk space') && row(c, 'Expected build time'));
+  assert.equal(t2.jobs.length, 1); assert.equal(t2.jobs[0].name, 'update local engine b12000');
+  assert.equal(specOf(t2).replace, true); assert.equal(specOf(t2).retest, undefined);
+  // the code of the build cannot be read: not lacking, so it is tested again
+  failedOf(env);
+  const t3 = makeTool(env, { ...over, gpuChips: chipsOfBuild(null) });
+  assert.equal((await call(t3, {}, { answer: 'Cancel' })).cards[0].question, 'Test the local engine b12000 again and update to it?');
+  assert.match(row((await call(makeTool(env, { ...over, gpuChips: chipsOfBuild([86, 120]) }), {}, { answer: 'Cancel' })).cards[0], 'What happens'), /on every graphics card\. It is switched on only if it passes/);
+});
+
+test('the manifest: `tested` is carried only when it is a positive number, cleanupOld keeps it on the items it keeps, a new build in a folder drops it, markTested of an unlisted folder does nothing', () => {
+  const dd = fresh('mt'); const root = path.join(dd, 'local-models'); fs.mkdirSync(root, { recursive: true });
+  const mk = (n) => { const d = path.join(root, n); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true }); engine.addToManifest(dd, d); return d; };
+  const a = mk('llama.cpp-b11000'), b = mk('llama.cpp-b12000'), c = mk('llama.cpp-b13000');
+  assert.deepEqual(engine.readManifest(dd).map((x) => x.tested), [undefined, undefined, undefined]);
+  assert.ok(!('tested' in engine.readManifest(dd)[0]), 'an item without it looks as before');
+  assert.equal(engine.markTested(dd, path.join(root, 'llama.cpp-b9999')), false);
+  assert.equal(engine.markTested(dd, b), true); assert.equal(engine.markTested(dd, c), true);
+  const t0 = Date.now();
+  assert.ok(engine.readManifest(dd).find((x) => x.dir === b).tested >= t0 - 1000);
+  const bin = (d) => path.join(d, 'build', 'bin', 'llama-server');
+  const lm = { files: { dir: root }, state: () => ({ llamaServer: bin(c) }) };
+  assert.deepEqual(engine.cleanupOld({ dataDir: dd, lm, newDir: c, previousBin: bin(b) }), [a]);
+  const kept = engine.readManifest(dd);
+  assert.deepEqual(kept.map((x) => path.basename(x.dir)), ['llama.cpp-b12000', 'llama.cpp-b13000']);
+  assert.ok(kept.every((x) => x.tested > 0), 'cleanupOld wrote the manifest again and kept `tested`');
+  // a new build starts in the folder: a fresh item
+  engine.addToManifest(dd, b);
+  assert.equal(engine.readManifest(dd).find((x) => x.dir === b).tested, undefined);
+  assert.ok(engine.readManifest(dd).find((x) => x.dir === c).tested > 0);
+  // a value that is no positive number is not carried
+  const f = path.join(engine.stateDirOf(dd), 'manifest.json'); const m = JSON.parse(fs.readFileSync(f, 'utf8'));
+  m.items[0].tested = -5; m.items[1].tested = 'yes'; fs.writeFileSync(f, JSON.stringify(m));
+  assert.deepEqual(engine.readManifest(dd).map((x) => x.tested), [undefined, undefined]);
+});
+
+test('the folder disappears while the retest card is open: refused, no job, nothing pending', async () => {
+  const env = newEnv({ models: ['good', 'stuck'] });
+  const dest = path.join(env.root, 'llama.cpp-b12000');
+  const t = makeTool(env, { healthMs: 1200 }); await call(t, {});
+  assert.notEqual((await runScript(specFileOf(t))).status, 0); failedOf(env);
+  const t2 = makeTool(env, { healthMs: 1200 });
+  const r = await call(t2, {}, { answer: (c) => { assert.match(c.question, /^Test the local engine/); fs.rmSync(dest, { recursive: true, force: true }); return 'Confirm'; } });
+  assert.match(r.out, /the built engine is no longer there\. Ask again\./);
+  assert.equal(t2.jobs.length, 0); assert.equal(env.lm.state().llamaServer, env.oldBin);
+  assert.equal(engine.pendingUpdate(env.data), null);
 });

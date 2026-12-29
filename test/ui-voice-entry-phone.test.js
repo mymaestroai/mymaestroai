@@ -1,7 +1,7 @@
 'use strict';
-// Phone: the microphone appears only when voice is ready (on and everything downloaded). Not ready (getting ready, failed, off,
-// unsupported) = no microphone and no hint, exactly as before voice was on by default. The page learns readiness without a reload
-// (a 20 s status read while voice is on and not ready). The Voice sheet tells the truth meanwhile. The one-time hint shows once.
+// Phone: the microphone is the normal one only when voice is ready (on and everything downloaded); while it gets ready or the setup failed it stays,
+// dimmed (voice-first-use.test.js); off or unsupported = no microphone. Never a hint before ready. The page learns readiness without a reload
+// (a status read while voice is on and not ready: 20 s, 3 s while installing). The Voice sheet tells the truth meanwhile. The one-time hint shows once.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -19,7 +19,7 @@ const fnSrc = (src, name) => {
 };
 
 // ── a small page: the poll, the hint, the status refresh (the real source, a fake DOM) ──
-const pollAndHint = between(mob, '// ── The microphone appears only when voice is ready', '// ── end one-time voice hint ──');
+const pollAndHint = between(mob, '// ── The microphone is the normal one only when voice is ready', '// ── end one-time voice hint ──');
 function page({ me = { user: { id: 'u1' }, isAdmin: true }, simple = false } = {}) {
   const store = new Map();
   const timers = []; let tid = 0; const cleared = [];
@@ -39,7 +39,7 @@ function page({ me = { user: { id: 'u1' }, isAdmin: true }, simple = false } = {
     document: { hidden: false, createElement: mkEl, querySelector: (sel) => (ctx.openSheet && String(sel).includes(ctx.openSheet) ? { id: 'sheet' } : null) }, window: { addEventListener() {} },
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     $: (id) => (id === 'mic-btn' ? mic : id === 'simple-call-btn' ? call : id === 'composer' ? composer : null),
-    simpleOn: () => simple,
+    simpleOn: () => simple, voiceGettingReadyLabel: require('../lib/ui-voice').voiceGettingReadyLabel,
     api: async () => { calls.status++; return { ok: true, json: async () => ctx.nextStatus }; },
     voiceLocalProbe() {}, voiceSpeakPaint() {}, paintVoiceSheet() {}, voiceCallHangUp() {}, voiceMicCancel() {}, toast() {}, voiceStripPaint() {},
     voiceMicPaint() { ctx.voiceHintSync(); },   // the real one is covered below; here it only has to tell the hint something changed
@@ -47,7 +47,7 @@ function page({ me = { user: { id: 'u1' }, isAdmin: true }, simple = false } = {
   vm.createContext(ctx);
   vm.runInContext('var voiceStatus = null, screen = "chat", current = "maestro", voiceCall = null, voiceRec = { state: "idle" }, questionBoxes = new Map(), hubMe = null;', ctx);
   ctx.hubMe = me;
-  vm.runInContext(fnSrc(mob, 'voiceOn') + '\n' + pollAndHint + '\n' + fnSrc(mob, 'voiceStatusRefresh'), ctx);
+  vm.runInContext(fnSrc(mob, 'voiceOn') + '\n' + fnSrc(mob, 'voiceUnused') + '\n' + fnSrc(mob, 'voiceGettingKind') + '\n' + fnSrc(mob, 'voiceMicShown') + '\n' + fnSrc(mob, 'voiceGettingLook') + '\n' + pollAndHint + '\n' + fnSrc(mob, 'voiceStatusRefresh'), ctx);
   const set = async (st) => { ctx.nextStatus = st; await ctx.voiceStatusRefresh(); };
   return { ctx, mic, call, timers, cleared, store, composer, appended, calls, set, live: (ms) => timers.filter((t) => t.live && (ms === undefined || t.ms === ms)), fire: (t) => { t.live = false; t.fn(); } };
 }
@@ -56,23 +56,24 @@ const GETTING = { enabled: true, ready: false, installing: true, progress: 0.42,
 const FAILED = { enabled: true, ready: false, failed: true, failReason: 'network', platformSupported: true };
 const OFF = { enabled: false, ready: false, platformSupported: true };
 const UNSUPPORTED = { enabled: true, ready: false, platformSupported: false };
+const WAITING = { enabled: true, ready: false, wanted: true, platformSupported: true };
 
-test('the microphone is shown only when voice is ready: getting ready, failed, off and unsupported keep it hidden', async () => {
-  for (const [name, st] of [['getting ready', GETTING], ['on, not started', { enabled: true, ready: false, platformSupported: true }], ['failed', FAILED], ['off', OFF], ['unsupported', UNSUPPORTED]]) {
+test('the microphone is shown when voice is ready, getting ready or failed (changed on purpose: it used to be hidden then; now dimmed); off and unsupported keep it hidden', async () => {
+  for (const [name, st, hidden] of [['getting ready', GETTING, false], ['on, not started', { enabled: true, ready: false, platformSupported: true }, false], ['failed', FAILED, false], ['off', OFF, true], ['unsupported', UNSUPPORTED, true]]) {
     const p = page(); await p.set(st);
-    assert.strictEqual(p.mic.hidden, true, name + ': hidden');
+    assert.strictEqual(p.mic.hidden, hidden, name + (hidden ? ': hidden' : ': shown (dimmed)'));
   }
   const p = page(); await p.set(READY);
   assert.strictEqual(p.mic.hidden, false, 'ready: shown');
-  await p.set(GETTING);   // never step backwards is the server's rule; the page simply follows the status
-  assert.strictEqual(p.mic.hidden, true);
+  await p.set(OFF);
+  assert.strictEqual(p.mic.hidden, true, 'turned off: hidden');
 });
 
 test('no non-ready looks or taps are left: the mic has no wait/off class, the Voice sheet is not opened from the mic', () => {
   assert.ok(!/voice-wait-look|voice-off-look|voiceMicState|voiceStateTitle/.test(mob), 'mobile.js');
   assert.ok(!/voice-wait-look|voice-off-look|voice-wait-pulse/.test(html), 'mobile.html');
   assert.match(html, /id="mic-btn"[^>]*hidden>/, 'the markup starts hidden');
-  assert.match(mob, /if \(b\) \{ b\.hidden = !voiceOn\(\);/, 'shown only by voiceOn() (enabled and ready)');
+  assert.match(mob, /if \(b\) \{ b\.hidden = !voiceMicShown\(\);/, 'shown by voiceMicShown(): ready, never used (voiceUnused), getting ready or failed');
   const tap = fnSrc(mob, 'voiceMicTap');
   assert.ok(!/openVoiceSheet/.test(tap), 'a tap on the mic never opens the sheet');
   const simpleTap = between(mob, 'onComposerTap(cb, () =>', 'sheet.addEventListener');
@@ -84,7 +85,7 @@ test('the ready tooltip names the agent of the open chat (Hands-free, Tap to tal
   const cls = new Set(), attrs = {};
   const b = { classList: { toggle: (c, v) => { if (v) cls.add(c); else cls.delete(c); }, add: (...c) => c.forEach((x) => cls.add(x)), remove: (...c) => c.forEach((x) => cls.delete(x)) }, setAttribute: (k, v) => { attrs[k] = String(v); }, removeAttribute() {}, querySelector: () => ({}), innerHTML: '<svg></svg>', textContent: '' };
   let mode = 'handsfree';
-  const ctx = { voiceStripPaint() {}, voiceHintSync() {}, $: (id) => (id === 'mic-btn' ? b : { hidden: false, style: {} }), voiceCall: null, VOICE_MIC_SVG: '<svg></svg>', VOICE_HANGUP_SVG: '', voiceRec: { state: 'idle', t0: 0 },
+  const ctx = { voiceStripPaint() {}, voiceHintSync() {}, voiceGettingLook() {}, $: (id) => (id === 'mic-btn' ? b : { hidden: false, style: {} }), voiceCall: null, VOICE_MIC_SVG: '<svg></svg>', VOICE_HANGUP_SVG: '', voiceRec: { state: 'idle', t0: 0 },
     voicePrefsNow: () => ({ mode }), voiceBarPaint() {}, Date, current: 'maestro', displayName: () => 'Maestro' };
   vm.createContext(ctx);
   vm.runInContext(fnSrc(mob, 'voiceAgentLabel') + fnSrc(mob, 'voiceReadyTitle') + fnSrc(mob, 'voiceMicPaint') + '\nthis.paint = voiceMicPaint;', ctx);
@@ -94,23 +95,24 @@ test('the ready tooltip names the agent of the open chat (Hands-free, Tap to tal
   ctx.displayName = () => ''; ctx.paint(); assert.strictEqual(b.title, 'Dictate a message to your agent', 'fallback');
 });
 
-test('poll: while voice is on and not ready the status is read every 20 s while the page is visible; it stops when ready or off', async () => {
-  const p = page(); await p.set(GETTING);
+test('poll: while voice is on and not ready the status is read every 20 s (every 3 s while installing) while the page is visible; it stops when ready or off', async () => {
+  const p = page(); await p.set(WAITING);
   assert.deepStrictEqual(p.live(20000).length, 1, 'one 20 s timer');
-  await p.set(GETTING); assert.strictEqual(p.live(20000).length, 1, 'never two');
+  await p.set(WAITING); assert.strictEqual(p.live().length, 1, 'never two');
   const before = p.calls.status;
-  p.ctx.nextStatus = GETTING; p.fire(p.live(20000)[0]); await new Promise((r) => setImmediate(r));
+  p.ctx.nextStatus = WAITING; p.fire(p.live(20000)[0]); await new Promise((r) => setImmediate(r));
   assert.strictEqual(p.calls.status, before + 1, 'the timer reads the status');
   assert.strictEqual(p.live(20000).length, 1, 'and arms the next one');
   p.ctx.document.hidden = true; const n = p.calls.status; p.fire(p.live(20000)[0]);
   assert.strictEqual(p.calls.status, n, 'a hidden page does not read');
   assert.strictEqual(p.live(20000).length, 1, 'but keeps the timer');
   p.ctx.document.hidden = false;
-  await p.set(FAILED); assert.strictEqual(p.live(20000).length, 1, 'failed: still waiting for the automatic retry');
-  await p.set(READY); assert.strictEqual(p.live(20000).length, 0, 'ready: stopped');
+  await p.set(GETTING); assert.deepStrictEqual(p.live().map((t) => t.ms), [3000], 'changed on purpose: installing is read every 3 s, and the slow timer is replaced, not joined');
+  await p.set(FAILED); assert.deepStrictEqual(p.live().map((t) => t.ms), [20000], 'failed: still waiting for the automatic retry, at the slow pace');
+  await p.set(READY); assert.strictEqual(p.live().filter((t) => t.ms === 20000 || t.ms === 3000).length, 0, 'ready: stopped');
   assert.strictEqual(p.mic.hidden, false, 'and the microphone is painted');
-  for (const st of [OFF, UNSUPPORTED]) { const q = page(); await q.set(st); assert.strictEqual(q.live().filter((t) => t.ms === 20000).length, 0, 'off or unsupported: no polling'); }
-  assert.match(mob, /need = !!\(st && st\.enabled && st\.platformSupported !== false && !st\.ready\)/);
+  for (const st of [OFF, UNSUPPORTED]) { const q = page(); await q.set(st); assert.strictEqual(q.live().filter((t) => t.ms === 20000 || t.ms === 3000).length, 0, 'off or unsupported: no polling'); }
+  assert.match(fnSrc(mob, 'voiceReadyPollNeed'), /return !!\(st && st\.enabled && st\.platformSupported !== false && !st\.ready && st\.wanted !== false\)/);   // not before the first use
 });
 
 test('hint: not ready = no hint; ready = the hint 1.5 s later, once, with its key', async () => {
@@ -202,7 +204,7 @@ test('hint (phone): the offer / Undo slot and the Working on bar are inside #com
 });
 
 // ── the Voice sheet tells the truth until ready ──
-const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {');
+const paintSrc = between(mob, 'function paintVoiceSheet() {', 'function openVoiceSheet() {') + '\n' + between(mob, 'function voiceUnused() {', '// A voice control was pressed: POST');   // + the never-used test (its wording: voice-first-use)
 function sheet(status, me = { user: { id: 'u' }, isAdmin: true }, apiFn) {
   const el = () => new Proxy({ hidden: false, textContent: '', value: '', checked: false, disabled: false, classList: { toggle() {}, contains: () => true, add() {}, remove() {} } }, { get: (t, k) => (k in t ? t[k] : undefined), set: (t, k, v) => { t[k] = v; return true; } });
   const els = {}; for (const s of ['.vs-note', '.vs-enable', '.vs-enable-text', '.vs-enable-btn', '.vs-progress', '.vs-progress-line']) els[s] = el();

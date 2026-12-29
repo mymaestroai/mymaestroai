@@ -29,6 +29,7 @@ function dataFiles(env, here) {
   return {
     agentsFile: () => env.MODEL_TRIAL_AGENTS_FILE || path.join(dir(), 'agents.json'),
     settingsFile: () => env.MODEL_TRIAL_SETTINGS_FILE || path.join(dir(), 'settings.json'),
+    localModelsFile: () => env.MODEL_TRIAL_LOCAL_MODELS_FILE || path.join(dir(), 'local-models.json'),
     historyDir: () => env.MODEL_TRIAL_HISTORY_DIR || path.join(dir(), 'conversations'),
     dataDir: dir,
   };
@@ -79,4 +80,14 @@ function samplesBlockedReason({ agentName, baseline, models, agents, settings })
   return null;
 }
 
-module.exports = { LOCAL_RE, isLocalModel, readJson, findDataDir, dataFiles, keepOnBoxOf, teamFolderOf, ownerIdOf, agentFingerprint, samplesBlockedReason };
+/** The UUID of the graphics card a local model id (local/<id> or an alias) is set to in the hub's registry document, or null (automatic, a line of its own, not found). */
+function cardOfModel(modelId, doc) {
+  try {
+    const bare = String(modelId).slice(String(modelId).indexOf('/') + 1);
+    const m = ((doc && doc.models) || []).find((x) => x && (x.id === bare || (Array.isArray(x.aliases) && x.aliases.includes(bare))));
+    if (!m || typeof m.gpu !== 'string' || !m.gpu) return null;
+    if ((Array.isArray(m.env) ? m.env : []).some((l) => /^\s*CUDA_VISIBLE_DEVICES=/.test(String(l)))) return null;
+    return m.gpu;
+  } catch { return null; }
+}
+module.exports = { cardOfModel, LOCAL_RE, isLocalModel, readJson, findDataDir, dataFiles, keepOnBoxOf, teamFolderOf, ownerIdOf, agentFingerprint, samplesBlockedReason };

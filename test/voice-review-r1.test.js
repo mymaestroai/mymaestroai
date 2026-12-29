@@ -172,7 +172,7 @@ test('6. resumeIfNeeded does nothing on an unsupported platform and while a retr
   // Fails on ebb3500a: both cases called engine.install().
   routes.resetEnsureForTests();
   const installs = [];
-  const mkEng = (platformSupported) => ({ status: () => ({ ready: false, installing: false, error: '', platformSupported }), install: (o) => { installs.push(o); return Promise.resolve(); } });
+  const mkEng = (platformSupported) => ({ status: () => ({ ready: false, installing: false, error: '', platformSupported }), install: (o) => { installs.push(o); return Promise.resolve(); }, hasAnyInstall: () => true /* earlier files on disk: wanted, as before the first-use rule */ });
   const getSetting = () => undefined;   // voice is on by default
   assert.strictEqual(routes.resumeIfNeeded({ getSetting, getVoice: () => ({ engine: mkEng(false) }) }), false);
   assert.strictEqual(installs.length, 0, 'unsupported platform');
@@ -213,7 +213,7 @@ function sheet(status, me = { user: { id: 'u' }, isAdmin: true }) {
   const other = el();
   const sh = { classList: { contains: () => true }, querySelector: (s) => els[s] || other, querySelectorAll: () => [] };
   const f = new Function('$', 'voicePrefsNow', 'voiceEndPauseNow', 'voiceSpeedNow', 'voiceSpeedLabel', 'document', 'CallDisplay', 'voiceOn', 'hubMe', 'VOICE_CALL_HELP', 'voiceLoudnessFor', 'api', 'toast', 'voiceStatusRefresh', 'setTimeout', 'clearTimeout', 'status',
-    'let voiceStatus = status;\nconst voiceEffNow = () => ({ detailsReadWords: 40, ...voicePrefsNow() }); const current = "agent-a"; const voiceDetailsFollowText = () => "";   // paintVoiceSheet reads the effective prefs of the open agent (not what this test is about)\n' + paintSrc + '\nreturn { paintVoiceSheet };');
+    between(mob, 'function voiceFailedText(', '// A press on the mic') + '\nlet voiceStatus = status;\nconst voiceEffNow = () => ({ detailsReadWords: 40, ...voicePrefsNow() }); const current = "agent-a"; const voiceDetailsFollowText = () => "";   // paintVoiceSheet reads the effective prefs of the open agent (not what this test is about)\n' + paintSrc + '\nreturn { paintVoiceSheet };');
   const t = f((id) => (id === 'voice-sheet' ? sh : null), () => ({ micLevel: 50, interruptSensitivity: 50, mode: 'tap', echoHold: 600 }), () => 1200, () => 1, () => '1x', { activeElement: null }, undefined,
     () => !!(status.enabled && status.ready), me, '', () => 'louder', async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }), () => {}, async () => {}, () => 1, () => {}, status);
   return { els, ...t };
@@ -234,7 +234,7 @@ test('4. phone Voice sheet: voice off wins over failed and installing; an admin 
 });
 
 // ── 7 + 8. phone hint ──
-const pollAndHint = between(mob, '// ── The microphone appears only when voice is ready', '// ── end one-time voice hint ──');
+const pollAndHint = between(mob, '// ── The microphone is the normal one only when voice is ready', '// ── end one-time voice hint ──');
 function page({ me = { user: { id: 'u1' }, isAdmin: true } } = {}) {
   const store = new Map();
   const timers = []; let tid = 0;
@@ -254,7 +254,7 @@ function page({ me = { user: { id: 'u1' }, isAdmin: true } } = {}) {
     document: { hidden: false, activeElement: null, createElement: mkEl }, window: { addEventListener() {} },
     localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) },
     $: (id) => (id === 'mic-btn' ? mic : id === 'simple-call-btn' ? call : id === 'composer' ? composer : id === 'msg-input' ? msg : null),
-    simpleOn: () => false,
+    simpleOn: () => false, voiceGettingReadyLabel: require('../lib/ui-voice').voiceGettingReadyLabel,
     api: async () => ({ ok: true, json: async () => ctx.nextStatus }),
     voiceLocalProbe() {}, voiceSpeakPaint() {}, paintVoiceSheet() {}, voiceCallHangUp() {}, voiceMicCancel() {}, toast() {}, voiceStripPaint() {},
     voiceMicPaint() { ctx.voiceHintSync(); },
@@ -262,7 +262,7 @@ function page({ me = { user: { id: 'u1' }, isAdmin: true } } = {}) {
   vm.createContext(ctx);
   vm.runInContext('var voiceStatus = null, screen = "chat", current = "maestro", voiceCall = null, voiceRec = { state: "idle" }, questionBoxes = new Map(), hubMe = null;', ctx);
   ctx.hubMe = me;
-  vm.runInContext(fnSrc(mob, 'voiceOn') + '\n' + pollAndHint + '\n' + fnSrc(mob, 'voiceStatusRefresh'), ctx);
+  vm.runInContext(fnSrc(mob, 'voiceOn') + '\n' + fnSrc(mob, 'voiceUnused') + '\n' + fnSrc(mob, 'voiceGettingKind') + '\n' + fnSrc(mob, 'voiceMicShown') + '\n' + fnSrc(mob, 'voiceGettingLook') + '\n' + pollAndHint + '\n' + fnSrc(mob, 'voiceStatusRefresh'), ctx);
   const set = async (st) => { ctx.nextStatus = st; await ctx.voiceStatusRefresh(); };
   return { ctx, mic, msg, timers, store, appended, set, live: (ms) => timers.filter((t) => t.live && (ms === undefined || t.ms === ms)), fire: (t) => { t.live = false; t.fn(); } };
 }

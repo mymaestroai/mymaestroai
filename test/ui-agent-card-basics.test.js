@@ -84,6 +84,15 @@ const rowIds = (p) => all(p, '.ac-row').map((r) => r.getAttribute('data-ac-row')
 const ADMIN = { isAdmin: true, isOwner: true, user: { id: 'u1' } };
 const MEMBER = { isAdmin: false, user: { id: 'u2' }, memberModels: ['claude-sdk/claude-haiku-4-5'] };
 const MEMBER_NO_LIST = { isAdmin: false, user: { id: 'u2' } };
+// A member whose account has "Full control of their own agents": /api/me carries `control` (and memberModels, read by the Model row).
+const OWN_MODELS = ['claude-sdk/claude-sonnet-4-6', 'claude-sdk/claude-haiku-4-5', 'openai/gpt-6-astra'];
+const MY_MODELS = { models: [
+  { id: 'claude-sdk/claude-sonnet-4-6', paid: false, name: 'Sonnet 4.6', billing: { kind: 'plan', short: 'Subscription' } },
+  { id: 'claude-sdk/claude-haiku-4-5', paid: false, name: 'Haiku 4.5', billing: { kind: 'plan', short: 'Subscription' } },
+  { id: 'openai/gpt-6-astra', paid: true, name: 'GPT-6 Astra', billing: { kind: 'api', short: 'API $' } },
+], default: 'claude-sdk/claude-sonnet-4-6', note: '' };
+const widestFix = () => ({ web: 'allow', read_outside: 'ask', write_outside: 'deny', send: 'deny' });
+const CONTROL_ME = () => ({ isAdmin: false, user: { id: 'u2' }, memberModels: OWN_MODELS.slice(), control: { on: true, lead: null, monthlyUsd: 5, spentUsd: 1, codexNote: 'Codex models are not available here.', widest: widestFix(), models: MY_MODELS.models.map((m) => ({ id: m.id, paid: m.paid })) } });
 const MODELS = ['claude-sdk/claude-sonnet-4-6', 'claude-sdk/claude-haiku-4-5', 'openai/gpt-6-astra', 'google/gemini-3-pro', 'ninfer/qwen3'];
 const resp = (status, json) => ({ ok: status < 300, status, json: async () => json });
 const agentsFix = () => [
@@ -111,6 +120,19 @@ function setup(over = {}) {
     if (url === '/api/notify/prefs' && method === 'GET' && state.notifyGate) await state.notifyGate;   // a test holds the notification read back
     if (state.fail[failKey]) return resp(state.fail[failKey].status || 400, { error: state.fail[failKey].error });
     if (url === '/api/agents' && method === 'GET') return resp(200, JSON.parse(JSON.stringify(state.agents)));
+    // a member with full control of their own agents: their own model list, /api/me again, and the lead
+    if (url === '/api/my-models' && method === 'GET') return resp(200, over.myModels || MY_MODELS);
+    if (url === '/api/me' && method === 'GET') return resp(200, state.me || over.me || ADMIN);
+    if (url === '/api/my-agents/lead' && method === 'POST') { if (state.fail['POST /api/my-agents/lead']) return resp(409, { error: state.fail['POST /api/my-agents/lead'].error }); return resp(200, { success: true, agent: body.agent }); }
+    if (url.startsWith('/api/my-agents/schedules')) {   // the person's schedules of one agent (state.sched: the stored list; state.schedFail: a refusal)
+      state.sched = state.sched || [];
+      if (method === 'GET') return resp(200, { success: true, tasks: JSON.parse(JSON.stringify(state.sched)) });
+      if (state.schedFail) return resp(400, { success: false, error: state.schedFail });
+      if (body.op === 'create') state.sched.push({ id: 'st-' + (state.sched.length + 1), label: body.label || String(body.prompt).slice(0, 20), prompt: body.prompt, when: body.when, status: 'active', nextRunLocal: 'tomorrow 8:00 am' });
+      else if (body.op === 'delete') state.sched = state.sched.filter((x) => x.id !== body.id);
+      else { const x = state.sched.find((y) => y.id === body.id); if (x) x.status = body.op === 'pause' ? 'paused' : 'active'; }
+      return resp(200, { success: true });
+    }
     if (url === '/api/models' && state.modelGate) await state.modelGate;   // a test holds the model list back
     if (url === '/api/models') return resp(200, { models: state.models, billing: over.billing || {}, health: { 'ninfer/qwen3': { state: 'warn', short: 'slow lately' } } });
     if (url === '/api/faces') return resp(200, { packs: [{ id: 'fox', name: 'Fox' }], available: [{ id: 'owl', name: 'Owl', size: 4000000 }] });
@@ -166,11 +188,13 @@ function setup(over = {}) {
     return resp(404, {});
   };
   const stale = JSON.parse(JSON.stringify(state.agents));
+  const handlers = {};
+  const subscribe = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); return () => { handlers[t] = (handlers[t] || []).filter((x) => x !== fn); }; };
   const card = C.createCard({
-    doc, win, fetch, records: () => over.records || RECORDS, me: () => ('me' in over ? over.me : ADMIN), agentsList: () => stale, subscribe: () => () => {},
+    doc, win, fetch, records: () => over.records || RECORDS, me: () => ('me' in over ? over.me : ADMIN), agentsList: () => stale, subscribe,
     help: null, setTimeout: () => {}, phone: false, simple: !!over.simple, requestMs: over.requestMs,
   });
-  return { card, doc, win, state, calls, confirms, sources };
+  return { card, doc, win, state, calls, confirms, sources, emit: (t, p) => { for (const fn of [...(handlers[t] || [])]) fn(p); } };
 }
 const opened = async (over, where) => { B.reset(); const t = setup(over); await t.card.open('harbor', where || {}); await flush(); return t; };
 const writes = (t) => t.calls.filter((c) => c.method !== 'GET');
@@ -1266,4 +1290,249 @@ test('leftovers: a link to a voice option opens the voice options box', async ()
   const t = await opened(undefined, { row: 'OPT-0024' });
   const head = Array.from(all(t.card.el(), '.ac-more-head')).find((h) => /More voice options/.test(h.textContent));
   assert.strictEqual(head.getAttribute('aria-expanded'), 'true');
+});
+
+// ---- "Full control of their own agents": a member whose /api/me carries `control` ------------------------------------------------
+// The hub sends a member only the records that are theirs (who member or both); the card adds stand-ins for the rest.
+const FOR_MEMBER = ALL_RECORDS.filter((r) => r.who !== 'admin');
+require('../lib/ui-agent-card-more.js'); require('../lib/ui-agent-card-access.js');   // the Memory rows and the four permission rows share the card's registry
+const ownTweak = (l) => {
+  l.push({ name: 'tally', display: 'Tally', category: 'primary', owner: 'u2', sharedWith: [], model: 'claude-sdk/claude-sonnet-4-6' });   // their own main agent
+  l.push({ name: 'wren', display: 'Wren', category: 'specialist', owner: 'u3', sharedWith: ['u2'], model: 'claude-sdk/claude-sonnet-4-6' });   // someone else's, shared with them
+  l[1].tierOptions = ['standard', 'fast']; l[1].ownPolicy = { send: 'deny' }; delete l[1].reportsTo;
+};
+const ownOpen = async (me, name, over = {}) => { B.reset(); const t = setup({ me, records: FOR_MEMBER, tweak: ownTweak, ...over }); await t.card.open(name || 'harbor', {}); await flush(); return t; };
+const secOf = (p, k) => all(p, '.ac-sec').find((s) => s.getAttribute('data-sec') === k);
+const openSec = async (t, ...keys) => { for (const k of keys) { const s = secOf(t.card.el(), k); if (s && !s.classList.contains('open')) { all(s, '.ac-sec-head')[0].click(); await flush(); } } };
+const secKeysOf = (p) => all(p, '.ac-sec').map((s) => s.getAttribute('data-sec'));
+const rowsIn = (p, k) => all(secOf(p, k), '.ac-row').map((r) => r.getAttribute('data-ac-row'));
+const MEMBER_MEMORY_ROWS = ['OPT-0040', 'OPT-0833', 'OPT-0041', 'OPT-0065', 'OPT-0067', 'OPT-0077', 'OPT-0183', 'OPT-0882'];   // what a member (without the switch) always got in Memory
+const NOT_THEIRS = ['OPT-0001', 'OPT-0004', 'OPT-0006', 'OPT-0007', 'OPT-0017', 'OPT-0018', 'OPT-0053', 'OPT-0054', 'OPT-0064', 'OPT-0033', 'OPT-0034', 'OPT-1096', 'OPT-1121', 'OPT-0016'];
+
+test('own agents: a member WITHOUT control sees exactly what they saw before (Basics and Memory, the same rows, no Delete, no permissions)', async () => {
+  for (const me of [MEMBER, MEMBER_NO_LIST]) {
+    const t = await ownOpen(me);
+    assert.deepStrictEqual(secKeysOf(t.card.el()), ['basics', 'memory']);
+    await openSec(t, 'memory');
+    assert.deepStrictEqual(rowsIn(t.card.el(), 'basics'), ['OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063']);
+    assert.deepStrictEqual(rowsIn(t.card.el(), 'memory'), ['OPT-0040', 'OPT-0833']);
+    openMore(t.card);
+    assert.deepStrictEqual(rowsIn(t.card.el(), 'memory'), MEMBER_MEMORY_ROWS, 'Memory: the rows a member always had');
+    assert.strictEqual(all(t.card.el(), '.ac-bottom').length, 0, 'no Remove row for a member without control');
+    assert.ok(!rowIds(t.card.el()).some((id) => /^OWN-/.test(id)), 'none of the new rows');
+    const model = rowOf(t.card.el(), 'OPT-0047');
+    assert.strictEqual(all(model, 'select').length > 0, me === MEMBER, 'the Model row is as before: a pick from the admin list, or locked');
+    assert.ok(!t.calls.some((c) => c.url === '/api/my-models'), 'their pages do not ask for the new model list');
+    // Effort, Voice and Call display stay read-only for them
+    for (const id of ['OPT-0057', 'OPT-0023', 'OPT-0063']) assert.strictEqual(all(rowOf(t.card.el(), id), 'select').length + all(rowOf(t.card.el(), id), '.ac-seg').length, 0, id + ' is read-only');
+  }
+  // the pure rule too: Simple and not-simple give them Basics and Memory; the third argument changes nothing for them
+  assert.deepStrictEqual(C.sectionsFor(MEMBER, false), ['basics', 'memory']);
+  assert.deepStrictEqual(C.sectionsFor(MEMBER, false, { name: 'harbor', owner: 'u2' }), ['basics', 'memory']);
+  assert.deepStrictEqual(C.sectionsFor(ADMIN, false, { name: 'harbor', owner: 'u1' }), ['basics', 'role', 'memory', 'access', 'schedule']);
+  assert.deepStrictEqual(C.sectionsFor(ADMIN, true), ['basics', 'memory']);
+});
+
+test('own agents: for an agent they OWN a member with control gets Basics, Memory and the four permissions; for one only shared with them, what a member always got', async () => {
+  const mine = await ownOpen(CONTROL_ME(), 'harbor');
+  assert.deepStrictEqual(secKeysOf(mine.card.el()), ['basics', 'memory', 'access']);
+  await openSec(mine, 'memory', 'access');
+  assert.deepStrictEqual(rowsIn(mine.card.el(), 'basics'), ['OPT-0002', 'OPT-0045', 'OPT-0005', 'OPT-0047', 'OPT-0057', 'OPT-0058', 'OPT-0003', 'OPT-0062', 'OWN-LEAD', 'OPT-0023', 'OPT-0168', 'OWN-SCHED']);
+  assert.ok(rowsIn(mine.card.el(), 'memory').includes('OPT-0081'), 'Memory: the records limit is a first row');
+  openMore(mine.card);
+  assert.deepStrictEqual(rowsIn(mine.card.el(), 'memory'), ['OPT-0040', 'OPT-0833', 'OPT-0081', 'OPT-0041', 'OPT-0065', 'OPT-0067', 'OPT-0077', 'OPT-0183', 'OPT-0882'], 'Memory: every row of a member field, plus the records limit');
+  assert.deepStrictEqual(rowsIn(mine.card.el(), 'access'), ['OWN-WEB', 'OWN-READ', 'OWN-WRITE', 'OWN-SEND']);
+  assert.strictEqual(all(mine.card.el(), '.ac-shield').length, 0, 'the Access mark "changed only by an admin" is not drawn: these four are theirs');
+  assert.strictEqual(all(mine.card.el(), '.ac-bottom').length, 1, 'the Remove row');
+  const ids = rowIds(mine.card.el());
+  for (const id of NOT_THEIRS) assert.ok(!ids.includes(id), id + ' stays hidden for them');
+  // every other row they can see is locked exactly as before ("Only an admin can change this.")
+  const call = rowOf(mine.card.el(), 'OPT-0063');
+  assert.match(call.textContent, /Only an admin can change this\./);
+
+  const shared = await ownOpen(CONTROL_ME(), 'wren');
+  assert.deepStrictEqual(secKeysOf(shared.card.el()), ['basics', 'memory']);
+  assert.deepStrictEqual(rowsIn(shared.card.el(), 'basics'), ['OPT-0047', 'OPT-0057', 'OPT-0168', 'OPT-0023', 'OPT-0063']);
+  assert.ok(!rowIds(shared.card.el()).some((id) => /^OWN-/.test(id)));
+  assert.strictEqual(all(shared.card.el(), '.ac-bottom').length, 0, 'no Remove row for a shared agent');
+  assert.match(rowOf(shared.card.el(), 'OPT-0047').textContent, /Only this agent's owner or an admin can change it\./);
+});
+
+test('own agents: Basics rows save through the routes the hub already has (name, icon, kind, speed, reports to: their own agents only; no Worker kind)', async () => {
+  const t = await ownOpen(CONTROL_ME(), 'harbor');
+  const p = () => t.card.el();
+  const bosses = all(rowOf(p(), 'OPT-0062'), 'option').map((o) => o.getAttribute('value'));
+  assert.ok(bosses.includes('tally') && !bosses.includes('maestro') && !bosses.includes('quill') && !bosses.includes('wren'), 'reports to: only their own agents: ' + bosses);
+  const kinds = all(rowOf(p(), 'OPT-0003'), 'option').map((o) => o.getAttribute('value'));
+  assert.deepStrictEqual(kinds, ['primary', 'specialist'], 'a main agent or a specialist');
+  await pick(all(rowOf(p(), 'OPT-0003'), 'select')[0], 'primary');
+  assert.deepStrictEqual(writes(t).pop().body, { category: 'primary' });
+  await pick(all(rowOf(p(), 'OPT-0058'), 'select')[0], 'fast');
+  assert.deepStrictEqual(writes(t).pop().body, { tier: 'fast' });
+  const name = all(rowOf(p(), 'OPT-0002'), 'input')[0]; name.value = 'Harbor Two'; name.dispatch('change'); await flush();
+  const w = writes(t).pop(); assert.strictEqual(w.url, '/api/agents/harbor/display'); assert.deepStrictEqual(w.body, { display: 'Harbor Two' });
+  const icon = all(rowOf(p(), 'OPT-0045'), 'input')[0]; icon.value = 'X'; icon.dispatch('change'); await flush();
+  const w2 = writes(t).pop(); assert.strictEqual(w2.url, '/api/agents/harbor/icon'); assert.deepStrictEqual(w2.body, { icon: 'X' });
+  await pick(all(rowOf(p(), 'OPT-0057'), 'select')[0] || all(rowOf(p(), 'OPT-0057'), '.ac-seg-b')[1], 'high');   // thinking effort is theirs now (a select for five levels)
+  assert.ok(writes(t).some((c) => c.body && c.body.effort === 'high'));
+});
+
+test('own agents: the Model row lists GET /api/my-models (name and how it is paid, "costs money for each use"), never /api/models, and saves to the model route', async () => {
+  const t = await ownOpen(CONTROL_ME(), 'harbor');
+  const opts = all(rowOf(t.card.el(), 'OPT-0047'), 'option');
+  const labels = opts.map((o) => o.textContent);
+  assert.strictEqual(opts.length, 3, labels.join(' | '));
+  assert.ok(labels.some((l) => /costs money for each use/.test(l)) && labels.filter((l) => /costs money/.test(l)).length === 1, 'only the paid one says so: ' + labels.join(' | '));
+  assert.ok(t.calls.some((c) => c.url === '/api/my-models') && !t.calls.some((c) => c.url === '/api/models'), 'the member list, not the admin list');
+  assert.ok(!labels.some((l) => /^Auto/.test(l)), 'Auto stays an admin\'s');
+  await pick(all(rowOf(t.card.el(), 'OPT-0047'), 'select')[0], 'claude-sdk/claude-haiku-4-5');
+  const w = writes(t).pop(); assert.strictEqual(w.url, '/api/agents/harbor/model'); assert.deepStrictEqual(w.body, { model: 'claude-sdk/claude-haiku-4-5' });
+});
+
+test('own agents: a permission offers only choices as strict as the admin\'s widest one, says so, and saves the person\'s whole set as policy.overrides', async () => {
+  const t = await ownOpen(CONTROL_ME(), 'harbor');
+  await openSec(t, 'access');
+  const p = () => t.card.el();
+  const values = (id) => all(rowOf(p(), id), 'option').map((o) => o.getAttribute('value'));
+  assert.deepStrictEqual(values('OWN-WEB'), ['', 'allow', 'ask', 'deny'], 'widest allow: every choice');
+  assert.deepStrictEqual(values('OWN-READ'), ['', 'ask', 'deny'], 'widest ask: no "allow"');
+  assert.deepStrictEqual(values('OWN-WRITE'), ['', 'deny']);
+  assert.deepStrictEqual(values('OWN-SEND'), ['', 'deny']);
+  assert.match(rowOf(p(), 'OWN-WEB').textContent, /An admin set the widest choice\. You can make it stricter\./);
+  // their own earlier choice (send: deny, from the agent record's ownPolicy) travels with the new one
+  await pick(all(rowOf(p(), 'OWN-WEB'), 'select')[0], 'ask');
+  const w = writes(t).pop();
+  assert.strictEqual(w.method, 'PATCH'); assert.strictEqual(w.url, '/api/agents/harbor');
+  assert.deepStrictEqual(w.body, { policy: { overrides: { send: 'deny', web: 'ask' } } });
+  // back to "as an admin set it" removes only that one
+  t.state.agents[1].ownPolicy = { send: 'deny', web: 'ask' };
+  await pick(all(rowOf(p(), 'OWN-WEB'), 'select')[0], '');
+  assert.deepStrictEqual(writes(t).pop().body, { policy: { overrides: { send: 'deny' } } });
+});
+
+test('own agents: Voice offers the voices on this computer only and saves { stt: local, tts: local, voice }; Make this my lead posts the lead route and then says "Your lead"', async () => {
+  const me = CONTROL_ME();
+  const t = await ownOpen(me, 'harbor');
+  const p = () => t.card.el();
+  await pick(all(rowOf(p(), 'OPT-0023'), 'select')[0], 'own');
+  const voices = rowOf(p(), 'OPT-0026');
+  assert.ok(voices, 'the voice on this computer opens under the voice row');
+  const cloud = all(rowOf(p(), 'OPT-0024'), 'option').map((o) => o.getAttribute('value')); assert.deepStrictEqual(cloud, ['local']);
+  const listen = all(rowOf(p(), 'OPT-0022'), 'option').map((o) => o.getAttribute('value')); assert.deepStrictEqual(listen, ['local']);
+  await pick(all(rowOf(p(), 'OPT-0026'), 'select')[0], 'amber');
+  assert.deepStrictEqual(writes(t).pop().body, { voice: { stt: 'local', tts: 'local', voice: 'amber' } });
+
+  const lead = rowOf(p(), 'OWN-LEAD');
+  const btn = all(lead, 'button').find((b) => /Make this my lead/.test(b.textContent));
+  assert.ok(btn, 'the button');
+  btn.click(); await flush();
+  const w = writes(t).pop(); assert.strictEqual(w.url, '/api/my-agents/lead'); assert.strictEqual(w.method, 'POST'); assert.deepStrictEqual(w.body, { agent: 'harbor' });
+  assert.match(rowOf(p(), 'OWN-LEAD').textContent, /Your lead/);
+  assert.ok(!all(rowOf(p(), 'OWN-LEAD'), 'button').length, 'no button once it is their lead');
+  // the agent /api/me names as their lead shows "Your lead" from the start
+  const t2 = await ownOpen(Object.assign(CONTROL_ME(), { control: Object.assign(CONTROL_ME().control, { lead: 'harbor' }) }), 'harbor');
+  assert.match(rowOf(t2.card.el(), 'OWN-LEAD').textContent, /Your lead/);
+  // a refusal shows the hub's own sentence
+  const t3 = await ownOpen(CONTROL_ME(), 'harbor');
+  t3.state.fail['POST /api/my-agents/lead'] = { status: 409, error: 'Choose one of your agents.' };
+  all(rowOf(t3.card.el(), 'OWN-LEAD'), 'button')[0].click(); await flush();
+  assert.match(rowOf(t3.card.el(), 'OWN-LEAD').textContent, /Choose one of your agents\./);
+});
+
+test('own agents: Remove this agent is drawn also in Simple for their own agent, with the confirm, and DELETEs it; a member without control gets none', async () => {
+  const t = await ownOpen(CONTROL_ME(), 'harbor', { simple: true });
+  assert.deepStrictEqual(secKeysOf(t.card.el()), ['basics', 'memory', 'access']);
+  const bottom = all(t.card.el(), '.ac-bottom');
+  assert.strictEqual(bottom.length, 1);
+  all(bottom[0], 'button')[0].click(); await flush();
+  assert.ok(t.confirms.length === 1 && /Delete Harbor\?/.test(t.confirms[0]), 'the same confirm as the admin\'s');
+  const w = writes(t).pop(); assert.strictEqual(w.method, 'DELETE'); assert.strictEqual(w.url, '/api/agents/harbor');
+  const plain = await ownOpen(MEMBER, 'harbor', { simple: true });
+  assert.strictEqual(all(plain.card.el(), '.ac-bottom').length, 0);
+  const admin = await ownOpen(ADMIN, 'harbor', { simple: true });
+  assert.strictEqual(all(admin.card.el(), '.ac-bottom').length, 0, 'an admin in Simple: as before, none');
+});
+
+test('own agents: the open card follows account_changed: the sections and rows appear when the switch goes on and go when it goes off', async () => {
+  const me = Object.assign({}, MEMBER);
+  const t = await ownOpen(me, 'harbor');
+  assert.deepStrictEqual(secKeysOf(t.card.el()), ['basics', 'memory']);
+  t.state.me = CONTROL_ME();                       // an admin switched it on: /api/me now carries `control`
+  t.emit('account_changed', {}); await flush();
+  assert.deepStrictEqual(secKeysOf(t.card.el()), ['basics', 'memory', 'access']);
+  assert.strictEqual(all(t.card.el(), '.ac-bottom').length, 1);
+  t.state.me = Object.assign({}, MEMBER);          // and off again
+  t.emit('account_changed', {}); await flush();
+  assert.deepStrictEqual(secKeysOf(t.card.el()), ['basics', 'memory']);
+  assert.strictEqual(all(t.card.el(), '.ac-bottom').length, 0);
+  assert.ok(!rowIds(t.card.el()).some((id) => /^OWN-/.test(id)));
+});
+
+test('own agents: the Schedules row is drawn after Notifications for an agent of their own only; not for an admin, not for a member without the switch', async () => {
+  const mine = await ownOpen(CONTROL_ME(), 'harbor');
+  const ids = rowsIn(mine.card.el(), 'basics');
+  assert.strictEqual(ids[ids.indexOf('OPT-0168') + 1], 'OWN-SCHED');
+  assert.match(rowOf(mine.card.el(), 'OWN-SCHED').textContent, /Schedules/);
+  for (const me of [MEMBER, MEMBER_NO_LIST]) {
+    const t = await ownOpen(me, 'harbor');
+    assert.ok(!rowIds(t.card.el()).includes('OWN-SCHED'));
+    assert.ok(!t.calls.some((c) => /my-agents\/schedules/.test(c.url)), 'nothing asked');
+  }
+  B.reset();
+  const adm = setup({ me: ADMIN }); await adm.card.open('harbor', {}); await flush();
+  assert.ok(!rowIds(adm.card.el()).includes('OWN-SCHED'));
+  assert.ok(!adm.calls.some((c) => /my-agents\/schedules/.test(c.url)));
+  const shared = await ownOpen(CONTROL_ME(), 'wren');
+  assert.ok(!rowIds(shared.card.el()).includes('OWN-SCHED'), 'an agent only shared with them');
+});
+
+test('own agents: Schedules lists label, when and next run ("Paused"), adds with three fields, pauses, resumes and deletes after a confirm; errors show in the row', async () => {
+  B.reset();
+  const t = setup({ me: CONTROL_ME(), records: FOR_MEMBER, tweak: ownTweak });
+  t.state.sched = [{ id: 'st-1', label: 'Morning note', prompt: 'p', when: 'every day at 8:00 am', status: 'active', nextRunLocal: 'Sun 8:00 am' },
+    { id: 'st-2', label: 'Weekly <b>x</b>', prompt: 'q', when: 'every monday', status: 'paused' },
+    { id: 'st-3', label: 'By admin', prompt: 'r', when: 'every hour', status: 'active', fixed: true }];
+  await t.card.open('harbor', {}); await flush();
+  const p = () => t.card.el();
+  const row = () => rowOf(p(), 'OWN-SCHED');
+  assert.ok(t.calls.some((c) => c.url === '/api/my-agents/schedules?agent=harbor' && c.method === 'GET'));
+  const txt = row().textContent;
+  assert.match(txt, /Morning note/); assert.match(txt, /every day at 8:00 am/); assert.match(txt, /Next: Sun 8:00 am/);
+  assert.match(txt, /Weekly <b>x<\/b>[\s\S]*Paused/, 'text, never markup');
+  assert.match(txt, /An admin made this schedule\./);
+  const item = (id) => all(row(), '.ac-sched-item').find((e) => e.getAttribute('data-sched') === id);
+  assert.strictEqual(all(item('st-3'), 'button').length, 0, 'a fixed one has no buttons');
+  assert.deepStrictEqual(all(item('st-1'), 'button').map((b) => b.textContent), ['Pause', 'Delete']);
+  assert.deepStrictEqual(all(item('st-2'), 'button').map((b) => b.textContent), ['Resume', 'Delete']);
+  // pause
+  all(item('st-1'), 'button')[0].click(); await flush();
+  let w = writes(t).pop(); assert.strictEqual(w.url, '/api/my-agents/schedules'); assert.deepStrictEqual(w.body, { agent: 'harbor', op: 'pause', id: 'st-1' });
+  assert.deepStrictEqual(all(item('st-1'), 'button').map((b) => b.textContent), ['Resume', 'Delete']);
+  // delete asks first
+  t.win.confirm = (q) => { t.confirms.push(q); return false; };
+  all(item('st-2'), 'button')[1].click(); await flush();
+  assert.strictEqual(t.confirms.length, 1); assert.match(t.confirms[0], /Delete the schedule/);
+  assert.ok(item('st-2'), 'a no deletes nothing');
+  t.win.confirm = (q) => { t.confirms.push(q); return true; };
+  all(item('st-2'), 'button')[1].click(); await flush();
+  w = writes(t).pop(); assert.deepStrictEqual(w.body, { agent: 'harbor', op: 'delete', id: 'st-2' });
+  assert.ok(!item('st-2'));
+  // add: three fields, full width, placeholder
+  all(row(), 'button').find((b) => b.textContent === 'Add a schedule').click(); await flush();
+  const fields = [...all(row(), 'input'), ...all(row(), 'textarea')];
+  assert.strictEqual(fields.length, 3);
+  assert.deepStrictEqual(fields.map((f) => f.getAttribute('aria-label')).sort(), ['Name (optional)', 'What should it do?', 'When']);
+  assert.strictEqual(fields.find((f) => f.getAttribute('aria-label') === 'When').getAttribute('placeholder'), 'every day at 8:00 am');
+  for (const f of fields) assert.match(f.getAttribute('style'), /width:100%/);
+  const set = (label, v) => { const f = fields.find((x) => x.getAttribute('aria-label') === label); f.value = v; f.dispatch('input'); };
+  set('When', 'every day at 9:00 am'); set('What should it do?', 'Say hello');
+  t.state.schedFail = 'That time could not be understood.';
+  all(row(), 'button').find((b) => b.textContent === 'Add').click(); await flush();
+  assert.match(row().textContent, /That time could not be understood\./);
+  assert.strictEqual([...all(row(), 'input')].find((f) => f.getAttribute('aria-label') === 'When').value, 'every day at 9:00 am', 'what was typed stays');
+  delete t.state.schedFail;
+  all(row(), 'button').find((b) => b.textContent === 'Add').click(); await flush();
+  w = writes(t).pop(); assert.deepStrictEqual(w.body, { agent: 'harbor', op: 'create', when: 'every day at 9:00 am', prompt: 'Say hello', label: '' });
+  assert.match(row().textContent, /Say hello/);
+  assert.ok(all(row(), 'button').some((b) => b.textContent === 'Add a schedule'), 'the form closes');
 });

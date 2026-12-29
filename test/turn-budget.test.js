@@ -445,3 +445,15 @@ describe('fifth signature: llama.cpp size error, timings calibration, local head
     assert.strictEqual(tb.fitTurn({ ...base, margin: 0.06 }).reserve, 4000);
   });
 });
+
+describe('replyFloor', () => {
+  test('4096, a tenth of a small window, or half of a small own reserve', () => {
+    assert.strictEqual(tb.replyFloor(131072, 32768), 4096);
+    assert.strictEqual(tb.replyFloor(32768, 8192), 3276);
+    assert.strictEqual(tb.replyFloor(8000, 2000), 800);
+    assert.strictEqual(tb.replyFloor(32768, 2000), 1000);
+  });
+  test('0 when the window or the reserve is missing, zero or not a number', () => {
+    for (const [w, r] of [[0, 1000], [8000, 0], [undefined, 1000], [8000, undefined], [NaN, 5], [8000, -3], [null, null]]) assert.strictEqual(tb.replyFloor(w, r), 0);
+  });
+});

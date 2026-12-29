@@ -32,7 +32,7 @@ function callEnv(over) {
   const win = { AudioContext: AC };
   const created = { kaCtx: [], vadOpts: null, deps: null, ka: null, vad: null, call: null };
   const env = {
-    window: win, current: 'bob', toast: (t) => log.push('toast:' + t), voiceOn: () => true, voiceRec: { state: 'idle' }, voiceMicCancel() {}, voiceTest: { handle: null }, voiceTestStop() {}, voiceRoomStop() {},
+    window: win, current: 'bob', toast: (t) => log.push('toast:' + t), voiceOn: () => true, voiceGettingPress: () => false, voiceRec: { state: 'idle' }, voiceMicCancel() {}, voiceTest: { handle: null }, voiceTestStop() {}, voiceRoomStop() {},
     voiceStopPlayback() {}, voiceUnlockAudio() {}, voicePrefsNow: () => prefs, voiceEffNow: () => ({ ...prefs, endPause: 1200 }), voiceEndPauseNow: () => 1200, voiceEndedBar() {}, voiceCallBgNote: false, voiceIsIOS: () => false, voiceIsAndroidNav: () => false, voiceEchoHoldOk: V.voiceEchoHoldOk,
     voiceCreateVad: (opts) => { created.vadOpts = opts; created.vad = { setMicLevel() {}, setInterruptSensitivity() {}, setEndPause() {}, setEchoHold: (ms) => log.push('setEchoHold:' + ms), setPlaybackActive() {}, stop() {} }; return created.vad; },
     voiceCreateCall: (deps) => { created.deps = deps; created.call = { start: () => new Promise(() => {}), retryMic: () => { log.push('retryMic'); return Promise.resolve(true); }, hangUp: () => { log.push('hangUp'); return Promise.resolve([]); }, setPrefs() {} }; return created.call; },

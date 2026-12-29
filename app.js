@@ -36,6 +36,7 @@
     // ── Multi-user: who am I, owner view, member gating, account menu ──
     window.hubMe = null;
     const hubEsc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function modelTail(model) { const m = String(model || ''); if (m === 'claude-sdk/default') return 'Claude (default)'; const t = m.split('/').pop(); return t === 'default' ? 'Default model' : t; }   // a model id's tail for people: the plain words for the default models, else the tail
     const OWNER_VIEW_KEY = 'hub-owner-view';
     function ownerView() { return localStorage.getItem(OWNER_VIEW_KEY) || 'mine'; }
     // Admin-only things are drawn for an admin only. When /api/me failed (window.hubMe missing) the page does not know who this is, so it is NOT an
@@ -64,6 +65,40 @@
     }
     // A refused change shows the hub's own sentence (body.error, else body.detail), not a bare status.
     function hubWhyRefused(body, status) { return (body && (body.error || body.detail || body.message)) || `HTTP ${status}`; }
+    // "Full control of their own agents" (lib/ui-own-agents.js): a member whose /api/me carries `control`. Absent for everybody else: then none of these
+    // changes anything and every page draws what it always drew. ownsAgent: an agent that is THEIRS (never one only shared with them).
+    function ownControlOn() { return !!(window.hubOwnAgents && window.hubOwnAgents.has(window.hubMe)); }
+    function ownsAgent(agent) {
+      const rec = typeof agent === 'string' ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === agent) : agent;
+      return !!(window.hubOwnAgents && window.hubOwnAgents.owns(window.hubMe, rec));
+    }
+    // The "New agent" button and its dialog (a member with full control). On success the list is read again and the new agent's chat opens.
+    function openOwnNewAgent(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (!window.hubOwnAgents) return;
+      window.hubOwnAgents.openNewAgent({
+        doc: document, win: window, phone: false, me: () => window.hubMe, agents: () => (typeof AGENTS !== 'undefined' ? AGENTS : []),
+        say: (t) => hubToast(t, 6000),
+        onCreated: async (made) => {
+          try { await loadAgents(); } catch { /* the event stream reads it again */ }
+          const rec = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === made.name);
+          try { startSoloChat(made.name, (rec && rec.model) || ''); } catch { /* the list shows it */ }
+        },
+      });
+    }
+    // The list's "New agent" button: only for a member with full control (and nothing for everybody else). Also in Simple, where the rest of the list's actions are hidden.
+    function ownNewAgentButton() { return ownControlOn() ? '<div class="own-new-wrap"><button type="button" class="own-new-agent" onclick="openOwnNewAgent(event)">New agent</button></div>' : ''; }
+    // The hub says this person's account changed (full control on or off): read /api/me again; the New agent button, the header picker and an open card follow at once.
+    async function onAccountChanged() {
+      try { await loadMe(); } catch { /* offline: the page keeps what it has */ }
+      try { __modelListCache = null; document.querySelectorAll('select.model-pick[data-filled]').forEach(s => { delete s.dataset.filled; }); for (const id of Object.keys(chats)) fillModelPick(id); } catch { /* cosmetic */ }   // the lists are read again: this person's models now
+      try { document.querySelectorAll('#simple-talk .st-model').forEach(s => s.remove()); } catch { /* cosmetic */ }   // Simple's picker is drawn again for what they own now
+      try { if (window.hubOwnAgents) window.hubOwnAgents.accountChanged(window.hubMe); } catch { /* the dialog closes by itself */ }
+      try { renderAgents(); } catch { /* the sidebar is not drawn yet */ }
+      try { ownerOnlyPaintAll(); } catch { /* the chat headers are not up yet */ }
+      try { if (typeof simpleTalkPaint === 'function') simpleTalkPaint(); } catch { /* Simple is optional */ }
+      try { agentCardEmit('account_changed', {}); } catch { /* no card open */ }
+    }
     // Real singular / plural words for a count: plural(1, 'agent', 'agents') -> '1 agent', plural(3, 'agent', 'agents') -> '3 agents'.
     function plural(n, one, many) { return `${n} ${Number(n) === 1 ? one : (many === undefined ? one + 's' : many)}`; }
     const agentOwnerCache = new Map();   // agent name -> owner id, kept across owner-view switches so open tabs keep their suffix
@@ -90,6 +125,7 @@
           // Signed in: recorded-call pieces the hub never acknowledged (a closed tab, a reload, a dead network) are sent now, one at a time (lib/ui-voice-call.js).
           try { ownerOnlyPaintAll(); } catch { /* the chat headers are not up yet */ }   // who this is decides which headers are read-only (canChangeAgent)
           if (window.hubMe && window.hubMe.user) setTimeout(() => { try { voiceRecResendPending((u, i) => fetch(u, i), { userId: window.hubMe.user.id }); } catch { /* the call page's code is not up yet */ } }, 0);
+          try { if (ownControlOn() && typeof AGENTS !== 'undefined' && AGENTS.length && !document.querySelector('#agent-list .own-new-agent')) renderAgents(); } catch { /* the list is not drawn yet: it draws the button itself */ }   // full control: the list was drawn before /api/me answered
         }
         else if (r.status === 401) {
           try { if (window.HubLooks) window.HubLooks.forgetTheme(window.HubLooks.storageOf(window)); } catch { /* blocked storage */ }   // no session: the last person's theme must not stay on this browser
@@ -148,6 +184,7 @@
       const id = String(b.id || '').replace(/^mic-/, '');
       const name = typeof voiceAgentName === 'function' ? voiceAgentName(id || undefined) : 'your agent';
       b.setAttribute('aria-label', `Talk to ${name}`); b.title = `Start a voice call with ${name}`;
+      try { if (typeof voiceMicLookApply === 'function') voiceMicLookApply(b); } catch { /* while voice gets ready the button keeps its getting-ready name */ }
     }
     // A saved question and its answer, in plain words (hubSimple.askText).
     function simpleAskText(role, content) {
@@ -632,7 +669,7 @@
       }
       if (pill.parentNode !== ctl || ctl.firstChild !== pill) ctl.insertBefore(pill, ctl.firstChild);
       if (pill.hidden !== !who) pill.hidden = !who;
-      if (!who) return;
+      if (!who) { if (typeof simpleModelPickPaint === 'function') simpleModelPickPaint(pill, null); return; }
       { const bang = pill.querySelector('.refusals-slot'); if (bang && bang.getAttribute('data-agent') !== who.agent) bang.setAttribute('data-agent', who.agent); if (typeof refusalsHeaderPaint === 'function') if (typeof refusalsHeaderPaint === 'function') refusalsHeaderPaint(); }
       const main = pill.querySelector('.st-main'), pic = pill.querySelector('.st-pic'), nm = pill.querySelector('.st-pname');
       if (pic.textContent !== who.icon) pic.textContent = who.icon;
@@ -645,10 +682,40 @@
       // the idle call button names the same agent (a rename): its labels only, never its icon (no DOM change in the chat panels)
       const cont = document.querySelector('#chat-panels .chat-container.active');
       const mic = cont ? document.getElementById(`mic-${String(cont.id || '').replace(/^panel-/, '')}`) : null;
-      if (mic && mic.classList.contains('simple-call') && !mic.classList.contains('call') && !mic.hasAttribute('data-press')) {
+      if (mic && mic.classList.contains('simple-call') && !mic.classList.contains('call') && !mic.classList.contains('voice-getting') && !mic.hasAttribute('data-press')) {
         const ml = `Talk to ${who.name}`;
         if (mic.getAttribute('aria-label') !== ml) { mic.setAttribute('aria-label', ml); mic.title = `Start a voice call with ${who.name}`; }
       }
+      if (typeof simpleModelPickPaint === 'function') simpleModelPickPaint(pill, who);
+    }
+    // Simple, a member with full control: a model picker beside the pill for an agent they OWN (their models only: GET /api/my-models). The same change
+    // as the header picker (queueModelChange: POST /api/agents/<name>/model); a refusal shows the hub's own words. Nothing for anyone else.
+    function simpleModelPickPaint(pill, who) {
+      let sel = pill.querySelector('.st-model');
+      const rec = who ? (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === who.agent) : null;
+      if (!who || !rec || !ownControlOn() || !ownsAgent(rec)) { if (sel) sel.remove(); return; }
+      if (!sel) {
+        sel = document.createElement('select'); sel.className = 'st-model'; sel.setAttribute('aria-label', "Change this agent's model"); sel.title = "Change this agent's model";
+        sel.addEventListener('change', () => {
+          const chat = findSoloChat(sel.dataset.agent || '');
+          const back = () => { const r = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a && a.name === sel.dataset.agent); const m = (chat && chats[chat.id] && chats[chat.id].model) || (r && r.model) || ''; if (m) sel.value = m; };
+          if (!chat) { back(); return; }
+          queueModelChange(chat.id, sel.value).then(back, back);
+        });
+        pill.insertBefore(sel, pill.querySelector('.st-chev'));
+      }
+      const key = `${who.agent}|${rec.model || ''}`;
+      if (sel.dataset.key === key) return;
+      sel.dataset.key = key; sel.dataset.agent = who.agent;
+      modelList().then(({ models, billing, paid }) => {
+        if (sel.dataset.key !== key) return;
+        sel.textContent = '';
+        const cur = String(rec.model || '');
+        const add = (m, text) => { const o = document.createElement('option'); o.value = m; o.textContent = text; sel.appendChild(o); };
+        if (cur && !models.includes(cur)) add(cur, billingDisplay(cur, true));
+        for (const m of models) add(m, (billing[m] && (billing[m].short || billing[m].display)) || billingDisplay(m, true));   // a paid model's words already say "costs money for each use" (modelList)
+        sel.hidden = false; sel.value = cur;
+      }, () => { if (sel.dataset.key === key) { sel.hidden = true; sel.dataset.key = ''; } });
     }
 
     // The mode switch (Advanced header, and top right in Simple) and, in Simple, the theme button next to it.
@@ -1427,6 +1494,26 @@
       return tz && tz !== mine ? `${t} (${tz.replace(/_/g, ' ')} time)` : t;
     }
     const bkSize = (n) => n == null ? '?' : n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
+    // "Skipped 6 folders that can be rebuilt or were marked scratch (61 GB)" + the list behind "Show them" (sf = the backup's skippedFolders)
+    const bkSkipSize = (sf) => sf.bytes == null ? '' : ` (${sf.atLeast ? 'at least ' : ''}${bkSize(sf.bytes)})`;
+    function bkSkippedHtml(sf) {
+      if (!sf) return '';
+      const n = Number(sf.folders) || 0, top = Array.isArray(sf.top) ? sf.top : [], ign = Number(sf.markersIgnored) || 0;
+      if (n <= 0 && ign <= 0) return '';
+      const ignText = ign > 0 ? `${ign} marker${ign === 1 ? ' was' : 's were'} ignored because the folder is always backed up or the marker is a link.` : '';
+      if (n <= 0) return `<div class="bk-dim">${esc(ignText)}</div>`;
+      const nice = (p) => String(p || '').replace(/^home\//, '');
+      const rows = top.map(f => `<div class="bk-dim">${esc(nice(f.path))}: ${esc(f.why || '')}, ${f.atLeast ? 'at least ' : ''}${esc(bkSize(f.bytes))}</div>`).join('');
+      const more = n > top.length ? `<div class="bk-dim">and ${esc(String(n - top.length))} smaller one${n - top.length === 1 ? '' : 's'}</div>` : '';
+      return `<div>Skipped ${esc(String(n))} folder${n === 1 ? '' : 's'} that can be rebuilt or ${n === 1 ? 'was' : 'were'} marked scratch${esc(bkSkipSize(sf))}</div><details><summary>Show them</summary>${rows}${more}${ign > 0 ? `<div class="bk-dim">${esc(ignText)}</div>` : ''}</details>`;
+    }
+    // The restore warning's sentence for the folders a backup left out (same words in the terminal: scripts/hub-cli.js restoreWarning)
+    function bkSkippedRestoreNote(sf) {
+      const n = sf && Number(sf.folders) || 0; if (n <= 0) return '';
+      const one = n === 1, sz = bkSkipSize(sf);
+      return one ? `1 folder was left out of this backup because it can be rebuilt or was marked scratch${sz}. The restored setup won't have it: the agent that uses a Python environment or installed packages makes it again. If this computer still has that folder, it is set aside with your current setup and comes back only if you undo the restore within 7 days.`
+        : `${n} folders were left out of this backup because they can be rebuilt or were marked scratch${sz}. The restored setup won't have them: the agent that uses a Python environment or installed packages makes them again. If this computer still has those folders, they are set aside with your current setup and come back only if you undo the restore within 7 days.`;
+    }
     const bkPlaceName = (p) => p.kind === 'local' ? 'This computer' : p.kind === 'module' ? (p.label || p.id) : ((bkState && bkState.folders || []).find(f => f.dir === p.dir) || {}).label || p.dir;
     async function bkApi(url, body, method = 'POST') {
       const r = await fetch(url, { method, credentials: 'include', headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -1470,7 +1557,8 @@
       const lastText = run ? `Backing up… <span class="bk-dim">(${esc(run.step || 'starting')})</span>`
         : s.lastError ? `The last backup failed: ${esc(s.lastError.message)}`
         : last ? `✓ <b>Last backup: ${esc(bkWhen(last.created))}</b> · ${esc(bkSize(last.size))}${last.skipped ? ` · <span class="bk-dim">${esc(String(last.skipped))} file${last.skipped === 1 ? '' : 's'} left out (changing or unreadable)</span>` : ''}` : 'No backup yet.';
-      html += `<div class="bk-strip ${s.lastError && !run ? 'bk-bad' : last || run ? 'bk-ok' : 'bk-warn'}"><span class="bk-strip-text">${lastText}</span><button class="st-test-btn bk-primary" id="bk-now" onclick="backUpNow(this)"${run ? ' disabled' : ''}>Back up now</button></div>`;
+      const skipHtml = !run && !s.lastError && last ? bkSkippedHtml(last.skippedFolders) : '';
+      html += `<div class="bk-strip ${s.lastError && !run ? 'bk-bad' : last || run ? 'bk-ok' : 'bk-warn'}"><span class="bk-strip-text">${lastText}${skipHtml}</span><button class="st-test-btn bk-primary" id="bk-now" onclick="backUpNow(this)"${run ? ' disabled' : ''}>Back up now</button></div>`;
       const sc = s.schedule || {}, ni = s.nightly || {};
       html += `<div class="bk-sub">When</div>`;
       const nextText = ni.paused ? 'paused until you press Resume' : ni.waitingSince ? 'waiting for working agents (up to 30 minutes)' : ni.due ? 'next: in a moment' : ni.nextRun ? `next: ${esc(bkWhen(ni.nextRun))}` : '';
@@ -1513,7 +1601,7 @@
     // Nightly backups: on or off, the time (in the hub's zone), how many to keep. Keeping fewer lets older nightly
     // backups go at the next night, so it asks for the account password again (like the other backup settings).
     function bkScheduleDialog() {
-      const sc = (bkState && bkState.schedule) || {}, tz = bkState && bkState.nightly && bkState.nightly.tz;
+      const sc = (bkState && bkState.schedule) || {}, tz = bkState && bkState.nightly && bkState.nightly.tz, s0 = bkState && bkState.skipRebuildable;
       let mine = ''; try { mine = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
       const o = bkOverlay('bk-sch-overlay', `<div id="bk-sch-body"><h3>Nightly backups</h3>
         <label class="bk-check"><input type="checkbox" id="bk-sch-on"${sc.enabled !== false ? ' checked' : ''}> Make a backup every night</label>
@@ -1521,6 +1609,8 @@
         <label class="bk-label" for="bk-sch-kn">Keep the newest nightly backups</label><input type="number" id="bk-sch-kn" min="1" max="60" step="1" value="${esc(String(sc.keepNightly || 7))}">
         <label class="bk-label" for="bk-sch-kw">And one backup from each of the last … weeks</label><input type="number" id="bk-sch-kw" min="0" max="52" step="1" value="${esc(String(sc.keepWeekly ?? 4))}">
         <p class="bk-p">After each night's backup, older nightly backups are deleted, on this computer and in your backup folders (only the copies My Maestro put there). Backups made with Back up now are never deleted by this. If agents are working at that time, the backup waits up to 30 minutes for them, then goes ahead. A computer that was off or asleep makes the backup when it is next on, the same day.</p>
+        <label class="bk-check"><input type="checkbox" id="bk-skip-rebuild"${s0 !== false ? ' checked' : ''}> Skip rebuildable and scratch folders</label>
+        <p class="bk-p">Leaves out Python environments, installed packages and caches, and folders your agents marked as scratch. The agent that uses them makes them again. Applies to every backup, not only the nightly one. We recommend leaving this on.</p>
         ${bkAccountRow('bk-sch')}
         <div class="bk-msg" id="bk-sch-msg"></div>
         <div class="bk-actions"><button class="st-btn secondary" onclick="dialogRequestClose(this)">Cancel</button><button class="st-btn" id="bk-sch-go">Save</button></div></div>`);
@@ -1534,7 +1624,7 @@
       if (!/^\d{2}:\d{2}$/.test(at)) { msg.textContent = 'Choose a time like 03:30.'; return; }
       go.disabled = true; msg.textContent = 'Saving…';
       try {
-        const r = await bkApi('/api/backups/schedule', { schedule: { enabled: v('bk-sch-on').checked, at, keepNightly: kn, keepWeekly: kw }, password: (v('bk-sch-acct') || {}).value || '', code: (v('bk-sch-code') || {}).value || '' });
+        const r = await bkApi('/api/backups/schedule', { schedule: { enabled: v('bk-sch-on').checked, at, keepNightly: kn, keepWeekly: kw }, skipRebuildable: v('bk-skip-rebuild').checked === true, password: (v('bk-sch-acct') || {}).value || '', code: (v('bk-sch-code') || {}).value || '' });
         const next = r.nightly && r.nightly.nextRun;
         v('bk-sch-body').innerHTML = `<h3>✓ Saved</h3><p class="bk-p">${r.schedule.enabled ? `A backup is made every night at ${esc(bkAt(r.schedule.at, r.nightly && r.nightly.tz))}${next ? `; the next one ${esc(bkWhen(next))}` : ''}.` : 'Nightly backups are off. Backups are made only when you press Back up now.'}</p><div class="bk-actions"><button class="st-btn" onclick="dialogRequestClose(this)">Done</button></div>`;
         loadBackups();
@@ -1829,6 +1919,7 @@
       if (rep.linksDropped && rep.linksDropped.length) notes.push(`${rep.linksDropped.length} link${rep.linksDropped.length === 1 ? '' : 's'} in the backup pointed outside My Maestro and ${rep.linksDropped.length === 1 ? 'is' : 'are'} left out.`);
       if (b.working && b.working.length) notes.push(`When the backup was made, ${b.working.map(esc).join(', ')} ${b.working.length === 1 ? 'was' : 'were'} working: their last steps may be missing.`);
       if (rep.skipped && rep.skipped.length) notes.push(`${rep.skipped.length} file${rep.skipped.length === 1 ? ' was' : 's were'} left out of this backup when it was made (changing, unreadable, or leading outside its folder): ${rep.skipped.slice(0, 3).map(x => esc(x.path)).join(', ')}${rep.skipped.length > 3 ? '…' : ''}.`);
+      if (rep.skippedFolders && rep.skippedFolders.folders > 0) notes.push(esc(bkSkippedRestoreNote(rep.skippedFolders)));
       notes.push('Your current setup is kept, so you can <b>undo this restore for 7 days</b> (anything done after the restore is lost if you undo).');
       const totp = !!(window.hubMe && window.hubMe.user && window.hubMe.user.totpEnabled);
       body.innerHTML = `<h3 class="bk-danger-title">⚠ Replace everything with the backup from ${esc(bkWhen(b.created))}?</h3>
@@ -3144,6 +3235,28 @@
       TasksView.onData(paintTasksLink);
       setTimeout(paintTasksLink, 2500);
       setInterval(() => { if (!document.hidden && !(TasksView._state && TasksView._state.box)) paintTasksLink(); }, 60000);
+    }
+    // The Boards panel (lib/ui-boards.js): the shared notes agents keep for a team, docked beside the chat like Tasks. Its Settings door shows for an
+    // admin only while the behaviour change 'team-boards' is on (GET /api/boards says so; a member gets 403 and the Settings door stays hidden).
+    function openBoardsPanel() {
+      if (typeof BoardsView === 'undefined') return;
+      const overlay = gsModal('<div id="boards-panel"></div>', { dock: true, title: 'Boards' });
+      const box = overlay.querySelector('#boards-panel');
+      if (box) BoardsView.open(box, { heading: false, agents: () => (typeof AGENTS !== 'undefined' && Array.isArray(AGENTS) ? AGENTS : []) });
+      tasksDock(overlay);
+      overlay.__dialogClose = () => { try { BoardsView.close(); } catch { /* already closed */ } tasksUndock(); overlay.remove(); };
+    }
+    // The entry is a door row in Settings (the top bar holds only Workers, Tasks, Files, Scheduler, Settings, Help and Reload).
+    let boardsAvailable = false;
+    async function boardsEntryPaint() {
+      if (typeof BoardsView === 'undefined') return;
+      boardsAvailable = !!(isHubAdmin() && await BoardsView.available());
+      const d = document.getElementById('st-door-boards');
+      if (d) d.style.display = boardsAvailable ? '' : 'none';
+    }
+    if (typeof BoardsView !== 'undefined') {
+      setTimeout(boardsEntryPaint, 3000);
+      setInterval(() => { if (!document.hidden) boardsEntryPaint(); }, 300000);
     }
     async function openSchedulePanel(flash) {
       const dock = { dock: true, title: '📅 Task scheduler' };
@@ -4926,6 +5039,7 @@
         ${stDoorHtml('modules', 'Data connectors', 'Outside services such as Google Drive and Oura, each with a guided setup.', "location.href='/modules'")}
         ${stDoorHtml('remote', 'Remote computers', "Open another computer's desktop from here (shown while the connector is on).", "location.href='/modules#remote-computers'", { hidden: remoteComputersOk !== true })}
         ${stDoorHtml('wallets', 'Wallets', 'Trading wallets on-chain: balances, sending and keys for your agents.', 'openWalletPanel()')}
+        ${stDoorHtml('boards', 'Boards', 'The shared notes your agents keep for a team (shown to an admin while team boards are on).', 'openBoardsPanel()', { hidden: !boardsAvailable })}
       </div>`;
       // Links (lib/ui-net-links.js): MyMaestroNet links to other Maestros and devices; admins only. Off: one paragraph says what it is.
       if (isHubAdmin()) {
@@ -5224,6 +5338,8 @@
       {
         const wsc = (data && data.webSearch) || {};
         const wfc = (data && data.webFetch) || {};
+        // Shown while no list is saved; the same as DEFAULT_SITES in lib/verified-figures.js (a test compares them).
+        const DEFAULT_OFFICIAL_SITES = ['floridarevenue.com'];
         const keys = wsc.keys || {};
         const selWs = (id, opts, cur) => `<select id="${id}" style="padding:4px;min-width:0;max-width:100%">${opts.map(([v, l]) => `<option value="${v}" ${cur === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
         const keyRow = (id, label, note) => `<div class="st-row"><label style="flex-basis:150px">${label}</label><input type="password" id="st-ws-key-${id}" placeholder="${keys[id] ? esc(keys[id]) : 'Not set'}" style="width:260px" autocomplete="off"> <span class="st-hint" style="margin:0 0 0 8px">${note}</span></div><div class="pg-slot st-pg" data-pg-id="${id}" style="margin:2px 0 8px 158px">${window.hubProviderGuide ? hubProviderGuide.html(id) : ''}</div>`;   // brave, serper, tavily: the shared guide under the row
@@ -5238,9 +5354,11 @@
         ${keyRow('tavily', 'Tavily key', 'tavily.com; results made for AI')}
         <div class="st-row"><label style="flex-basis:150px">Perplexity</label><span class="st-hint" style="margin:0">uses the Perplexity provider key above. <span id="st-ws-pplx"></span></span></div>
         <div class="st-row" style="flex-wrap:wrap;row-gap:6px"><label style="flex-basis:150px">SearXNG URL</label><input type="text" id="st-ws-searxng" value="${esc((wsc.searxng && wsc.searxng.url) || '')}" placeholder="http://127.0.0.1:8890" style="flex:1 1 180px;min-width:0;max-width:260px"> <button class="st-test-btn" data-setting="OPT-0487" onclick="searxngStart()">Run SearXNG here (Docker)</button><button class="st-test-btn" onclick="searxngStop()">Stop it</button></div>
-        <div class="st-row"><label style="flex-basis:150px">Private addresses</label>${selWs('st-wf-private', [['admin', 'admin-side agents may fetch them (default)'], ['none', 'nobody'], ['all', 'every agent']], wfc.allowPrivate || 'admin')}</div>
+        <div class="st-row"><label style="flex-basis:150px">Private addresses</label>${selWs('st-wf-private', [['none', 'nobody (default)'], ['admin', 'admin-side agents may fetch them'], ['all', 'every agent']], wfc.allowPrivate || 'none')}</div>
         <div class="st-row"><label style="flex-basis:150px" for="st-wf-render">Browser rendering</label>${selWs('st-wf-render', [['auto', 'auto (when the plain fetch is empty)'], ['off', 'off'], ['always', 'always']], wfc.render || 'auto')}</div>
         <div class="st-row"><label style="flex-basis:150px">Jina Reader</label><label style="flex:1;min-width:0;display:flex;gap:6px;align-items:center;text-align:left;cursor:pointer"><input type="checkbox" id="st-wf-jina" ${wfc.jina ? 'checked' : ''}> Fallback reader (sends the URL to r.jina.ai)</label></div>
+        <div class="st-row" style="flex-wrap:wrap;row-gap:6px"><label style="flex-basis:150px" for="st-wf-sites">More official sites</label><input type="text" id="st-wf-sites" value="${esc((data && data.verifiedFigures && Array.isArray(data.verifiedFigures.sites) ? data.verifiedFigures.sites : DEFAULT_OFFICIAL_SITES).join(', '))}" style="flex:1 1 180px;min-width:0"></div>
+        <div class="st-hint" style="margin-left:158px">Figures your agents check must come from an official page. Government sites always count (.gov, .mil, state and national government addresses). Add others here, separated by commas.</div>
         <div class="st-row"><label style="flex-basis:150px"></label><button class="st-test-btn" onclick="saveWebSearch()">Save web settings</button><span id="st-ws-state" style="font-size:0.8rem;color:var(--text-dim);margin-left:8px"></span></div>
         <div id="st-ws-status" class="st-hint" style="margin-left:158px"></div>
         <div class="st-row"><label style="flex-basis:150px">Try a search</label><input type="text" id="st-ws-try" placeholder="query" style="flex:1" onkeydown="if(event.key==='Enter')tryWebSearch()"> ${selWs('st-ws-try-backend', [['', 'chain'], ['brave', 'brave'], ['perplexity', 'perplexity'], ['serper', 'serper'], ['tavily', 'tavily'], ['searxng', 'searxng'], ['duckduckgo', 'duckduckgo']], '')}<button class="st-test-btn" onclick="tryWebSearch()">Search</button></div>
@@ -5713,7 +5831,7 @@
       const stuckBad = Object.values(v.stuck || {}).some(x => x && x.count >= 3);
       const problem = st.includes('fail') || stuckBad || Object.keys(since).length > 0;
       const worked = st.includes('pass') || st.includes('fail');
-      stSum('status', 'selfcheck', !run && !problem ? 'Self-check: not checked yet' : problem ? 'Self-check: problem found' : !worked ? "Self-check: couldn't run" : 'Self-check: all fine', problem);
+      stSum('status', 'selfcheck', !run && !problem && v.settings && v.settings.enabled === false ? 'Self-check: off' : !run && !problem ? 'Self-check: not checked yet' : problem ? 'Self-check: problem found' : !worked ? "Self-check: couldn't run" : 'Self-check: all fine', problem);
     }
     function scMsg(text, bad = true) {
       const m = document.getElementById('st-sc-msg'); if (!m) return;
@@ -6456,15 +6574,17 @@ document.addEventListener('click', csHealthButtonClick);
       }
     }
     async function saveWebSearch(opts = {}) {
-      const saved = dialogGuard.savePoint(['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina'].map(id => document.getElementById(id)));
+      const saved = dialogGuard.savePoint(['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina', 'st-wf-sites'].map(id => document.getElementById(id)));
       const state = document.getElementById('st-ws-state');
       const keys = {}, sent = {};   // sent: each key field as it was when Save was pressed
       for (const k of ['brave', 'serper', 'tavily']) { const v = (document.getElementById(`st-ws-key-${k}`) || {}).value || ''; if (v.trim()) { keys[k] = v.trim(); sent[k] = v; } }
+      const sites = document.getElementById('st-wf-sites');   // no field: nothing sent, so the saved list stays
       const body = {
         order: (document.getElementById('st-ws-order').value || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
         keys,
         searxng: { url: document.getElementById('st-ws-searxng').value || '' },
         fetch: { allowPrivate: document.getElementById('st-wf-private').value, render: document.getElementById('st-wf-render').value, jina: document.getElementById('st-wf-jina').checked },
+        officialSites: sites ? (sites.value || '').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean) : undefined,
       };
       try {
         const r = await (await stSaveFetch('/api/websearch/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(body) })).json();
@@ -6554,7 +6674,7 @@ document.addEventListener('click', csHealthButtonClick);
         const rec = document.getElementById('st-cl-recent');
         if (rec) {
           const rows = (d.recent || []).slice(0, 30);
-          const short = (m) => String(m || '').split('/').pop() || '-';
+          const short = (m) => modelTail(m || '') || '-';
           const pad = (v, n) => String(v == null ? '' : v).padEnd(n).slice(0, n);
           rec.textContent = rows.length ? ['time     agent        verdict    keyword    would pick        ran               via', ...rows.map(r => {
             const t = new Date(r.ts).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -8440,7 +8560,7 @@ document.addEventListener('click', csHealthButtonClick);
         if (!r.ok || !d.success) { sel.value = prev; alert(`Could not change the model: ${hubWhyRefused(d, r.status)}`); return; }
         sel.dataset.model = model;
         const a = (AGENTS || []).find(x => x.name === agent); if (a) a.model = model;
-        hubToast(`${agentDisplayName(agent)} now runs on ${model.split('/').pop()} from its next turn`);
+        hubToast(`${agentDisplayName(agent)} now runs on ${modelTail(model)} from its next turn`);
         setTimeout(loadPlanBox, 400);
       } catch (e) { sel.value = prev; alert(`Could not change the model: ${e.message}`); }
       finally { release(); }
@@ -8775,7 +8895,7 @@ document.addEventListener('click', csHealthButtonClick);
     // The main Save also runs each section of this dialog that has its own Save button, when that section's fields changed
     // (one at a time: several post to /api/settings). A section that did not change sends nothing.
     const ST_SECTION_SAVES = [
-      { label: 'Web search and fetch', fields: () => ['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina'].map(id => document.getElementById(id)), save: (o) => saveWebSearch(o) },
+      { label: 'Web search and fetch', fields: () => ['st-ws-key-brave', 'st-ws-key-serper', 'st-ws-key-tavily', 'st-ws-order', 'st-ws-searxng', 'st-wf-private', 'st-wf-render', 'st-wf-jina', 'st-wf-sites'].map(id => document.getElementById(id)), save: (o) => saveWebSearch(o) },
       { label: 'Auto model classifier', fields: () => ['st-cl-backend', 'st-cl-provider', 'st-cl-model', 'st-cl-think', 'st-cl-floor', 'st-cl-keep', 'st-cl-shadow'].map(id => document.getElementById(id)), save: (o) => saveClassifier(o) },
       { label: 'Member defaults', fields: () => ['st-mp-web', 'st-mp-read_outside', 'st-mp-write_outside', 'st-mp-send'].map(id => document.getElementById(id)), save: (o) => saveMemberPolicy(o) },
       { label: 'Sandbox defaults', fields: () => ['st-sb-member', 'st-sb-admin', 'st-tools-default'].map(id => document.getElementById(id)), save: (o) => saveSandboxDefaults(o) },
@@ -10218,6 +10338,7 @@ document.addEventListener('click', csHealthButtonClick);
       </div>`;
 
       let html = groupActions + '<div id="agent-active-group" class="agent-group active-group" data-category="active" hidden></div>';
+      html = ownNewAgentButton() + html;   // a member with full control: "New agent" above the list (nothing for everybody else)
       categories.forEach(cat => {
         const agents = grouped[cat.key] || [];
         if (agents.length === 0) return;
@@ -10474,12 +10595,13 @@ document.addEventListener('click', csHealthButtonClick);
       } catch { /* cosmetic */ }
     }
     function agentButton(agent) {
-      const shortModel = agent.autoModel ? 'Auto' : (/^linked\//.test(agent.model || '') && agent.modelName) ? String(agent.modelName) : agent.model.split('/').pop().substring(0, 24);   // a model shared by a linked computer reads as the server names it ('Sonnet 5.5 on Peer's Maestro'), like the picker
+      const shortModel = agent.autoModel ? 'Auto' : (/^linked\//.test(agent.model || '') && agent.modelName) ? String(agent.modelName) : modelTail(agent.model).substring(0, 24);   // a model shared by a linked computer reads as the server names it ('Sonnet 5.5 on Peer's Maestro'), like the picker
       // Every agent-supplied field (display, specialty, blurb, icon, model) is escaped: a stored name must
       // never become markup, whatever the server accepted or an older agents.json holds.
       const displayName = hubEsc(agent.display || capName(agent.name));
       const linkedRow = typeof AgentDot !== 'undefined' && AgentDot.isLinked(agent);
-      const subtitle = hubEsc(agent.specialty || shortModel);
+      const plainDefault = !agent.autoModel && /\/default$/.test(agent.model || '');   // the provider's default model: its name says little, so the description stands in the line (the phone's words) and the model moves to the hover text
+      const subtitle = hubEsc(agent.specialty || (plainDefault && agent.blurb) || shortModel);
       const subtitleShown = linkedRow ? hubEsc(AgentDot.onPeerLevel(agent)) : subtitle;   // a linked agent: 'on <peer>' stands where the model would be
       const safeName = hubEsc(agent.name);
       const safeModel = hubEsc(agent.model || '');
@@ -10504,7 +10626,7 @@ document.addEventListener('click', csHealthButtonClick);
           ? `<span class="cyber-tag billing-api" title="This agent runs on a provider API key: billed per token to your API credits, not to a subscription">API $</span>`
           : '');
 
-      const tip = hubEsc(agent.blurb || `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
+      const tip = hubEsc(agent.blurb ? agent.blurb + (plainDefault ? ` · ${shortModel}` : '') : `${capName(agent.category || 'specialist')} agent · ${shortModel}`);
       const tipShown = linkedRow ? hubEsc(AgentDot.linkedTip(agent.blurb, agent)) : tip;
       const buildLine = buildLineHtml(agent);   // a main with no team: 'Solo · Build team' takes the model line's place, so every row has one height
       return `<button class="agent-btn ${hubEsc(agent.type || '')}"
@@ -11699,7 +11821,7 @@ document.addEventListener('click', csHealthButtonClick);
           const text = span.querySelector('.agent-name-text');
           const sel = span.querySelector('.model-pick');
           if (text) text.textContent = chat.display || capName(chat.agent);
-          else span.textContent = `${chat.display || capName(chat.agent)} (${chat.autoModel ? 'Auto' : String(chat.model || '').split('/').pop()})`;
+          else span.textContent = `${chat.display || capName(chat.agent)} (${chat.autoModel ? 'Auto' : modelTail(chat.model || '')})`;
           if (sel) {
             const m = String(chat.model || '');
             if (m && !chat.autoModel && ![...sel.options].some(o => o.value === m)) sel.insertAdjacentHTML('afterbegin', `<option value="${esc(m)}">${esc(billingDisplay(m, true))}</option>`);
@@ -11713,7 +11835,7 @@ document.addEventListener('click', csHealthButtonClick);
       const span = label();
       if (span && ev.model && ev.model !== chat.model && !chat._pendingAgentNote) {
         const n = document.createElement('span'); n.className = 'agent-switch-note'; n.style.cssText = 'opacity:.7;font-size:.85em;margin-left:6px';
-        n.textContent = `→ ${String(ev.model).split('/').pop()} after this turn`; span.after(n); chat._pendingAgentNote = n;
+        n.textContent = `→ ${modelTail(ev.model)} after this turn`; span.after(n); chat._pendingAgentNote = n;
       }
       if (chat._agentUpdateTimer) clearInterval(chat._agentUpdateTimer);
       chat._agentUpdateTimer = setInterval(() => {
@@ -11745,7 +11867,7 @@ document.addEventListener('click', csHealthButtonClick);
     // While Claude agents run on the API key (the plan used up, the fallback on): the current model's label says so (lib/ui-plan-fix.js keyLabel).
     function keyPickLabel(model) { try { return (typeof PlanFix !== 'undefined' && PlanFix.keyLabel(model, planLast, Date.now())) || ''; } catch { return ''; } }
     function billingDisplay(model, compact = false) {
-      const m = String(model || ''); const p = m.includes('/') ? m.split('/')[0] : ''; const name = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m;
+      const m = String(model || ''); const p = m.includes('/') ? m.split('/')[0] : ''; const tail = m.includes('/') ? m.slice(m.indexOf('/') + 1) : m; const name = tail === 'default' ? modelTail(m) : tail;
       const full = p === 'claude-sdk' ? 'Subscription (Claude sign-in)' : (p === 'codex-cli' || p === 'codex') ? 'Subscription (ChatGPT)' : ['anthropic', 'openai', 'google', 'perplexity', 'openrouter'].includes(p) ? 'API $' : ['lmstudio', 'ollama', 'omlx', 'ninfer', 'local'].includes(p) ? `Local (${p})` : '?';
       const short = full.startsWith('Subscription') ? 'Subscription' : full.startsWith('Local') ? 'Local' : full;
       return `${name} · ${compact ? short : full}`;   // model first: the name is what the operator looks for
@@ -11772,6 +11894,14 @@ document.addEventListener('click', csHealthButtonClick);
     let __modelListCache = null;
     async function modelList() {
       if (__modelListCache) return __modelListCache;
+      if (ownControlOn()) {   // a member with full control: the models of GET /api/my-models (what an admin allowed them), in the same picker
+        const m = await window.hubOwnAgents.loadModels((u, i) => fetch(u, i));
+        const billing = {};   // the picker's words are billing[m].short: a paid model says so there ("costs money for each use")
+        for (const [id, b] of Object.entries(m.billing)) billing[id] = m.paid[id] ? { ...b, short: [b.short || b.display || '', window.hubOwnAgents.TEXT.paid].filter(Boolean).join(' · ') } : b;
+        __modelListCache = { models: m.models, transport: {}, billing, health: {}, paid: m.paid };
+        setTimeout(() => { __modelListCache = null; }, 5 * 60000);
+        return __modelListCache;
+      }
       const r = await fetch('/api/models', { credentials: 'include' });
       const d = await r.json();
       __modelListCache = { models: d.models || [], transport: d.transport || {}, billing: d.billing || {}, health: d.health || {} };
@@ -11829,6 +11959,8 @@ document.addEventListener('click', csHealthButtonClick);
       if (line) { line.hidden = !locked; line.textContent = locked ? OWNER_ONLY_TEXT : ''; if (linked) line.textContent = `This agent lives ${AgentDot.onPeer(linkedRec)}. Change it there.`; }
       const m = document.getElementById(`model-pick-${chatId}`);
       if (m && linked) m.hidden = true;
+      // Full control: the model picker is for the agents they OWN (their models only); an agent only shared with them has none. Back to as it was when the switch goes.
+      if (m && !linked && m.dataset && typeof ownControlOn === 'function') { if (ownControlOn() && locked) { m.hidden = true; m.dataset.ownHidden = '1'; } else if (m.dataset.ownHidden) { m.hidden = false; delete m.dataset.ownHidden; } }
       const nameText = linked ? document.querySelector(`#panel-${chatId} .agent-name-text`) : null;
       if (nameText) nameText.textContent = `${chat.display || capName(chat.agent)}, ${AgentDot.onPeer(linkedRec)}`;   // '<display>, on <peer>'
       if (m) { m.disabled = locked; m.title = locked ? MODEL_OWNER_ONLY_TEXT : (chat.autoModel ? AUTO_TIP : "Change this agent's model from here. Claude to Claude keeps the session; another provider continues from the conversation history. A change made while the agent is busy applies after this turn."); }
@@ -11852,7 +11984,7 @@ document.addEventListener('click', csHealthButtonClick);
       const chat = chats[chatId];
       sel.dataset.filled = 'pending';
       try {
-        const { models, billing, health } = await modelList();
+        const { models, billing, health, paid } = await modelList();
         const cur = String(chat.model || '');
         // Groups by vendor (Anthropic, OpenAI, Google, ...); every line starts with the route: "API / gpt-6-astra",
         // "Subscription (Claude sign-in) / claude-fable-5-1". The route is in the text, not in a grey group label.
@@ -11864,6 +11996,7 @@ document.addEventListener('click', csHealthButtonClick);
           html += `<optgroup label="${esc(label)}">` + rows.map(m => `<option value="${esc(m)}"${m === cur ? ' selected' : ''}>${esc(((billing[m] && billing[m].short) || billingDisplay(m, true)) + healthNote(health && health[m]))}</option>`).join('')
             + (label.startsWith('OpenRouter') ? `<option value="${OR_MORE}">🔎 More OpenRouter models…</option>` : '') + '</optgroup>';
         }
+        if (paid) html = html.split(`<option value="${OR_MORE}">🔎 More OpenRouter models…</option>`).join('');   // a member with full control: the search over the whole catalogue is an admin's
         // The last line of the picker opens the agent card at its Model row (P3-8); the picker itself is unchanged.
         if (typeof window !== 'undefined' && window.hubAgentCard) html += `<optgroup label="Settings"><option value="__card__">${esc(agentCardLastLine(chat.agent))}</option></optgroup>`;   // "__card__" is CARD_PICK
         sel.innerHTML = html; sel.value = cur;
@@ -12027,9 +12160,10 @@ document.addEventListener('click', csHealthButtonClick);
     // reply. Subscription models (Claude, Codex) are not tested per request.
     async function testBeforeSwitch(model) {
       if (!String(model).includes('/') || /^(claude-sdk|codex-cli|codex)\//.test(model)) return true;
+      if (typeof ownControlOn === 'function' && ownControlOn()) return true;   // a member's models are the ones an admin allowed them; the test route is an admin's, and the hub checks the model itself
       const h = ((__modelListCache && __modelListCache.health) || {})[model];
       if (h && h.state === 'ok') return true;   // it has answered here
-      const name = String(model).split('/').pop();
+      const name = modelTail(model);
       hubToast(`Testing ${name} before switching…`, 90000);
       let r = null;
       const post = () => fetch('/api/models/test', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }) });
@@ -12155,7 +12289,7 @@ document.addEventListener('click', csHealthButtonClick);
         const msg = document.getElementById('or-pick-msg'); if (msg) msg.textContent = `Testing ${id}…`;
         const passed = await testBeforeSwitch(model);
         if (slot.stale()) { closeOrPicker(); return; }   // another choice was made meanwhile: it wins
-        if (!passed) { if (btn) btn.disabled = false; if (msg) msg.textContent = `Not switched: ${chat.display || capName(chat.agent)} stays on ${String(chat.model || '').split('/').pop()}.`; return; }   // a send waiting on it is not sent (not saved)
+        if (!passed) { if (btn) btn.disabled = false; if (msg) msg.textContent = `Not switched: ${chat.display || capName(chat.agent)} stays on ${modelTail(chat.model || '')}.`; return; }   // a send waiting on it is not sent (not saved)
         if (msg) msg.textContent = `Switching to ${id}…`;
         const v = orPickView ? orPickView.view : {};
         let note = '';
@@ -15411,10 +15545,11 @@ document.addEventListener('click', csHealthButtonClick);
       const p = s.lastProbe || {};
       if (s.online === false) return 'unreachable';
       const st = Number(p.status);
+      const signal = s.pageStarted === true || (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000);
+      if (st === 503 && p.starting === true) return signal ? 'restarting' : 'starting';
       if (st === 502 || st === 503 || st === 504) return 'restarting';
       if (p.error && Number.isFinite(s.errorSince) && now - s.errorSince > 60000) return 'unreachable';
-      if (s.pageStarted === true) return 'restarting';
-      if (Number.isFinite(s.announcedAt) && s.announcedAt > 0 && now - s.announcedAt >= 0 && now - s.announcedAt <= 120000) return 'restarting';
+      if (signal) return 'restarting';
       return 'unreachable';
     }
     let hubAnnouncedAt = 0, hubPageRestartAt = 0;
@@ -15472,6 +15607,7 @@ document.addEventListener('click', csHealthButtonClick);
       source.addEventListener('provider_ramp', e => { const ev = parse(e); if (ev) upsertPacing(ev, 'ramping'); });
       source.addEventListener('provider_recovered', e => { const ev = parse(e); if (ev && ev.provider) clearPacing(ev.provider); });
       source.addEventListener('background', e => { const ev = parse(e); if (ev) onHubBackground(ev); });
+      source.addEventListener('boards_changed', e => { parse(e); if (typeof BoardsView !== 'undefined') BoardsView.onChanged(); });   // the Boards panel looks again (about a second later)
       source.addEventListener('tasks_changed', e => { parse(e); if (typeof TasksView !== 'undefined') TasksView.onChanged(); tasksLinkSoon(); });   // the Tasks panel looks again (about a second later); the sidebar link too
       source.addEventListener('turn_start', e => { const ev = parse(e); if (ev) onHubTurnStart(ev).catch(err => console.error('[hub-events]', err)); });
       source.addEventListener('turn_delta', e => { const ev = parse(e); if (ev) onHubTurnDelta(ev); });
@@ -15533,11 +15669,13 @@ document.addEventListener('click', csHealthButtonClick);
       source.addEventListener('agent_updated', e => { const ev = parse(e); if (ev) agentCardEmit('agent_updated', ev); });
       source.addEventListener('agent_renamed', e => { const ev = parse(e); if (ev) agentCardEmit('agent_renamed', ev); });
       source.addEventListener('settings_changed', e => { const ev = parse(e); if (ev) agentCardEmit('settings_changed', ev); });
+      // This person's account changed (an admin switched "Full control of their own agents" on or off): /api/me is read again and the pages redraw.
+      source.addEventListener('account_changed', () => { onAccountChanged(); });
       // A model or a search key changed: whether some agents still can't search the web (the search card) may have changed with it.
       source.addEventListener('agent_updated', () => { if (isHubAdmin()) searchSetupLoadSoon(); });
       source.addEventListener('settings_changed', () => { if (isHubAdmin()) searchSetupLoadSoon(); });
       // Plan limits: a family at its weekly limit runs on the substitute model; the plan refused a model outright.
-      source.addEventListener('model_fallback', e => { const ev = parse(e); if (ev) hubToast(`${ev.agent}: ${String(ev.from || '').split('/').pop()} is at ${ev.utilization != null ? Math.round(ev.utilization) + '% of its weekly limit' : 'its limit'}; running on ${String(ev.to || '').split('/').pop()} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'the window resets'}`); });
+      source.addEventListener('model_fallback', e => { const ev = parse(e); if (ev) hubToast(`${ev.agent}: ${modelTail(ev.from || '')} is at ${ev.utilization != null ? Math.round(ev.utilization) + '% of its weekly limit' : 'its limit'}; running on ${modelTail(ev.to || '')} until ${ev.resetsAt ? new Date(ev.resetsAt).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : 'the window resets'}`); });
       // Plan warnings and refusals (lib/plan-usage) are shown near the top, never as a pop-up over the input: the usage
       // badge next to each Claude agent's model, the sidebar chip, and the Settings box.
       source.addEventListener('plan_limit', e => { const ev = parse(e); if (!ev) return; refreshPlanChip(); if (document.getElementById('st-plan-section')) loadPlanBox(); });
@@ -16626,7 +16764,7 @@ document.addEventListener('click', csHealthButtonClick);
       const boxWas = box ? box.readOnly : false;
       const btnWas = btn ? btn.disabled : false;
       const target = (modelChanges[chat.agent] || {}).target;
-      const short = target === AUTO_PICK ? 'Auto' : String(target || 'the new model').split('/').pop();
+      const short = target === AUTO_PICK ? 'Auto' : modelTail(target || 'the new model');
       const note = `Switching ${chat.display || chat.agent} to ${short}… your message goes as soon as the switch is saved.`;
       const cancels = modelWaitCancels[chatId] || (modelWaitCancels[chatId] = new Set());
       const waitId = ++modelWaitSeq;   // this wait's own line
@@ -16667,7 +16805,7 @@ document.addEventListener('click', csHealthButtonClick);
       if (chats[chatId] !== chat) { modelWaitLine(chatId, waitId, ''); return 'closed'; }
       if (ended) {
         const t = (modelChanges[chat.agent] || {}).target;
-        const to = t === AUTO_PICK ? 'Auto' : String(t || target || 'the new model').split('/').pop();
+        const to = t === AUTO_PICK ? 'Auto' : modelTail(t || target || 'the new model');
         result(ended === 'cancelled'
           ? `Not sent: you cancelled while ${chat.display || chat.agent} was switching to ${to}. Your message is still in the box.`
           : `Not sent: the switch to ${to} didn't finish. Your message is still in the box; send it again when the model shows in the picker.`);
@@ -16682,8 +16820,8 @@ document.addEventListener('click', csHealthButtonClick);
       const wantAuto = (modelChanges[chat.agent] || {}).targetAuto;
       const saved = latest === AUTO_PICK ? !!final.autoModel : (final.model === latest && (wantAuto == null || !!final.autoModel === wantAuto));
       if (saved || latest == null) { modelWaitLine(chatId, waitId, ''); return 'go'; }
-      const cur = String(final.model || 'its current model').split('/').pop();
-      const want = latest === AUTO_PICK ? 'Auto' : String(latest).split('/').pop();
+      const cur = modelTail(final.model || 'its current model');
+      const want = latest === AUTO_PICK ? 'Auto' : modelTail(latest);
       result(final.model === latest
         ? `Not sent: Auto is still on for ${chat.display || chat.agent}; turning it off didn't go through. Send again to let Auto pick.`
         : `Not sent: ${chat.display || chat.agent} is still on ${cur}; the switch to ${want} didn't go through. Send again to use ${cur}.`);
@@ -18510,7 +18648,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           // (no generic heading: the header says who is asking; the restart row says what restarts)
           html = '<div class="question-modal question-ask question-fixed"><div class="question-scroll">'
             + `<p class="question-text">${esc(questions[0].question)}</p>`
-            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
+            + '<dl class="question-rows">' + fixedHelp.fixedRows(data.change, { name: typeof questionRestartName === 'function' ? questionRestartName(data, chatId) : '' }).map(([k, v, kind]) => (k ? `<dt>${esc(k)}</dt><dd${kind === 'detail' ? ' class="question-row-detail"' : kind === 'detail-plain' ? ' class="question-row-detail question-row-plain"' : ''}>${esc(v)}</dd>` : `<dd class="question-row-note">${esc(v)}</dd>`)).join('') + '</dl>'
             + '</div>'   // .question-scroll ends: Cancel and Confirm stay in view
             + `<div class="question-actions"><span class="question-hint"></span><span class="question-buttons"><button id="question-cancel" type="button">${esc(fixedWords.no)}</button><button id="question-submit" type="button"${data.change && data.change.yesDanger === true ? ' class="question-danger"' : ''}>${esc(fixedWords.yes)}</button></span></div></div>`;   // the buttons say the hub's words; the answer sent stays Confirm / Cancel
           overlay.innerHTML = html;
@@ -18782,7 +18920,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               if (oc.type === 'auto_model') {
                 try {
-                  const modelShort = oc.model.split('/').pop();
+                  const modelShort = modelTail(oc.model);
                   window.__pendingAutoModel = window.__pendingAutoModel || {};
                   window.__pendingAutoModel[chatId] = modelShort;
                   const container = document.getElementById(`messages-${chatId}`);
@@ -19054,7 +19192,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
               }
               if (oc2.type === 'open_tiger_team') continue;   // retired launch event: nothing is shown
               if (oc2.type === 'auto_model') {
-                const modelShort = oc2.model.split('/').pop();
+                const modelShort = modelTail(oc2.model);
                 // Stash for context-info-box to pick up
                 window.__pendingAutoModel = window.__pendingAutoModel || {};
                 window.__pendingAutoModel[chatId] = modelShort;
@@ -20350,6 +20488,27 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
           for (const [name, fn] of listeners) quiet(() => el.removeEventListener(name, fn));
         },
       };
+    }
+
+    // The one "Getting voice ready" sentence of the first press (desktop, phone and Simple mode): the size in words when it is
+    // known (bytesTotal, else downloadBytes; a value that rounds to 1000 MB reads 1.0 GB), no percentage. st may be null.
+    function voiceGettingReadyText(st) {
+      const bytes = Number(st && (st.bytesTotal || st.downloadBytes)) || 0;
+      const mb = bytes >= 1e6 ? Math.round(bytes / 1e6) : null;   // a value that rounds to 1000 MB reads 1.0 GB
+      const size = mb !== null && mb >= 1000 ? ` (about ${(mb / 1000).toFixed(1)} GB)` : mb !== null ? ` (about ${mb} MB)` : '';
+      return `Getting voice ready: downloading the speech engines${size}. It takes a few minutes.`;
+    }
+    // The short words of the getting-ready button and of a press on it. The percentage is a whole number 0..99 (never 100: at 100 voice is
+    // ready and the normal button is back) and only while the progress is known and the setup has not failed; st may be null.
+    function voiceStillReadyText(st) {
+      const p = st && !st.ready && !st.failed && !st.error && st.progress !== null && st.progress !== undefined && st.progress !== '' ? Number(st.progress) : NaN;
+      const pct = Number.isFinite(p) ? Math.max(0, Math.min(99, Math.round(p * 100))) : null;
+      return pct === null ? 'Still getting voice ready.' : `Still getting voice ready (${pct}%).`;
+    }
+    function voiceGettingReadyLabel(st) {
+      const p = st && !st.ready && !st.failed && !st.error && st.progress !== null && st.progress !== undefined && st.progress !== '' ? Number(st.progress) : NaN;
+      const pct = Number.isFinite(p) ? Math.max(0, Math.min(99, Math.round(p * 100))) : null;
+      return pct === null ? 'Getting voice ready' : `Getting voice ready, ${pct}%`;
     }
     // ── voice helpers (end) ──
 
@@ -23830,7 +23989,8 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     // The microphone is shown ONLY when voice is ready (everything downloaded and the working check passed): 'ready' or 'hidden'.
     function voiceMicState() { return voiceReady() ? 'ready' : 'hidden'; }
     // What voice is doing, for Settings: 'unsupported', 'off', 'ready', 'installing', 'failed' (an error, tries again by itself),
-    // 'waiting' (on, not ready, nothing running yet: it starts by itself) or '' (the status was never read).
+    // 'unused' (on, never used: the speech engines are fetched the first time a voice control is pressed),
+    // 'waiting' (on, wanted, not ready, nothing running yet: it starts by itself) or '' (the status was never read).
     function voiceKind(st) {
       st = st === undefined ? voiceStatus : st;
       if (!st) return '';
@@ -23839,7 +23999,54 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (st.enabled && st.ready) return 'ready';
       if (st.installing) return 'installing';
       if (st.failed || st.error) return 'failed';
+      if (st.enabled && st.wanted === false) return 'unused';
       return st.enabled ? 'waiting' : '';
+    }
+    // Voice is on but has never been used: the buttons stay visible, and the first press starts the download (voiceUse).
+    const voiceUnused = () => voiceKind(voiceStatus) === 'unused';
+    // Voice is being set up ('installing', or on and wanted and 'waiting') or the setup failed ('failed': it tries again by itself): '' otherwise.
+    // The microphone and Simple's call button then STAY, dimmed with the percentage when known, and a press only says so (voiceNotReadyPress).
+    function voiceGettingKind() { const k = voiceKind(voiceStatus); return k === 'installing' || k === 'waiting' || k === 'failed' ? k : ''; }
+    // Put the getting-ready look (class voice-getting, aria-disabled but still pressable, data-pct for the small percentage, name and title) on
+    // one mic / Simple call button, or take it off again; a button in a call, a recording or a press never gets it.
+    function voiceMicLookApply(b) {
+      if (!b || !b.classList) return;
+      const was = b.classList.contains('voice-getting');
+      if (voiceGettingKind()) {
+        if (b.classList.contains('call') || b.classList.contains('rec') || b.classList.contains('wait') || b.hasAttribute('data-press')) return;
+        const label = voiceGettingReadyLabel(voiceStatus), pct = /(\d+)%/.exec(label);
+        b.classList.add('voice-getting'); b.setAttribute('aria-disabled', 'true');
+        if (pct) b.setAttribute('data-pct', `${pct[1]}%`); else b.removeAttribute('data-pct');
+        if (b.getAttribute('aria-label') !== label) b.setAttribute('aria-label', label);
+        if (b.title !== label) b.title = label;
+        return;
+      }
+      if (!was) return;
+      b.classList.remove('voice-getting'); b.removeAttribute('aria-disabled'); b.removeAttribute('data-pct');
+      if (b.classList.contains('simple-call') && typeof simpleOn === 'function' && simpleOn()) simpleCallLook(b, false);   // the icon and the "Talk to" name again
+      else { b.setAttribute('aria-label', voiceMicIdleLabel()); b.title = voiceMicIdleTitle(String(b.id || '').replace(/^mic-/, '')); }
+    }
+    // A voice control was pressed: tell the hub (POST /api/voice/first-use, allowed for every signed-in person), which records it and starts the
+    // setup; the page then shows the plain "Getting voice ready" state with its progress and keeps reading the status until ready.
+    // Only a press sends it, never loading the page.
+    async function voiceUse() {
+      let sent = false;
+      try {
+        const r = await fetch('/api/voice/first-use', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (r.ok) { voiceStatus = await r.json(); sent = true; }
+      } catch {}
+      if (!sent) { try { hubToast('Voice could not start getting ready. Try again in a moment.'); } catch {} return voiceStatus; }   // the previous status stays
+      voicePaint();
+      voiceWakeRecheck();
+      try { const line = voiceKind(voiceStatus) === 'installing' ? voiceGettingReadyText(voiceStatus) : voiceSettingsLine(voiceStatus, isHubAdmin()); if (line && !voiceReady()) hubToast(line); } catch {}
+      return voiceStatus;
+    }
+    // A voice control was pressed while voice is not ready: the first use starts the setup, anything else says why voice is not ready.
+    function voiceNotReadyPress() {
+      if (voiceUnused()) { voiceUse(); return; }
+      const g = voiceGettingKind();   // getting ready: one short message and at most one plain status read; failed: the plain reason (it tries again by itself)
+      hubToast(g === 'failed' ? (voiceSettingsLine(voiceStatus, isHubAdmin()) || voiceOffText()) : g ? voiceStillReadyText(voiceStatus) : voiceOffText());
+      voiceRefreshStatus();
     }
     const voiceAdminName = () => (voiceStatus && voiceStatus.adminName) || 'an admin';
     // About N MB still to download (downloadBytes, else bytesTotal); '' when unknown.
@@ -23848,20 +24055,33 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       return n > 0 ? n : 0;
     }
     function voicePctText(st) { return st && st.installing && st.progress !== null && st.progress !== undefined && Number.isFinite(Number(st.progress)) ? Math.round(Number(st.progress) * 100) : null; }
+    // What stands in while a file of the speech engines cannot be had; the same words on both pages.
+    function voiceFallbackText(st) {
+      const f = st && st.ready ? st.fallback : null;
+      if (!f || (!f.voice && !f.stt)) return '';
+      const parts = [];
+      if (f.voice === 'default') parts.push('The usual voice is missing, so another one speaks for now.');
+      else if (f.voice) parts.push('Some of the voices are missing for now.');
+      if (f.stt) parts.push('Speech is recognised by the smaller, less accurate model for now.');
+      parts.push(f.reason === 'unusable' ? 'The file arrived but could not be loaded. It is tried again once a day.' : f.reason === 'changed' ? 'A file changed at its publisher, and an update of My Maestro is needed to get it.' : 'A download did not work. It tries again by itself.');
+      return parts.join(' ');
+    }
     // The one status line of Settings, Voice (both pages use these words).
     function voiceSettingsLine(st, admin) {
       const k = voiceKind(st), mb = voiceMbText(st);
       if (k === 'unsupported') return 'Voice is not supported on this computer.';
-      if (k === 'ready') return 'Voice is on and ready.';
+      if (k === 'ready') { const fb = voiceFallbackText(st); return `Voice is on and ready.${fb ? ` ${fb}` : ''}`; }
       if (k === 'off') return admin ? 'Voice is off.' : `Voice is off. ${(st && st.adminName) || 'An admin'} can turn it on.`;
       if (k === 'installing') { const p = voicePctText(st); return `Getting voice ready: downloading the speech engines${mb ? `, about ${mb} MB` : ''}${p === null ? '' : ` (${p}%)`}.`; }
       if (k === 'failed') {
         const r = st.failReason, again = ' It tries again by itself.';
         if (r === 'network') return `Voice isn't ready: this computer couldn't reach the internet to download the speech engines.${again}`;
         if (r === 'disk') return `Voice isn't ready: not enough free disk space for the speech engines${mb ? ` (about ${mb} MB)` : ''}.${again}`;
+        if (r === 'changed') return "Voice isn't ready: a file of the speech engines changed at its publisher. An update of My Maestro is needed.";
         if (r === 'damaged') return `Voice isn't ready: a download was damaged.${again}`;
         return `Voice isn't ready: the speech engines didn't install.${again}`;
       }
+      if (k === 'unused') return 'Voice gets ready the first time you use it.';
       if (k === 'waiting') return `Getting voice ready:${mb ? ` about ${mb} MB to download.` : ' the speech engines are not downloaded yet.'} It starts by itself.`;
       return '';
     }
@@ -23874,13 +24094,17 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voiceOffText() { return isHubAdmin() ? 'Voice is off. Turn it on in Settings, Voice' : `Voice is off on this Maestro. Ask ${voiceAdminName()} to turn it on.`; }
     // While voice is on, supported and not ready (and the page is showing) the status is read again every 20 s, so the microphone
     // appears by itself; it stops when ready or off.
-    const VOICE_POLL_MS = 20000;
-    let voiceWaitTimer = null;
-    function voicePollWanted() { const st = voiceStatus; return !!(st && st.enabled && st.platformSupported !== false && !st.ready && !document.hidden); }
+    // While it is installing the percentage moves and the normal button returns soon after ready: every 3 s then (VOICE_POLL_INSTALLING_MS).
+    const VOICE_POLL_MS = 20000, VOICE_POLL_INSTALLING_MS = 3000;
+    let voiceWaitTimer = null, voiceWaitMs = 0;
+    function voicePollWanted() { const st = voiceStatus; return !!(st && st.enabled && st.platformSupported !== false && !st.ready && st.wanted !== false && !document.hidden); }   // not before the first use: nothing is being set up
     function voiceWaitSchedule() {
-      if (!voicePollWanted()) { clearTimeout(voiceWaitTimer); voiceWaitTimer = null; return; }
-      if (voiceWaitTimer) return;
-      voiceWaitTimer = setTimeout(() => { voiceWaitTimer = null; if (voicePollWanted()) voiceRefreshStatus(); }, VOICE_POLL_MS);
+      if (!voicePollWanted()) { clearTimeout(voiceWaitTimer); voiceWaitTimer = null; voiceWaitMs = 0; return; }
+      const ms = voiceKind(voiceStatus) === 'installing' ? VOICE_POLL_INSTALLING_MS : VOICE_POLL_MS;
+      if (voiceWaitTimer && voiceWaitMs === ms) return;   // one timer: a change of pace replaces it, never adds one
+      clearTimeout(voiceWaitTimer);
+      voiceWaitMs = ms;
+      voiceWaitTimer = setTimeout(() => { voiceWaitTimer = null; voiceWaitMs = 0; if (voicePollWanted()) voiceRefreshStatus(); }, ms);
     }
     // The summary line of Settings, Voice.
     function voiceSummaryPaint() {
@@ -23889,6 +24113,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (k === 'unsupported') text = 'Not supported';
       else if (k === 'ready') text = 'On, ready';
       else if (k === 'installing') { const p = voicePctText(st); text = `Getting ready${p === null ? '' : ` ${p}%`}`; }
+      else if (k === 'unused') text = 'Gets ready on first use';
       else if (k === 'waiting') text = 'Getting ready';
       else if (k === 'failed') text = 'Not ready: will retry';
       else if (k === 'off') text = 'Off';
@@ -23897,12 +24122,15 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     const voiceDeviceFallback = () => !!(voicePrefsNow().deviceVoiceFallback && window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined');
     // Mic buttons show only while the hub voice is on and ready; speaker buttons while a voice is available.
     function voicePaint() {
-      for (const b of document.querySelectorAll('.input-area .mic-btn')) b.style.display = voiceReady() ? '' : 'none';
+      for (const b of document.querySelectorAll('.input-area .mic-btn')) {   // before the first use the button stays (its first press starts the setup); so it does while voice gets ready or the setup failed (dimmed; a press only says so)
+        b.style.display = voiceReady() || voiceUnused() || voiceGettingKind() ? '' : 'none';
+        voiceMicLookApply(b);
+      }
       for (const b of document.querySelectorAll('.input-area .voice-extra')) b.style.display = voiceReady() ? '' : 'none';
       if (typeof voiceModeChipPaint === 'function') voiceModeChipPaint();   // a chat bar drawn during a call gets its pill
       if (typeof voiceAgentChipPaint === 'function') voiceAgentChipPaint();   // this agent's voice chip (own voice / same as all)
       try { if (voiceCallS.call && voiceCallS.press && voiceCallS.chatId) voiceCallPaintBtn(voiceCallS.chatId, true); } catch { /* the press button is put on a redrawn mic button */ }
-      document.body.classList.toggle('voice-on', voiceReady() || voiceDeviceFallback());
+      document.body.classList.toggle('voice-on', voiceReady() || voiceUnused() || voiceDeviceFallback());
       try { voiceSummaryPaint(); voiceWaitSchedule(); voiceHintTick(); if (voiceStatus && voiceById('st-voice-status')) voicePaintSettings(voiceStatus); } catch { /* the summary, the poll, the hint and the Settings line are comforts */ }
     }
     // The one-time hint: "New: talk to your agents. Tap the microphone." as a small callout above the microphone (the Simple call button in Simple mode,
@@ -24056,7 +24284,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       if (voicePressEndedAt && Date.now() - voicePressEndedAt < 1000) return;   // the trailing click of a press that outlived a Tap to talk call
       if (voiceRec.busy || voiceRec.guard.pending) return;   // a second tap while the microphone is still being asked for is ignored
       if (voiceRec.chatId) { await voiceMicStop(true); return; }   // a second tap, or a tap in another chat: end this recording
-      if (!voiceReady()) { hubToast(voiceOffText()); voiceRefreshStatus(); return; }   // the microphone is hidden until voice is ready, so this is a guard; never records
+      if (!voiceReady()) { voiceNotReadyPress(); return; }   // the microphone is hidden unless voice is ready or never used: a guard, never records
       // Tap to talk: a tap starts the call and listens; a pointer held for VOICE_PRESS_HOLD_MS or more starts it idle (the person has already let go: nothing is heard until the next press).
       // (the call object exists at once, before voiceCallStart's first await; its first talk(true) comes after call.start() resolves)
       const held = voiceMicHeldMs() >= VOICE_PRESS_HOLD_MS;
@@ -24289,6 +24517,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const el = b.closest('.message');
       const holder = el.closest('[id^="messages-"]');
       const chat = chats[holder ? holder.id.slice('messages-'.length) : activeChat];
+      if (voiceUnused()) voiceUse();   // pressing Read aloud before voice was ever used starts the setup (the device voice, if allowed, still reads meanwhile)
       voiceSpeakText(chat ? chat.agent : '', rawMessageText.get(el) ?? el.innerText, b);
     });
     // A reply that follows a mic dictation and ends in this browser: read it when the device asked for that.
@@ -24374,6 +24603,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const msgId = b.dataset.msg, n = narrateGet();
       if (!n) return;
       const st = reasonState.get(msgId) || { text: '', total: 0, live: false };
+      if (voiceUnused()) { voiceUse(); if (!voiceDeviceFallback()) return; }   // pressing Narrate before voice was ever used starts the setup (the device voice, if allowed, still reads meanwhile)
       const r = n.toggle(msgId, { text: st.text, total: st.total, live: st.live, chatId: narrateChatOf(msgId) });
       if (r && r.blocked) ReasonNarrate.showNote({ below: b.parentElement, text: r.blocked, action: isHubAdmin() ? { label: 'Open Voice settings', run: () => openSettingsAt('st-voice-section') } : null });
       narratePaintAt(msgId, b.parentElement, null);
@@ -24506,6 +24736,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
     function voicePlaySample() {
       const sel = voiceById('st-voice-default');
       const first = Object.values(chats).find(c => c && c.agent);
+      if (voiceUnused()) voiceUse();   // the voice test is a voice control: the first press starts the setup
       voiceSpeakText((chats[activeChat] && chats[activeChat].agent) || (first && first.agent) || '', VOICE_SAMPLE_TEXT, voiceById('st-voice-sample'),
         { sentences: [VOICE_SAMPLE_TEXT], voice: sel ? sel.value : '' });
     }
@@ -25495,9 +25726,10 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
         + ['now', 'later', 'skip'].map(c => `<button type="button" data-vcb="decide" data-id="${hubEsc(h.id)}" data-choice="${c}">${c === 'now' ? 'Now' : c === 'later' ? 'Later' : 'Skip'}</button>`).join('') + '</div>').join('');
     }
     // The idle mic button (no call, no recording): what a tap does in the saved mode.
-    function voiceMicIdleLabel() { const m = voicePrefsNow().mode; return m === 'press' ? 'Tap to talk' : m === 'tap' ? 'Dictate' : 'Talk hands-free'; }
+    function voiceMicIdleLabel() { if (typeof voiceGettingKind === 'function' && voiceGettingKind()) return voiceGettingReadyLabel(voiceStatus); const m = voicePrefsNow().mode; return m === 'press' ? 'Tap to talk' : m === 'tap' ? 'Dictate' : 'Talk hands-free'; }
     // The title of the idle mic: it names the agent of the chat (chatId, else the open chat).
     function voiceMicIdleTitle(chatId) {
+      if (typeof voiceGettingKind === 'function' && voiceGettingKind()) return voiceGettingReadyLabel(voiceStatus);
       const m = voicePrefsNow().mode, a = voiceAgentName(chatId);
       return m === 'press' ? `Talk to ${a}: tap to talk` : m === 'tap' ? `Dictate a message to ${a}` : `Talk to ${a}: hands-free call`;
     }
@@ -25685,7 +25917,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const S = voiceCallS, chat = chats[chatId];
       if (S.call) return;
       if (!chat || chat.isGroup || chat.isWorker || !chat.agent) { hubToast('A call works in a chat with one agent.'); return; }
-      if (!voiceReady()) { hubToast(voiceOffText()); return; }
+      if (!voiceReady()) { voiceNotReadyPress(); return; }
       if (voiceTest.mic || voiceTest.guard.pending || voiceRoom.active) { hubToast('The microphone is in use in Settings.'); return; }
       voiceRec.guard.cancel(); if (voiceRec.chatId) voiceMicStop(false);   // dictation ends, nothing uploaded
       voiceStopPlayback();
@@ -28390,7 +28622,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const back = document.getElementById(`worker-back-${workerChatId}`);
       if (back) { back.textContent = `↩ ${label}`; back.title = `Switch to ${label}`; }
       const name = document.getElementById(`worker-name-${workerChatId}`);
-      if (name) name.textContent = `${chat.display} (${(chat.model || '').split('/').pop() || chat.model})`;
+      if (name) name.textContent = `${chat.display} (${modelTail(chat.model) || chat.model})`;
       const from = document.getElementById(`worker-from-${workerChatId}`);
       if (from) from.textContent = `Read-only worker view — output streams from ${label}`;
     }
@@ -28883,7 +29115,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       const rec = (typeof AGENTS !== 'undefined' ? AGENTS : []).find(a => a.name === agent);
       return rec ? (rec.display || rec.name) : agent;
     }
-    const workerModelLabel = (m) => String(m || '').split('/').pop().replace(/^claude-/, '');
+    const workerModelLabel = (m) => modelTail(m || '').replace(/^claude-/, '');
 
     // A card that left the list: off the page (its calls never come back from a replay; the history has them).
     function retireWorkerCard(workerChatId) {
@@ -31021,7 +31253,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // Populate both dropdowns with the same sorted list
       for (const a of sorted) {
         const displayName = a.display || capName(a.name);
-        const shortModel = a.model.split('/').pop().substring(0, 20);
+        const shortModel = modelTail(a.model).substring(0, 20);
 
         const coordOpt = document.createElement('option');
         coordOpt.value = a.name;
@@ -31259,7 +31491,7 @@ Do NOT add opinions. Do NOT participate. Just summarize what was said.`;
       // Build worker info string
       const workerInfo = chat.workers.map(w => {
         const agent = AGENTS.find(a => a.name === w);
-        const specialty = agent?.specialty || agent?.model?.split('/').pop() || '';
+        const specialty = agent?.specialty || modelTail(agent?.model) || '';
         return `- ${w}: ${specialty}`;
       }).join('\n');
       

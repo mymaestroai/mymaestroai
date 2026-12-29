@@ -81,8 +81,8 @@ test('hub/agent_turn: every row of the parameter table is enforced', () => {
   bad(good({ history: ['a'] }));
   assert.ok(modTurns.validateTurnParams(good({ history: [{ role: 'user', text: 'a'.repeat(4096) }] }), ALLOWED));
   // timeout
-  for (const v of [9, 181, 12.5, '30', null]) bad(good({ timeoutSec: v }));
-  for (const v of [10, 180]) assert.strictEqual(modTurns.validateTurnParams(good({ timeoutSec: v }), ALLOWED).timeoutSec, v);
+  for (const v of [9, 281, 12.5, '30', null]) bad(good({ timeoutSec: v }));
+  for (const v of [10, 180, 280]) assert.strictEqual(modTurns.validateTurnParams(good({ timeoutSec: v }), ALLOWED).timeoutSec, v);
   // tools: a subset of the manifest's list
   bad(good({ tools: ['other'] })); bad(good({ tools: 'lookup' })); bad(good({ tools: [5] }));
   assert.match(bad(good({ tools: ['lookup', 'Bash'] })), /not one this module may offer/);

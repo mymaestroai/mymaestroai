@@ -92,7 +92,7 @@ test('ledger: the cached part of the input is priced at cache rates', () => {
 test('gateway system prompt no longer contains the per-message hits; the loop passes the agent name', () => {
   const chat = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sdk-chat.js'), 'utf8');
   assert.match(chat, /hitsOut: hubContextOut(?:, \.\.\.\(slimTurn \? \{ memoryMaxChars: [^}]*\} : \{\}\))? \}\);/);
-  assert.match(chat, /annotateForContext\(trimmed, \{ hubContext: hubContextOut\.text \|\| '', timeZone: timeZoneLib\.zoneForAgent\(agentName\), modelLine: gwModelLine \}\)/);
+  assert.match(chat, /annotateForContext\(trimmed, \{ hubContext: hubContextOut\.text \|\| '', timeZone: timeZoneLib\.zoneForAgent\(agentName\), modelLine: gwModelLine(?:, boardsLine: gwBoardsLine)? \}\)/);
   // turnStartedAt (monthly spending cap, lib/ledger monthlyGate) rides along: a turn that began before the cap was reached finishes
   assert.match(chat, /noRetries: !!recoveryCall, agent: agentName, effort: turnEffort, (?:noThinking: turnNoThinking, )?tier: tierNow(?:, turnStartedAt: ledgerStartedAt)?(?:, reasoningPanel: [^}]*)? \}/);
   const agents = fs.readFileSync(path.join(__dirname, '..', 'lib', 'agents.js'), 'utf8');

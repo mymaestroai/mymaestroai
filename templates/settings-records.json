@@ -1705,6 +1705,41 @@
    "facts": "agents[].lockboxEnv; comma list or array of valid names, max 32, no repeats lib/lockbox/settings.js:10-12 (ENV_NAME_RE, ENV_MAX), cleanEnv lib/lockbox/settings.js:30-37. Applies only when the lockbox is on. No restart (read per command, not fully traced)."
   },
   {
+   "id": "OPT-1125",
+   "kind": "setting",
+   "name": "Claude and Codex sign-in inside the lockbox",
+   "labels": [
+    "Claude and Codex sign-in inside the lockbox",
+    "Claude and Codex sign-in",
+    "Client sign-in in the lockbox"
+   ],
+   "what": "Lets this agent's commands run the Claude or Codex client on your subscription. They get their own private client folder and a temporary pass, never your lasting sign-in. Until it runs out (hours for Claude, up to several days for Codex) the agent's commands can use your plan with it.",
+   "when": "Turn one on only for an agent whose commands have to run the Claude or Codex client themselves, and only while its command lockbox is watching or blocking. Most agents need neither.",
+   "risk": "While the pass lasts, anything the agent's commands run can use your Claude or Codex plan, and what it costs or sends counts as yours. Your lasting sign-in is never given out, and turning the choice off removes the pass from the agent's folder.",
+   "def": "Default: both off. We recommend leaving both off.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "claude",
+    "codex",
+    "sign in",
+    "sign-in",
+    "subscription",
+    "login",
+    "lockbox",
+    "client",
+    "token",
+    "plan"
+   ],
+   "scope": "per-agent",
+   "home": "Agent card > Access",
+   "storedAs": "agents[].lockboxClients",
+   "anchors": [],
+   "facts": "agents[].lockboxClients; a list of claude and/or codex, fixed order, no repeats (lib/lockbox/settings.js cleanClients). Granted only to a worker or head agent that is not temporary, in the lockbox's watch or enforce mode (lib/lockbox clients). Changed only in an admin's own browser session: the lead's confirmed card, a token, the hub's own service and a member are refused (lib/settings-apply.js agentFieldAllowed). Not carried by a clone. Taking one away removes its sign-in file. No restart."
+  },
+  {
    "id": "OPT-0056",
    "kind": "indicator",
    "name": "Recently blocked commands",
@@ -6553,7 +6588,7 @@
     "Voice conversations",
     "Enable voice  (note under the title; button 'Enable voice' / Retry)"
    ],
-   "what": "Turns talking and listening on or off for every person on this Maestro. The first time it is on, voices are downloaded to this computer. Free local voices run on this computer and send nothing to the internet.",
+   "what": "Turns talking and listening on or off for every person on this Maestro. Voices are downloaded to this computer the first time someone uses voice (or when it is switched on here). Free local voices run on this computer and send nothing to the internet.",
    "when": "Turn it off if nobody uses voice. Turn it on to talk to your agents.",
    "risk": "The download uses disk space and data. If it fails, use Retry. Cloud voices, if you choose them for an agent, cost money per use.",
    "def": "Default: on. We recommend leaving it on.",
@@ -6584,7 +6619,7 @@
      "label": "Enable voice"
     }
    ],
-   "facts": "Voice is on unless someone turned it off: isVoiceOn lib/voice/manifest.js:159-161; switch through /api/voice/enable and /disable settings.voice.enabled server.js:3120-3121, lib/voice/manifest.js:144-153. Voice parts also install themselves about 20 s after start-up (see OPT-1020) server.js:4188-4192. No restart."
+   "facts": "Voice is on unless someone turned it off: isVoiceOn lib/voice/manifest.js:159-161; switch through /api/voice/enable and /disable settings.voice.enabled server.js:3120-3121, lib/voice/manifest.js:144-153. Voice parts are fetched only once voice has been used, switched on, or installed before (the first press of a voice control starts it; reading the status or loading a page does not); after that they also resume by themselves about 20 s after start-up (see OPT-1020) server.js:4188-4192. No restart."
   },
   {
    "id": "OPT-0228",
@@ -7955,7 +7990,7 @@
    "what": "Shows the last self-check. A hidden test agent of each kind tries to read, write, edit, search and run a command, and one thing it must never do is checked to be refused. There is one row for each kind of agent, with its earlier checks.",
    "when": "Look at it if you got a notice that something failed. A row marked problem means that kind of agent could not do its job, or could do something it should not.",
    "risk": "None. Checks use a little of your plan or money each time they run.",
-   "def": "Default: on, after every start and each night at 03:45. We recommend leaving it on.",
+   "def": "Default: off on new installs; installs set up earlier keep it on. When it is on, it runs after every start and each night at 03:45. We recommend turning it on if you want an early warning when something breaks.",
    "restart": false,
    "danger": "everyday",
    "who": "admin",
@@ -7989,9 +8024,9 @@
     "Run checks"
    ],
    "what": "Turns the self-check on or off. The self-check runs a short real test with each kind of agent and tells you if something fails.",
-   "when": "Leave it on. Turn it off if you do not want any test runs.",
+   "when": "Turn it on if you want an early warning when something breaks. Leave it off if you want no use of your plan while you are away.",
    "risk": "Each run uses a little plan or money. Off means problems may go unnoticed, and pressing Run now says it is turned off.",
-   "def": "Default: on. We recommend leaving it on.",
+   "def": "Default: off on new installs; installs set up earlier keep it on. We recommend turning it on if you want an early warning when something breaks, and leaving it off if you want no use of your plan while you are away.",
    "restart": false,
    "danger": "care",
    "who": "admin",
@@ -8015,7 +8050,7 @@
      "label": "Run checks"
     }
    ],
-   "facts": "settings.selfCheck.enabled default true: lib/selfcheck/index.js:15, 32; off blocks a manual run with 'The self-check is turned off.' lib/selfcheck/index.js:335-337 (an automatic run returns nothing); read on each run, no restart."
+   "facts": "settings.selfCheck.enabled default true when nothing is stored (an install from before): lib/selfcheck/index.js:15, 32; a new install is seeded with enabled false at its first run: lib/selfcheck/new-install.js, lib/agents.js first-run seeding; off blocks a manual run with 'The self-check is turned off.' lib/selfcheck/index.js:335-337 (an automatic run returns nothing); read on each run, no restart."
   },
   {
    "id": "OPT-0271",
@@ -13726,9 +13761,9 @@
    "labels": [
     "⚡ Load tools on demand"
    ],
-   "what": "Sends only the basic tools with each message and loads others when the agent asks for them. This keeps each message smaller.",
-   "when": "Leave it on to save plan or money. Turn it off if an agent often fails to find a tool it needs.",
-   "risk": "Turning it off makes every message bigger, so it uses more of your plan or more money.",
+   "what": "Sends each agent only the basic tools with every message (files, web, memory, asking other agents and you) and loads the rest when the agent needs them. The agent sees what else it has, by name or by group. It covers chats, questions between agents, temporary helpers and hand-offs. Tools that a message or an agent's own files name are there from the start. Codex models do this by themselves, whatever this is set to.",
+   "when": "Leave it on to save plan or money and to leave small local models more room for the conversation. Turn it off if an agent often fails to find a tool it has.",
+   "risk": "Turning it off sends every tool with every message, so it uses more of your plan or more money. It never changes what an agent is allowed to do.",
    "def": "Default: on. We recommend leaving it on.",
    "restart": false,
    "danger": "care",
@@ -13753,7 +13788,7 @@
      "selector": "#lazy-tools-label"
     }
    ],
-   "facts": "default on (anything but false) lib/settings.js:294, server.js:147; toggled live by the settings route server.js:2196-2201 so no restart; not used for helper agents or prescan mode lib/sdk-chat.js:3099"
+   "facts": "default on (anything but false) lib/settings.js:395; live, no restart (toggle server.js:2595-2599 via lib/settings-apply.js:418); decided by lib/lazy-tools.js: core tools and the tools offered only on the turn that needs them and wallet and mailbox tools (CORE, TURN_TOOLS, ALWAYS_PREFIX), tools named in the agent's SOUL.md, TOOLS.md or IDENTITY.md, and on the gateway also those named in the message or used in the last 3 replies (lib/sdk-chat.js:4980-4993 lazyPlan, minSaved 3000); gateway: request_tools lists the held-back groups (lib/lazy-tools.js loadToolDef, resolve); Claude client: per-tool alwaysLoad marks, the rest behind its own tool search (lib/sdk-chat.js:7682-7709); Codex: defers by itself, no switch; not used with pre-scan on, in a module's own turns, for the self-check agent, or when little would be saved (lib/sdk-chat.js:4895-4896)"
   },
   {
    "id": "OPT-0452",
@@ -14800,7 +14835,7 @@
    "what": "Chooses whether agents may open web pages on your home network or on this computer itself (addresses like 192.168.x.x or localhost). The choices are nobody, only the owner's agents, or every agent. Some addresses stay blocked whatever you choose.",
    "when": "Change it only if an agent must read a page on a device at home, such as a printer or a home server. Keep it on nobody otherwise.",
    "risk": "Allowing it lets an agent see pages inside your home network that the internet cannot reach. Allowing every agent includes agents that belong to family members.",
-   "def": "Default: nobody. We recommend leaving it on nobody unless you need it. The screen may show the owner's-agents choice before you have saved anything; saving the web settings then stores that choice.",
+   "def": "Default: nobody. We recommend leaving it on nobody unless you need it.",
    "restart": false,
    "danger": "care",
    "who": "admin",
@@ -14825,7 +14860,7 @@
      "label": "Private addresses"
     }
    ],
-   "facts": "code default is 'none' (the 2026-10-16 review) lib/web-fetch.js:185, so the audit and the dialog label '(default)' on admin are wrong; the header comment lib/web-fetch.js:13 is stale; screen preselects admin when nothing saved app.js:4025 (wfc.allowPrivate || 'admin') so saving the form stores admin; admin means agents not owned by a member lib/web-fetch.js:194-199; cloud-metadata addresses, the hub's own port and local model ports are always refused lib/web-fetch.js:202-207, 70-78; read per fetch, no restart (config() each time) - not traced further."
+   "facts": "code default is 'none' (the 2026-10-16 review) lib/web-fetch.js config(); the page preselects none while nothing is saved (app.js st-wf-private); the header comment lib/web-fetch.js:13 is stale; admin means agents not owned by a member lib/web-fetch.js:194-199; cloud-metadata addresses, the hub's own port and local model ports are always refused lib/web-fetch.js:202-207, 70-78; read per fetch, no restart (config() each time) - not traced further."
   },
   {
    "id": "OPT-0489",
@@ -14897,6 +14932,41 @@
     }
    ],
    "facts": "lib/web-fetch.js:11 off by default because it sends the URL off the machine; lib/web-fetch.js:316, 345 used only after a failure or empty page and never for private or local addresses; settings.webFetch.jina"
+  },
+  {
+   "id": "OPT-1124",
+   "kind": "setting",
+   "name": "More official sites",
+   "labels": [
+    "More official sites"
+   ],
+   "what": "Figures your agents check, such as tax rates and limits, must come from an official page. Government sites always count. This adds other sites that count as official too.",
+   "when": "Add a site when a state tax department or health body you rely on is not on a government address.",
+   "risk": "Your agents will treat pages on a site you add as official. Add only sites you know are run by that body.",
+   "def": "Default: floridarevenue.com (Florida's tax department). We recommend leaving it unless you need another site.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "official sites",
+    "official pages",
+    "verified figures",
+    "figure sources",
+    "trusted sites",
+    "tax department",
+    "floridarevenue.com"
+   ],
+   "scope": "install",
+   "home": "Settings > Tools and connections",
+   "storedAs": "settings.verifiedFigures.sites",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#st-wf-sites"
+    }
+   ],
+   "facts": "lib/verified-figures.js DEFAULT_SITES and cleanSites; a missing list means the default, an empty list means government sites only; saved with Web search and fetch through POST /api/websearch/config (officialSites); settings.verifiedFigures.sites"
   },
   {
    "id": "OPT-0492",
@@ -20466,6 +20536,44 @@
     }
    ],
    "facts": "default 99, blank = 99, 0 or more lib/local-models.js:64; passed as -ngl for llama.cpp only lib/local-models.js:177."
+  },
+  {
+   "id": "OPT-1126",
+   "kind": "setting",
+   "name": "Graphics card for a model",
+   "labels": [
+    "Graphics card"
+   ],
+   "what": "Which graphics card a local model runs on. Models on different cards stay loaded at the same time. Models on the same card take turns, and a model set to Automatic takes turns with all of them.",
+   "when": "Choose a card when this computer has two or more and you want two models ready at once, each on its own card. The field only appears when there are two or more cards, or a model already has one.",
+   "risk": "If the chosen card is missing (removed, or not answering), the model does not start anywhere else, and its row on the page says so. A model with its own CUDA_VISIBLE_DEVICES line under Environment ignores this choice.",
+   "def": "Default: Automatic (the model takes turns with every other model). We recommend leaving it on Automatic with one card.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "graphics card",
+    "gpu",
+    "card",
+    "two cards",
+    "second card",
+    "which gpu",
+    "cuda visible devices",
+    "same time",
+    "take turns",
+    "vram"
+   ],
+   "scope": "install",
+   "home": "Settings > Models and money > More",
+   "storedAs": "models[].gpu",
+   "anchors": [
+    {
+     "surface": "local-models",
+     "selector": "#f-gpu"
+    }
+   ],
+   "facts": "stored as the card's UUID with its label in models[].gpuName, both absent = Automatic lib/local-models.js:148; the save resolves a name, number or UUID first server.js:806 and lib/local-models.js:534; one card per model through the proxy's matrix lib/local-models.js:597 and a check as the engine starts lib/on-card.sh; an engine without code for the card is refused lib/local-models.js:479; a model with its own CUDA_VISIBLE_DEVICES line ignores it lib/local-models.js:319; the drop-down shows only with two or more cards or a stored card local-models.html:264."
   },
   {
    "id": "OPT-0664",
@@ -28417,7 +28525,7 @@
    "what": "Set to off to stop your Maestro checking itself, both a minute after it starts and each night.",
    "when": "",
    "risk": "",
-   "def": "Default: not set, so the self-check runs.",
+   "def": "Default: not set, so the self-check follows its switch in Settings (off on new installs, on for installs set up earlier).",
    "restart": true,
    "danger": "care",
    "who": "admin",
@@ -29328,10 +29436,10 @@
    "labels": [
     "MM_VOICE_NO_AUTO_INSTALL"
    ],
-   "what": "Stops your Maestro from fetching its voice parts by itself after it starts. It also stops it from picking up a download that was cut off by a restart.",
+   "what": "Stops your Maestro from fetching its voice parts by itself. It also stops it from picking up a download that was cut off by a restart.",
    "when": "Turn it on only on a computer with no internet or a metered connection, where you want to install voices yourself.",
    "risk": "With it on, voice does not work until the voice parts are installed some other way.",
-   "def": "Default: off, so voice parts install themselves. We recommend leaving it off.",
+   "def": "Default: off, so voice parts install themselves the first time voice is used. We recommend leaving it off.",
    "restart": true,
    "danger": "care",
    "who": "admin",
@@ -29354,7 +29462,7 @@
      "selector": "#st-env-MM_VOICE_NO_AUTO_INSTALL"
     }
    ],
-   "facts": "Env MM_VOICE_NO_AUTO_INSTALL=1 skips both start-up steps, the resume of a cut download (10 s after start) and the first fetch (20 s after start) server.js:4188-4192; also stops installs through the voice routes lib/voice/routes.js:412. Read at start-up, so a restart is needed. No control on the page."
+   "facts": "Env MM_VOICE_NO_AUTO_INSTALL=1 skips both start-up steps, the resume of a cut download (10 s after start) and the fetch (20 s after start; both do nothing on an install that never used voice) server.js:4188-4192; also stops installs through the voice routes lib/voice/routes.js:412. Read at start-up, so a restart is needed. No control on the page."
   },
   {
    "id": "OPT-1021",
@@ -31450,7 +31558,7 @@
     "Kept to itself",
     "Isolated agent"
    ],
-   "what": "This agent can use the internet (web search and web pages) and its own files, and nothing else: it cannot ask your other agents anything, cannot read or write the memory your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box, and its box reaches the internet and your home network like every agent's box.",
+   "what": "This agent can use the internet (web search and web pages) and its own files, and nothing else: it cannot ask your other agents anything, cannot read or write the memory or the checked figures your agents share, cannot open the shared folder or other agents' files, and none of your other agents can ask it anything. It always runs in a box, and its box reaches the internet and your home network like every agent's box.",
    "when": "For an experimental agent, for example one on a model that never refuses, that you want to keep away from your other agents and your files.",
    "risk": "What it does on the internet still leaves this computer: its web searches, the web pages it opens, the pictures it asks for and anything its model's provider sees. The agent's session starts fresh at its next turn.",
    "def": "Default: off.",
@@ -31986,6 +32094,180 @@
    "anchors": [],
    "facts": "Stored agents[].browser (true or absent) lib/agents.js updateAgentField; read by lib/browser-tools.js (isGranted); the tools browser_open, browser_click, browser_type, browser_scroll, browser_back, browser_screenshot and browser_close are offered only when the agent has it and the sealed browser box (lib/browser-box) is available. Admin or lead-confirmed only (lib/settings-apply.js agentFieldAllowed). No restart; the agent's browser session is closed at the end of each turn.",
    "leadAgentAccess": true
+  },
+  {
+   "id": "OPT-1123",
+   "kind": "setting",
+   "name": "Skip rebuildable and scratch folders in backups",
+   "labels": [
+    "Skip rebuildable and scratch folders"
+   ],
+   "what": "Leaves Python environments, installed packages (node_modules) and caches out of every backup, and any folder your agents marked as scratch with an empty file named .nobackup (or a standard CACHEDIR.TAG file). It applies only inside agents' workspaces and the shared files, never to agent records or memory. The agent that uses a skipped folder makes it again.",
+   "when": "Leave it on so backups stay small. Turn it off only if you want every folder kept and have the disk space.",
+   "risk": "A folder wrongly marked as scratch is not in the backup. The Backups page lists every skipped folder, so you can check. Switched off, backups can grow many times larger.",
+   "def": "On. We recommend leaving it on.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "confirm",
+   "words": [
+    "backup size",
+    "venv",
+    "scratch",
+    "cache",
+    "node_modules",
+    "nobackup",
+    "python environment",
+    "skip folders",
+    "smaller backups"
+   ],
+   "scope": "install",
+   "home": "Settings > Upkeep > More",
+   "storedAs": "settings.backup skipRebuildable",
+   "anchors": [
+    {
+     "surface": "desktop",
+     "selector": "#bk-skip-rebuild"
+    }
+   ],
+   "facts": "settings.backup.skipRebuildable, on unless exactly false; saved with the schedule through POST /api/backups/schedule behind the same step-up check; the backup's index record and a restore's prepare report carry skippedFolders."
+  },
+  {
+   "id": "OPT-1127",
+   "kind": "setting",
+   "name": "Full control of their own agents",
+   "labels": [
+    "Full control of their own agents"
+   ],
+   "what": "Lets one member create, change and delete their own agents and choose the models for them. They never reach your agents, other people, or your Maestro's settings.",
+   "when": "Switch it on for a person you trust to run their own helpers, for example someone in the household who wants their own agents without asking you each time.",
+   "risk": "Their agents use your computer and your plan. Models that cost money are off unless you tick them and set a monthly limit. Switching it off keeps their agents and settings and removes the extra controls at once.",
+   "def": "Off. We recommend leaving it off until a person asks for it.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "full control",
+    "own agents",
+    "member agents",
+    "create agents",
+    "let them make agents",
+    "household",
+    "member permissions"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents",
+   "storedAs": "own-agents control for the member (on)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-on"
+    }
+   ],
+   "facts": "Users page, member rows only, button 'Full control of their own agents'; GET and PUT /api/users/<id>/control with on; a dryRun first lists agents that could not run on their present model."
+  },
+  {
+   "id": "OPT-1128",
+   "kind": "setting",
+   "name": "Models they may use",
+   "labels": [
+    "All models included in your plan and on this computer",
+    "Only the ones I choose"
+   ],
+   "what": "Which models a member with full control may pick for their own agents: every model your plan and this computer include, or only the ones you tick.",
+   "when": "Choose only the ones you tick if you want to keep them to a few models. Leave it on all models if you have no reason to hold them back.",
+   "risk": "A model left out stops any of their agents that run on it now; the page tells you which ones before it saves.",
+   "def": "All models included in your plan and on this computer. We recommend keeping it.",
+   "restart": false,
+   "danger": "care",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "models they may use",
+    "allowed models",
+    "member models",
+    "only these models",
+    "plan models",
+    "local models"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents",
+   "storedAs": "own-agents control for the member (models)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-models-t"
+    }
+   ],
+   "facts": "PUT /api/users/<id>/control models: null for all, or a list of model ids whose pay is plan or local."
+  },
+  {
+   "id": "OPT-1129",
+   "kind": "setting",
+   "name": "Models that cost money for each use",
+   "labels": [
+    "Models that cost money for each use"
+   ],
+   "what": "The models that charge your account for each use. A member with full control can use one only if you tick it here. A model whose price is not known is shown but cannot be ticked.",
+   "when": "Tick one only if you want that person to use it, and you are happy to pay for it.",
+   "risk": "Each use costs real money, up to the monthly limit you set. Without a limit this is refused.",
+   "def": "None ticked. We recommend leaving it that way unless someone needs one.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "paid models",
+    "cost money",
+    "pay per use",
+    "api models",
+    "price",
+    "spend"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents > Models that cost money for each use",
+   "storedAs": "own-agents control for the member (paid)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-paid-t"
+    }
+   ],
+   "facts": "PUT /api/users/<id>/control paid: list of model ids whose pay is paid and priced is not false; the page refuses a save with one ticked and no monthly limit."
+  },
+  {
+   "id": "OPT-1130",
+   "kind": "setting",
+   "name": "Monthly limit in dollars",
+   "labels": [
+    "Monthly limit in dollars"
+   ],
+   "what": "The most a member with full control may spend each month on models that cost money. The page shows what they have spent so far this month.",
+   "when": "Set it whenever you tick a model that costs money. Leave it empty if you tick none.",
+   "risk": "When the limit is reached their agents cannot use those models until next month. Models that cost money cannot be ticked without a limit.",
+   "def": "Empty, which means no limit. We recommend a limit whenever a model that costs money is ticked.",
+   "restart": false,
+   "danger": "dangerous",
+   "who": "admin",
+   "lead": "screen",
+   "words": [
+    "monthly limit",
+    "budget",
+    "spending cap",
+    "dollars",
+    "spent this month"
+   ],
+   "scope": "per-person",
+   "home": "Users > Full control of their own agents",
+   "storedAs": "own-agents control for the member (monthlyUsd)",
+   "anchors": [
+    {
+     "surface": "users",
+     "selector": "#p-fc-limit"
+    }
+   ],
+   "facts": "PUT /api/users/<id>/control monthlyUsd: a number of dollars, or null for none; GET returns spentUsd for the month."
   }
  ]
 }

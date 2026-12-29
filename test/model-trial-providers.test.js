@@ -437,3 +437,14 @@ test('runner: an in-step proxy load adds to the guard load, counts as a reload, 
   assert.equal(rec.steps[0].loadMs, 9000);
   assert.equal(rec.steps[0].ms, 10000 - 9000);
 });
+
+test('run.js cardForModel reads the card of the model from the hub\'s local-models.json next to agents.json', (t) => {
+  const dir = tmp(t);
+  const U = 'GPU-11111111-2222-3333-4444-555555555555';
+  fs.writeFileSync(path.join(dir, 'local-models.json'), JSON.stringify({ models: [{ id: 'm1', engine: 'command', cmd: 'x', gpu: U, gpuName: 'GeForce RTX 5090, 32 GB' }, { id: 'm2', engine: 'command', cmd: 'x' }] }));
+  const { cardForModel } = require(RUN);
+  const env = { MODEL_TRIAL_LOCAL_MODELS_FILE: path.join(dir, 'local-models.json') };
+  assert.equal(cardForModel('local/m1', env), U);
+  assert.equal(cardForModel('local/m2', env), null);
+  assert.equal(cardForModel('local/m1', { MODEL_TRIAL_LOCAL_MODELS_FILE: path.join(dir, 'missing.json') }), null, 'unreadable: the growth rule decides');
+});

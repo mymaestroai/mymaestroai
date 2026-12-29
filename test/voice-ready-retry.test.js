@@ -82,13 +82,13 @@ test('working check: a failure keeps ready false with the error; a success makes
   assert.strictEqual(s.error, 'voice engines did not start: worker would not start');
   assert.strictEqual(s.failReason, 'other');
   await e.install();   // nothing to download, but the earlier check failed: the check runs again
-  assert.strictEqual(calls, 1);
+  assert.strictEqual(calls, 3, 'one voice per installed voice model, none passed');
   s = e.status();
   assert.strictEqual(s.ready, false); assert.match(s.error, /^voice engines did not start: worker would not start/); assert.strictEqual(s.failReason, 'other');
   fail = false;
   await e.install();
   s = e.status();
-  assert.strictEqual(calls, 2);
+  assert.strictEqual(calls, 4, 'the first voice passes: no more are tried');
   assert.strictEqual(s.ready, true); assert.strictEqual(s.error, ''); assert.strictEqual(s.failReason, null);
 });
 
@@ -123,7 +123,7 @@ function fakeTimers() {
 }
 function failingEngine() {
   const st = { ready: false, installing: false, error: '', platformSupported: true }; const installs = [];
-  return { installs, st, status: () => ({ ...st }), install: (o) => { installs.push(o); if (st.willFail === false) { st.ready = true; st.error = ''; return Promise.resolve(); } st.error = 'fetch failed'; return Promise.reject(new Error('fetch failed')); } };
+  return { installs, st, hasAnyInstall: () => true /* earlier files on disk: voice counts as wanted, as before the first-use rule */, status: () => ({ ...st }), install: (o) => { installs.push(o); if (st.willFail === false) { st.ready = true; st.error = ''; return Promise.resolve(); } st.error = 'fetch failed'; return Promise.reject(new Error('fetch failed')); } };
 }
 const ctxFor = (eng, ft, stored, clock) => ({ engine: eng, getSetting: () => stored.v, now: () => clock.t, setTimer: ft.setTimer, clearTimer: ft.clearTimer });
 
@@ -227,7 +227,8 @@ test('status carries nextRetryAt after a failed install', async () => {
   routes.resetEnsureForTests();
   const ft = fakeTimers(); const eng = failingEngine(); const stored = { v: undefined }; const clock = { t: 50000 };
   const t = routes_setup({ stored, ft, eng, clock });
-  const first = (await t.call('GET', '/api/voice/status')).json();   // starts the install (voice on by default); it fails
+  // The status read starts nothing any more: the install starts from /enable (admin; the start-up steps and first-use do the same through startInstall); it fails
+  const first = (await t.call('POST', '/api/voice/enable')).json().status;
   assert.strictEqual(first.nextRetryAt, null);
   await tick();
   const s = (await t.call('GET', '/api/voice/status')).json();
@@ -239,7 +240,7 @@ test('POST /api/voice/retry: admin starts a forced try, a member gets 403 admin_
   routes.resetEnsureForTests();
   const ft = fakeTimers(); const eng = failingEngine(); const stored = { v: undefined }; const clock = { t: 1 };
   const t = routes_setup({ stored, ft, eng, clock });
-  await t.call('GET', '/api/voice/status'); await tick();   // first try (fails): the 10-minute gap and a 2-minute timer are now in force
+  await t.call('POST', '/api/voice/enable'); await tick();   // first try (fails; started by /enable, since a status read starts nothing): the 10-minute gap and a 2-minute timer are now in force
   assert.strictEqual(eng.installs.length, 1);
   const r = await t.call('POST', '/api/voice/retry');
   assert.strictEqual(r.statusCode, 200);

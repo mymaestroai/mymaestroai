@@ -35,8 +35,7 @@ const TABLES = '<html><head><title>Tables</title></head><body><article><table><t
 const CODE = '<html><body><article><h1>Code</h1><pre><code class="language-js">const a = 1;\n  if (a) {\n    go();\n  }</code></pre><p>Use <code>a &lt; b</code> and <kbd>Ctrl</kbd>.</p>' + '<p>words to make it dense. '.repeat(30) + '</p></article></body></html>';
 const FOOTNOTES = '<html><body><article><p>A claim<sup id="fnref1"><a href="#fn1">1</a></sup> and another<sup><a href="#fn2">2</a></sup>.</p><p>' + 'More running text goes here. '.repeat(30) + '</p><ol class="footnotes"><li id="fn1">First note <a href="#fnref1">↩</a></li><li id="fn2">Second note <a href="https://example.com/n">src</a></li></ol></article></body></html>';
 const UNUSUAL = '<html><head><title>Ünï — “quotes” 日本語 🎉</title></head><body><article><h1>Ünïcödé ☃ 𝔘𝔫𝔦</h1><p>Zero\u200bwidth, nbsp\u00a0here, tab\tand\r\nCRLF, combining e\u0301, Arabic مرحبا, emoji 👩\u200d👩\u200d👧, &amp; &lt;tag&gt; &#x1F600; &copy;.</p><p>' + 'filler line. '.repeat(40) + '</p></article></body></html>';
-// a long page built here (the saved page of the newer line is not part of this version)
-const FIXTURE = `<!doctype html><html><head><title>Long page</title></head><body><nav><a href="/a">Menu</a></nav><main>${Array.from({ length: 150 }, (_, i) => `<h3>Section ${i}</h3><p>Paragraph ${i} with <a href="/s/${i}">a link</a>, <em>emphasis</em> and <code>code</code>. ${'More running words of the page. '.repeat(6)}</p><ul><li>item ${i}a</li><li>item ${i}b</li></ul>`).join('\n')}</main><footer>footer</footer></body></html>`;
+const FIXTURE = fs.readFileSync(path.join(__dirname, 'fixtures', 'web-fetch', 'ecfr-section.html'), 'utf8');
 const PAGES = { ARTICLE, NESTED_LISTS, TABLES, CODE, FOOTNOTES, UNUSUAL, FIXTURE, EMPTY: '', PLAIN: 'just text, no tags' };
 
 const DDG_HTML = `<html><body><table>
@@ -49,9 +48,8 @@ const DDG_HTML = `<html><body><table>
 </table></body></html>`;
 
 const hostileDivs = () => '<div>'.repeat(100000) + 'text';
-// built so that this version's converter cannot finish them in time (it is quicker than the newer line's on flat nests of empty lists)
-const hostileLists = () => '<ul><li>text '.repeat(1500) + 'x' + '</li></ul>'.repeat(1500);
-const hostileQuotes = () => '<blockquote>'.repeat(3000) + Array.from({ length: 1000 }, (_, i) => `<p>line ${i} ${'word '.repeat(30)}</p>`).join('');
+const hostileLists = () => '<ul>'.repeat(1500) + '<li>x</li>'.repeat(3000);
+const hostileQuotes = () => '<blockquote>'.repeat(3000) + Array.from({ length: 300 }, (_, i) => `<p>line ${i} ${'word '.repeat(30)}</p>`).join('');
 // 3000 nested [ with 1.9 million elements: re-formatting it indents every element by its depth
 const hostileJson = () => { const per = Math.ceil(1.9e6 / 3000); return ('[' + '0,'.repeat(per)).repeat(3000) + '0' + ']'.repeat(3000); };
 
@@ -378,11 +376,9 @@ test('PDF text: the trailing-space cleanup is linear on a long run of spaces and
     return { wf, calls };
   })();
   const t0 = Date.now();
-  const r = await wf.fetchPage('https://example.com/a.pdf', { maxLength: 200000 });   // this version has no full option: the tail is read with an offset
-  const tail = await wf.fetchPage('https://example.com/a.pdf', { maxLength: 200000, offset: 300005 });
+  const r = await wf.fetchPage('https://example.com/a.pdf', { full: true });
   assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
-  assert.match(r.markdown, /^start {199995}$/);
-  assert.match(tail.markdown, /^x\n\n page two\nend$/);
+  assert.match(r.markdown, /^start {300000}x\n\n page two\nend$/);
 });
 
 test('callers hand the signal on: WebFetch and WebSearch of the hub tools', async () => {

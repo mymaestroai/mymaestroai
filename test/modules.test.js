@@ -17,7 +17,18 @@ const manifestLib = L('modules/manifest');
 
 const FIX_ROOT = path.join(__dirname, 'fixtures', 'modules');
 
-function rig({ wallet = ['trader'] } = {}) {
+// One line of a fake ps listing in the form lib/modules reads ("lstart,args"): a start time then the command, so a test
+// can say which module's process is running and when it started.
+const psLine = (start, cmd) => {
+  // The same format `ps -eo lstart,args` prints, read in the time zone it prints in: the day, the time, then the year.
+  // A day with a leading zero is the usual 24 characters; one without is shorter, and lib/modules does not count
+  // characters, so both read the same.
+  const d = new Date(start), p = (n) => String(n).padStart(2, '0');
+  const day = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()];
+  return `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${day} ${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} ${d.getFullYear()} ${cmd}`;
+};
+
+function rig({ wallet = ['trader'], ps } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mods-'));
   const cx = createConnectors({ file: path.join(dir, 'connectors.json'), keyFile: path.join(dir, '.auth-key'), McpClient: McpStdioClient, log: () => {}, unlockTtlMs: 0, baseEnv: { PATH: process.env.PATH, HOME: '/tmp/should-not-be-used', ANTHROPIC_API_KEY: 'sk-LEAK' } });
   const events = [];
@@ -26,6 +37,7 @@ function rig({ wallet = ['trader'] } = {}) {
     isWalletAgent: (n) => wallet.includes(n), isMemberOwned: (a) => a.owner === 'u_member',
     listAgents: () => [{ name: 'trader' }, { name: 'doc' }, { name: 'kidbot', owner: 'u_member' }],
     publish: (t, d) => events.push({ t, d }), log: () => {},
+    ...(ps ? { ps } : {}),
   });
   return { dir, cx, mods, events, cleanup: () => { cx.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
@@ -129,6 +141,81 @@ test('the guard: hidden tools stay hidden, limits apply per call with live setti
   const env = JSON.parse(await specs.find(s => s.tool === 'whoami').handler({}));
   assert.strictEqual(env.mode, 'test', 'manifest env reaches the server');
   assert.ok(env.homeEnv.startsWith(r.dir), 'HOME is the module data home, not the hub user home');
+});
+
+// A module's server is a child of its guard, which reads the module's code once at start: code saved later runs the OLD
+// code until the process starts again. The Modules page says so and offers "Apply new code" for that one module.
+// A rig whose modules live in a folder the test can save into, with a replaceable fake process listing: the running
+// process is what the module's guard looks like to the hub, and setPs() says when it started. The guard's own command
+// line carries the module's own data folder (where its installed code is) and the module's id.
+function codeRig() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mods-code-'));
+  // A module's code is in the modules folder; when it is installed it is copied into the module's own data folder, which
+  // is what the guard reads from then on. The rig keeps both so the test can change the one the guard reads.
+  const root = path.join(dir, 'modules');
+  const dataDir = path.join(dir, 'data-modules');
+  fs.cpSync(FIX_ROOT, root, { recursive: true });   // a copy of the fixture: the test saves the module's own code into it
+  const cx = createConnectors({ file: path.join(dir, 'connectors.json'), keyFile: path.join(dir, '.auth-key'), McpClient: McpStdioClient, log: () => {}, unlockTtlMs: 0, baseEnv: { PATH: process.env.PATH, HOME: '/tmp/should-not-be-used' } });
+  let ps = () => '';
+  const mods = createModules({ root, dataDir, stateFile: path.join(dir, 'modules.json'), connectorsFile: path.join(dir, 'connectors.json'), connectors: cx, isWalletAgent: (n) => n === 'trader', listAgents: () => [{ name: 'trader' }], log: () => {}, ps: () => ps() });
+  return { root, dataDir, cx, mods, dir, setPs: (fn) => { ps = fn; }, cleanup: () => { cx.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+test('a module whose code changed after its process started says so; "Apply new code" starts it again from the code on disk', async (t) => {
+  const r = codeRig(); t.after(r.cleanup);
+  await setupAll(r.mods);
+  // The guard is the process that runs a module's code, and its command line carries the module's id.
+  const guard = `${path.join(r.root, 'fakebank', 'mcp-guard.js')} fakebank`;
+  const server = path.join(r.root, 'fakebank', 'server.js');
+  // The code file is saved again first, so its time is this test's own and not the copy's.
+  fs.writeFileSync(server, fs.readFileSync(server, 'utf8'));
+  const saved = fs.statSync(server).mtimeMs;
+  // The process is imagined to have started a minute ago: the code was saved before it, so nothing has changed since
+  // it started and the module answers as it is. The start time keeps its milliseconds, so the comparison below is
+  // between whole times rather than between seconds that can tie.
+  const started = saved + 60_000;
+  r.setPs(() => psLine(started, guard) + '\n');
+  const before = r.mods.detail('fakebank');
+  assert.strictEqual(before.needsRestart, undefined, 'nothing changed since the process started');
+  assert.ok(!r.mods.list().find(x => x.id === 'fakebank').needsRestart, 'the Modules page is told too');
+  const specs = await r.cx.toolSpecsFor('trader');
+  assert.strictEqual(specs.map(s => s.tool).sort().join(','), 'get_price,place_order,whoami', 'the module answers before the code change');
+  // The module's code is saved now, after the process started: the page says the agents still use the old code.
+  const later = started + 1000;   // a moment after the running process started
+  while (Date.now() < later) await new Promise((resolve) => setTimeout(resolve, later - Date.now() + 1));
+  fs.writeFileSync(server, fs.readFileSync(server, 'utf8').replace('homeEnv: process.env.HOME', 'homeEnv: process.env.HOME + "-NEW"'));
+  assert.strictEqual(r.mods.detail('fakebank').needsRestart, true, 'the code on disk is newer than the running process');
+  assert.match(r.mods.detail('fakebank').note, /code has changed since the server started/);
+  assert.strictEqual(r.mods.list().find(x => x.id === 'fakebank').needsRestart, true, 'the Modules page is told too');
+  // "Apply new code" stops the running server and starts it again from the code on disk, so a call runs the new code.
+  // The listing then shows the process that started: it began a minute after the code was saved, so there is nothing
+  // left to say about the module.
+  r.setPs(() => psLine(later + 60_000, guard) + '\n');
+  const after = r.mods.restartCode('fakebank');
+  assert.strictEqual(after.id, 'fakebank');
+  // The process that "Apply new code" started is newer than the code on disk, so there is nothing left to say about it.
+  assert.strictEqual(after.needsRestart, undefined, 'the process is running the code on disk again');
+  const env = JSON.parse(await (await r.cx.toolSpecsFor('trader')).find(s => s.tool === 'whoami').handler({}));
+  assert.match(env.homeEnv, /-NEW$/, 'the call ran the code saved after the process started');
+});
+
+test('a module process that is not running, or another module whose id holds this one, is not taken for this one', async (t) => {
+  const r = codeRig(); t.after(r.cleanup);
+  // The code is saved now: the process the check looks at is imagined to have started a minute AFTER it, so the
+  // module has its own process and no warning. The same listing then shows the cases below.
+  const server = path.join(r.root, 'fakebank', 'server.js');
+  fs.writeFileSync(server, fs.readFileSync(server, 'utf8'));
+  const started = Math.round(fs.statSync(server).mtimeMs) + 60_000;
+  const check = (cmd) => { r.setPs(() => psLine(started, cmd) + '\n'); return r.mods.detail('fakebank').needsRestart; };
+  await setupAll(r.mods);   // the module has to be on and given to an agent before the check says anything about it
+  // Not running at all: say it may need a restart rather than hide it.
+  assert.strictEqual(check('node hub.js'), true, 'a module with no process of its own');
+  // Another module whose id holds this one ("fakebank2") is running: its process is not this module's, so this
+  // module still has no process of its own. The id stands as a whole word, so the folder name of a different
+  // module does not count as this one's process.
+  assert.strictEqual(check(`/usr/bin/node ${path.join(r.root, 'fakebank2', 'mcp-guard.js')} fakebank2`), true, 'another module with a similar id is not this module');
+  // This module's own process, running: nothing to say.
+  assert.strictEqual(check(`/usr/bin/node ${path.join(r.root, 'fakebank', 'mcp-guard.js')} fakebank`), undefined, 'this module running');
 });
 
 test('switch off, status, checklist items and remove', async (t) => {

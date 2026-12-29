@@ -27,6 +27,9 @@ as for any connector. A module's connector can only be changed by the module (th
 | `risk` | `read`, `write`, `send` or `money`. Any `money` tool requires `risk: "money"`. |
 | `requires` | e.g. `{ "node": ">=22" }`; checked before installing. |
 | `server` | `{ "type": "mcp-stdio", "npm": { "package", "version", "bin" }, "args", "env", "dataEnv" }` or `{ "type": "mcp-stdio", "script": "server.js" }` (a file inside the folder). `version` must be exact: updates are deliberate. `dataEnv` names an environment variable that receives the module's private data folder (also its `HOME`). |
+| `server.callerIdentity` (optional) | Boolean, inside `server`. `true`: every call an agent makes carries `__agent`, the calling agent's name, put there by the hub (a value the caller sends is dropped). Hub calls carry none. |
+| `server.callerFiles` (optional) | Boolean, inside `server`; only allowed together with `server.callerIdentity: true` (otherwise the manifest is refused). `true`: an agent's call also carries `__files`, the full path of that agent's own Files folder, put there by the hub (a value the caller sends is dropped; hub calls carry none). `__files` is `''` (empty) for a member's agent, a team agent, a temporary agent or any agent the hub has no record of, so a module must treat `''` as "no folder". The hub does not create the folder; the module must check that it exists and that what it touches stays inside it. |
+| `server.hubHome` (optional) | Boolean, inside `server`. `true`: the module's server gets the environment variable `MODULE_HUB_HOME`, the full path of the hub's home folder (where every agent's Files folder lives), so it can check that a `__files` path is inside it. Without it the variable is not set, even if the hub's own environment has one. |
 | `secrets` | `[{ "name": "UPPER_CASE", "label", "help", "multiline", "optional", "generate" }]`; passed to the server as environment variables. `"generate": true` makes the hub fill the secret itself when the module is installed (where its connector is first created): 32 random bytes as hex, kept in the connector vault like any secret, never shown on the page and never logged. Only a secret that has no value is filled, so a value is never replaced. A generated secret cannot be a field of a `secrets` setup step (or of its `keyFile`) and cannot be `multiline`. |
 | `settings` | `[{ "key", "type": "boolean" \| "number" \| "string" \| "list" \| "choice", "label", "help", "default", "min", "max", "pattern", "options", "multiple" }]`. Every setting needs a default, and the default must be the safe choice: an invalid stored value falls back to it. |
 | `tools` | Tool name → `read` \| `write` \| `send` \| `money` \| `off` \| `hub`. **Unlisted tools are hidden**, so a new package version cannot add a tool nobody classified. |
@@ -36,7 +39,7 @@ as for any connector. A module's connector can only be changed by the module (th
 | `backup` | Optional boolean. `true` makes the module a place the hub can keep backups (see Backup modules). |
 | `oauth` | Needed by a `signin` step. `flow: "device"`: `{ "flow": "device", "deviceUrl", "tokenUrl", "scopes": [...], "clientIdSecret", "clientSecretSecret", "refreshTokenSecret" }`. `flow: "code"` (the service sends the browser back to the hub): `{ "flow": "code", "authorizeUrl", "tokenUrl", "scopes", the three secret names, "pkce"?: true, "rotatesRefreshToken"?: false }`. Every URL must be `https`; the three secret names must be declared in `secrets`; `scopes` is a non-empty list. |
 | `ui` | Optional: `{ "page": "ui/index.html", "actions": ["name", ...] }`. `page` is a path inside the module folder ending in `.html`; `actions` are 1 to 32 different names matching `^[a-z][a-z0-9_]{0,40}$`. The hub serves the folder of `page` at `/modules/<id>/ui/` (see Admin page and actions). |
-| `agentTurns` | Optional: `{ "tools": ["tool", ...], "maxConcurrent": 2, "perMinute": 30 }`. The module may ask the hub for one restricted agent turn (`hub/agent_turn`). `tools`: 0 to 16 of the module's own tools (keys of `tools`), each with class `hub` (a tool no agent can reach in any other way: a turn's tools are never tools an ordinary agent could call); `maxConcurrent` a whole number 1 to 4 and `perMinute` 1 to 60 (both optional; a bigger number makes the module broken). |
+| `agentTurns` | Optional: `{ "tools": ["tool", ...], "maxConcurrent": 2, "perMinute": 30 }`. The module may ask the hub for one restricted agent turn (`hub/agent_turn`). `tools`: 0 to 16 of the module's own tools (keys of `tools`), each with class `hub` (a tool no agent can reach in any other way: a turn's tools are never tools an ordinary agent could call); `maxConcurrent` a whole number 1 to 4 and `perMinute` 1 to 60 (both optional; a bigger number makes the module broken). `"models": true` (optional) lets the module name the model of its turn (`model`: a model id or `"auto:hands"`, the fastest picture-capable model the agent may use); the hub refuses a model the agent may not use (an agent kept on this computer gets only a local one). A turn may also set `maxCostUsd` (0.01 to 5; the turn ends with `spend_cap` when it is reached) and `timeoutSec` up to 280; the reply then carries `usage`. Pictures a turn tool returns (jpeg or png, at most 1.5 MB) reach the model, and the agent's Stop ends the turn (`cancelled`). |
 | `voice` | Optional boolean. `true` lets the module use the hub's local speech engine (`hub/voice`: transcribe and speak). |
 
 Invalid `ui`, `agentTurns` or `voice` values make the module "broken", with a plain problem text on the Modules page.
@@ -96,11 +99,77 @@ at the hub's own listener; or from the hub's own computer (loopback peer, `Host`
 `x-forwarded-for`, `x-forwarded-proto`, `x-forwarded-host`, `x-real-ip`, `via`); or from an address listed in the setting
 `modules.trustedProxies` (a list in data/settings.json, default empty) with `x-forwarded-proto: https`. The module decides what needs `secure`.
 
+### ui.socket (a websocket for the admin page)
+
+`"ui": { "page": "ui/index.html", "actions": [...], "socket": true }` (boolean; only valid together with `ui.page`) lets the
+module's page open a websocket at `/modules/<id>/ui/ws/<rest>` (`<rest>`: 1 to 200 characters of `A-Z a-z 0-9 . _ ~ - /`, no `..`
+segment; a query string is allowed, at most 400 characters). Core accepts the upgrade only for a signed-in admin's browser session
+(never an API token, a member or the hub service), with an `Origin` equal to the hub's own origin, while the module is installed
+and switched on; anything else gets 400/401/403/404 and the connection is closed. At most 4 sockets per module at once; a socket
+idle for 30 minutes is closed; every 30 seconds core checks again that the session is still an admin's and closes it when not.
+
+Socket contract:
+- The module creates a unix socket at `<hub data folder>/modules/<id>/ui.sock` (the module's own data folder), mode `0600`, owned
+  by the user the hub runs as. Core refuses to connect unless it is a real socket (not a link) owned by that user with no group or
+  other write bit. The module learns the exact path from the environment variable `MODULE_UI_SOCKET` (set only for modules with
+  `ui.socket`). Keep the path short: unix socket paths are limited to about 107 characters.
+- Core forwards the raw upgrade request: `GET /modules/<id>/ui/ws/<rest>[?query] HTTP/1.1` and only these headers: `Host`,
+  `Upgrade`, `Connection`, `Sec-WebSocket-Key`, `Sec-WebSocket-Version`, `Sec-WebSocket-Protocol`, `Sec-WebSocket-Extensions`, plus
+  `X-MM-User: <user id>` (for the module's own log). Never cookies, `Origin` or `Authorization`.
+- The module answers `101 Switching Protocols`; core passes on only `Upgrade`, `Connection`, `Sec-WebSocket-Accept`,
+  `Sec-WebSocket-Extensions`, `Sec-WebSocket-Protocol`, then pipes both directions untouched. Any other status ends in 502.
+
+### ui.chat (actions the lead agent may run from the chat)
+
+`"ui": { "page": ..., "actions": [...], "chat": ["add_room", ...], "chatHelp": { "add_room": "Add a room." } }` lets the lead
+agent run some of the page's actions for an admin who asks in the chat (the hub tool `addon_setup`, action `run`). `chat` is 1 to
+32 different action names, each also in `ui.actions`; `chatHelp` (optional) is one sentence (200 characters at most) for some of
+them, shown to the agent in the add-on list. It is honoured only for a module this install ships (never an add-on folder); the
+module must be set up and switched on, not a money module, and not marked sensitive. Secrets, sign-in, settings, agent levels
+and anything that deletes files are never run from the chat: leave those names out of `chat`.
+
+Before anything is shown, the hub sends the JSON-RPC request `hub/action_preview` (120 s limit) with
+`{ name, args, user: { id, name } }`. It must change nothing and answer an object:
+
+- `args`: the normalised args the action will run with (exactly what `hub/action` will get)
+- `question`: one plain sentence for the card; `what`: a short name for the thing (160 characters at most); `before` / `after`:
+  short plain text (240 at most); `meaning`: what happens, with an everyday example (300 at most)
+- `yesLabel`, `noLabel` (60 at most), `danger` (true draws the yes button in red)
+- `rows`: up to 7 `{ label (40 at most), value (2000 at most), plain? }`, complete: a row is never cut, a longer one makes the hub refuse. `plain: true` says the value is a plain sentence, not a name, path or list; the hub keeps it only when it is the boolean `true` (any other value is dropped)
+- `state`: any JSON value that describes what this action would change, as it is now
+- `expect`: any JSON value (required): everything the change depends on (for example the list it replaces, or "no such room").
+  The hub hands it back unchanged with `hub/action`. A module whose preview gives none cannot be run from the chat (the hub
+  refuses the answer as unusable)
+- `undo`: `{ name, args }` (another action in `chat`) or `null`; `undoText`: one line to say when there is no undo
+- `undoBlock` (optional): plain words, 200 characters at most. When the preview of an action says this, Undo of an earlier change
+  whose undo is that action is refused (409) with exactly this text, and nothing is changed. Use it when the action, run now as an
+  undo, would lose work (for example "Its program is running, so unsaved work could be lost. Stop the program first.")
+- No text of the answer may hold a hidden or direction character (zero-width, soft hyphen, right-to-left marks and overrides,
+  line or paragraph separators, byte order mark, tag characters) or a control character; a line break is allowed only in a row's
+  value. The hub refuses such an answer ("could not be used"), it never removes the characters. Ordinary accents and other scripts are fine.
+
+The card is built from the answer. After Confirm the hub asks again: if anything in the second answer differs from the first (every
+field above, not only `args` and `state`), nothing is done ("It changed while you were answering"). Then it sends `hub/action` (60 s limit) with
+`{ name, args, user, secure, expect, undo }`: the normalised `args`, the preview's `expect` unchanged, and `undo` true or false (true when
+the call puts back an earlier change). The preview is only a first look: the module must make the final check itself, under its own lock
+for the thing it changes and in the same step as the change, and refuse (changing nothing, with a plain sentence) when `expect` no
+longer holds. When `undo` is true it may also refuse what an ordinary run would allow (the `undoBlock` cases). The admin page's
+calls (`POST /api/modules/<id>/action/<name>`) carry no `expect` and the module then acts as it always did. The module's own `message`
+(a string in the reply) is passed to the agent as information, not instructions. The reply may hold `undoState`: the state exactly as
+this change left it, taken inside the same lock and the same step as the change, in the form of the `state` of the undo action's
+preview. The hub records that as the state after the change and never asks for it again (a second look could catch a later edit by
+someone else and record it as this change's). No `undoState` means the change is done but has no Undo. Undo (in the chat, 24 hours, an
+admin's own browser session) previews the undo action, compares its `state` with the recorded one (else it answers "It has changed
+since, so it was left as it is."), honours `undoBlock`, and sends `hub/action` with that preview's `expect` and `undo: true`.
+Errors are plain refusals, as for `hub/action`. Every run is logged in `data/addon-setup.jsonl` (what is on the card, never `args`).
+
 ## Per-agent levels
 
 A module may declare `"levels": { "setting": "levels", "choices": ["look", "act", "drive"], "default": "look", "sessionApproval": { "setting": "no_ask_agents", "levels": ["act", "drive"] } }`. Choices are ordered from lowest to highest. Both named settings must be declared as lists; the first stores `agent:level` entries and the optional session approval list defaults to `[]` (everyone is asked).
 
 The grant step and Status and limits show these controls beside each allowed agent, including locked leads. Do not include either backing key in a settings step. Generic saves reject them. `POST /api/modules/<id>/agent-permissions` accepts `{ agents, permissions: { "sam": { "level": "act", "askEachSession": true } }, acknowledged }` from a signed-in admin browser session. `agents` is the complete grant list; `permissions` covers those agents plus any always-allowed leads. Disabling asking requires the warning acknowledgement, an audit record and an admin phone notice. API tokens, service identities and members cannot use this endpoint.
+
+A module shipped in the hub's own `modules/` folder, with a valid `levels` block, `server.callerIdentity` and `approvals`, may name the exact `write` tools its own gate checks in `levels.gatedTools` (a non-empty list of different tool names; each must exist in `tools` with class `write`, otherwise the manifest is refused). For an agent the module is granted to, a call to a tool in that list is classed `module_gated` (always allowed by the hub's tool policy, still recorded with summary and detail) instead of "write outside the agent's folders", and the module's own level check and approval card decide. Granting the module and setting the level is the owner's act; it no longer needs the agent's broad write-outside rule opened. Every other tool keeps its usual judgment: a `write` tool not in `gatedTools` is still `write_outside`, `read` tools keep their read-outside meaning, `send` and `money` tools are judged exactly as before. The exemption is for shipped modules only: an add-on (a module in the add-ons folder) that lists `gatedTools` is still judged as before, as is a module without `levels`, `callerIdentity` or `approvals` and a custom connector. A module that lists a tool must refuse every call its level does not allow, and may only act inside its own scope.
 
 The module must enforce its levels and session boundaries on every call using the settings and caller identity supplied by the hub. The manifest declares the editor; it does not implement the module's authorization checks.
 

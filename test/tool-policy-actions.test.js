@@ -96,7 +96,7 @@ test('the switch: read through lib/behaviour-changes (default OFF on any error),
 test('the policy gate asks the switch once per decision and hands it to the policy; without one the policy default (OFF) applies', async () => {
   const agent = { name: 'haiku', category: 'worker' };
   const mk = (byAction) => createGate({ getAgent: async () => agent, approvals: null, allowances: null, log: () => {}, ...(byAction ? { byAction } : {}) });
-  const cmd = 'cat docs/reboot-plan.txt';
+  const cmd = 'cat docs/reboot-plan.csv';
   const off = await mk(null).check({ agentName: 'haiku', tool: 'Bash', input: { command: cmd }, cwd: WORKSPACE });
   assert.strictEqual(off.allowed, false, 'no switch given: the word rules');
   assert.match(off.text, /^\[DENIED BY POLICY: power\] a destructive action is not allowed/);
