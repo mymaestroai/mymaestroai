@@ -344,30 +344,47 @@ test('excerpt: 60 a side, whole words, 300 in all', () => {
   assert.equal(r.excerpt, value.slice(0, 300));
 });
 
+// A hostile page must cost time in proportion to its size. A fixed limit in milliseconds measured the computer instead (a slow
+// shared one failed it), so this compares 4 MB with 1 MB: in proportion is about 4 times, a runaway search 16 times or more.
+// A pair that looks bad is measured again, because another program can slow one run; the ceiling catches what is slow at 1 MB too.
+const GROWTH_MAX = 9, FLOOR_MS = 25, CEILING_MS = 20000;
+function growthProblem(run, name) {
+  const time = (size) => { const args = run(size); const t0 = performance.now(); (args.find || findFigure)(args); return performance.now() - t0; };
+  let small = Infinity, large = Infinity, problem = '';
+  for (let i = 0; i < 3; i++) {
+    small = Math.min(small, time(1000000));
+    large = Math.min(large, time(4000000));
+    problem = large >= CEILING_MS ? `${name}: ${Math.round(large)} ms for 4 MB`
+      : large > GROWTH_MAX * Math.max(small, FLOOR_MS) ? `${name}: ${Math.round(small)} ms for 1 MB, ${Math.round(large)} ms for 4 MB` : '';
+    if (!problem || large >= CEILING_MS) break;
+  }
+  return problem;
+}
+const fillTo = (s, size) => s.repeat(Math.ceil(size / s.length));
+
 test('performance: hostile 4 MB pages', () => {
-  const fill = (s) => s.repeat(Math.ceil(4000000 / s.length));
   const phrase = 'the limit is $24,500 ';
   const cases = [
-    ['digits and commas', { text: fill('1,234'), value: 24500 }],
-    ['digits', { text: fill('1'), value: 24500 }],
-    ['brackets', { text: fill('['), value: 24500 }],
-    ['link ends', { text: fill(']('), value: 24500 }],
-    ['images', { text: fill('![]('), value: 24500 }],
-    ['stars', { text: fill('*'), value: 24500 }],
-    ['many numbers', { text: fill('500 '), value: 500 }],
-    ['phrase', { text: phrase.repeat(200000), value: 24500 }],
-    ['phrase quoted', { text: phrase.repeat(200000), value: 24500, quote: phrase.repeat(10) }],
-    ['phrase, value missing', { text: phrase.repeat(200000), value: 999, quote: phrase.repeat(10) }],
-    ['self-overlapping quote', { text: fill('a'), value: 500, quote: 'a'.repeat(300) }],
-    ['self-overlapping words', { text: fill('a '), value: 500, quote: 'a '.repeat(150) }],
+    ['digits and commas', '1,234', { value: 24500 }],
+    ['digits', '1', { value: 24500 }],
+    ['brackets', '[', { value: 24500 }],
+    ['link ends', '](', { value: 24500 }],
+    ['images', '![](', { value: 24500 }],
+    ['stars', '*', { value: 24500 }],
+    ['many numbers', '500 ', { value: 500 }],
+    ['phrase', phrase, { value: 24500 }],
+    ['phrase quoted', phrase, { value: 24500, quote: phrase.repeat(10) }],
+    ['phrase, value missing', phrase, { value: 999, quote: phrase.repeat(10) }],
+    ['self-overlapping quote', 'a', { value: 500, quote: 'a'.repeat(300) }],
+    ['self-overlapping words', 'a ', { value: 500, quote: 'a '.repeat(150) }],
   ];
-  for (const [name, args] of cases) {
-    const t0 = Date.now();
-    findFigure(args);
-    const ms = Date.now() - t0;
-    console.log(`# ${name}: ${ms} ms`);
-    assert.ok(ms < 2000, `${name}: ${ms} ms`);
-  }
+  for (const [name, unit, args] of cases) assert.equal(growthProblem((size) => ({ text: fillTo(unit, size), ...args }), name), '');
+});
+
+test('performance: the check itself catches a search that runs away', () => {
+  // the work grows with the square of the size: 60 ms or so for 1 MB, 16 times that for 4 MB
+  const find = ({ text }) => { const steps = (text.length / 1000000) ** 2 * 60; const end = performance.now() + steps; while (performance.now() < end) { /* busy */ } };
+  assert.match(growthProblem((size) => ({ text: fillTo('x', size), find }), 'square'), /^square: \d+ ms for 1 MB, \d+ ms for 4 MB$/);
 });
 
 // ---- review fixes ----
@@ -438,12 +455,8 @@ test('no quote: a number joined by a hyphen needs one', () => {
 
 test('performance: hostile review pages', () => {
   for (const unit of ['1/', '1 ', '^', '1-', '1^', '\u00B9', '1:', '500%', '500 percent ']) {
-    const text = unit.repeat(Math.ceil(4000000 / unit.length));
     for (const value of [1, 500]) {
-      const t0 = Date.now();
-      findFigure({ text, value, quote: value === 1 ? '1 1 1 1 1 1' : undefined });
-      const ms = Date.now() - t0;
-      assert.ok(ms < 2000, `${JSON.stringify(unit)} ${value}: ${ms} ms`);
+      assert.equal(growthProblem((size) => ({ text: fillTo(unit, size), value, quote: value === 1 ? '1 1 1 1 1 1' : undefined }), `${JSON.stringify(unit)} ${value}`), '');
     }
   }
 });
