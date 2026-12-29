@@ -762,6 +762,7 @@
   <script src="/vendor/purify.min.js"></script>
   <script src="/ui-dialog.js"></script>
   <script src="/ui-file-card.js"></script>
+  <script src="/ui-download-sheet.js" data-install></script>
   <script src="/ui-recommend.js"></script>
   <script src="/ui-confirm.js"></script>
   <script>
@@ -2603,6 +2604,8 @@
       const link = document.createElement('a');
       link.href = '/api/tiger-team/archive/' + encodeURIComponent(tigerTeamId) + '?download=1';
       link.download = tigerTeamId + '-full-record.json';
+      // An installed app on a touch device: the Save / Share sheet (this link is never in the page, so no listener sees its click).
+      if (window.hubDownloadSheet && hubDownloadSheet.appMode(window)) { hubDownloadSheet.open({ url: link.getAttribute('href'), name: link.download, mime: 'application/json' }); return; }
       link.click();
     }
 
