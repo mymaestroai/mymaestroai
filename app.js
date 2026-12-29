@@ -2227,7 +2227,7 @@
         box.innerHTML = '<h4>Recent from agents</h4>' + shown.map((f) => {
           const url = typeof f.download === 'string' && f.download.startsWith('/api/files/') ? f.download : '';
           const info = [humanSize(f.size), f.folder || '', filesAgo(f.mtime)].filter(Boolean).join(' · ');
-          return `<div class="fr-row"><span class="fr-name" title="${esc(f.path || f.name || '').replace(/"/g, '&quot;')}">${esc(f.name || '')}</span><span class="fr-info">${esc(info)}</span>${url ? `<a class="fr-dl" href="${esc(url).replace(/"/g, '&quot;')}" download="${esc(f.name || 'file').replace(/"/g, '&quot;')}">Download</a>` : ''}</div>`;
+          return `<div class="fr-row"><span class="fr-name" title="${esc(f.path || f.name || '').replace(/"/g, '&quot;')}">${esc(f.name || '')}</span><span class="fr-info">${esc(info)}</span>${url ? `<a class="fr-dl" href="${esc(url).replace(/"/g, '&quot;')}" download="${esc(f.name || 'file').replace(/"/g, '&quot;')}"${Number(f.size) > 0 ? ` data-size="${Number(f.size)}"` : ''}>Download</a>` : ''}</div>`;
         }).join('') + (!all && files.length > FR_FEW ? `<button type="button" class="fr-all" aria-expanded="false">Show all (${files.length})</button>` : '');
       };
       box.onclick = (e) => {
@@ -2257,6 +2257,8 @@
       let data;
       try { data = await filesApi(url + '&check=1', { credentials: 'same-origin' }); }
       catch (e) { filesStatus(e.message, 'error'); return; }
+      // An installed app on a touch device: the Save / Share sheet (up to 100 MiB), never a navigation to the zip address.
+      if (window.hubDownloadSheet && hubDownloadSheet.appMode(window)) { filesStatus(''); hubDownloadSheet.openZip({ url, folder, bytes: Number(data && data.bytes) || 0 }); return; }
       const a = document.createElement('a');
       a.href = url; a.download = `${folder}.zip`;
       document.body.appendChild(a); a.click(); a.remove();
@@ -2344,6 +2346,7 @@
       const e = filesState.entries[i]; if (!e) return;
       const a = document.createElement('a');
       a.href = filesUrl('/download', { path: filesJoin(filesState.path, e.name) }); a.download = e.name;
+      if (Number(e.size) > 0) a.setAttribute('data-size', String(Number(e.size)));   // the app's Save / Share sheet shows it (lib/ui-download-sheet.js)
       document.body.appendChild(a); a.click(); a.remove();
     }
     // Inserts the server path into the active chat's textarea; with no chat open, copies it instead.
@@ -16157,10 +16160,13 @@ document.addEventListener('click', csHealthButtonClick);
       }
       
       const blob = new Blob([header + content], { type: 'text/markdown' });
+      const exportName = chat.isGroup ? `group-${chat.discussionType}-${Date.now()}.md` : `chat-${chat.agent}-${Date.now()}.md`;
+      // An installed app on a touch device: the Save / Share sheet with the file already made (the first press acts in its own tap).
+      if (window.hubDownloadSheet && hubDownloadSheet.appMode(window)) { hubDownloadSheet.open({ blob, name: exportName, mime: 'text/markdown' }); return; }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = chat.isGroup ? `group-${chat.discussionType}-${Date.now()}.md` : `chat-${chat.agent}-${Date.now()}.md`;
+      a.download = exportName;
       a.click();
       URL.revokeObjectURL(url);
     }

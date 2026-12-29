@@ -63,7 +63,7 @@ test('index.html: no visible "hub" in text, title, aria-label or placeholder (th
 });
 
 test('the main phone strings say "your Maestro"', () => {
-  const js = read('mobile.js');
+  const js = read('mobile.js') + read('lib/ui-download-sheet.js');   // the download sheet's words moved to the shared sheet file
   for (const s of [
     "toast('Could not reach your Maestro')",
     '`Maestro started: ${when(v.startedAt)}`',   // byte-identical with lib/ui-version-label.js

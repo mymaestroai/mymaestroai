@@ -63,11 +63,12 @@ test('Files panel: Download as zip (toolbar and folder rows) checks first and sh
     grab(/function filesAgentParam[^\n]*\n/), grab(/function filesUrl\([\s\S]*?\n    \}\n/), grab(/async function filesApi\([\s\S]*?\n    \}\n/),
     grab(/function humanSize\([\s\S]*?\n    \}\n/), grab(/function filesStatus\([\s\S]*?\n    \}\n/), fn[0],
   ].join('\n');
-  const run = async (answer) => {
+  const run = async (answer, sheet) => {
     const status = { text: '', cls: '', log: [] }, clicks = [], fetched = [];
     const statusEl = { set textContent(v) { status.text = v; status.log.push(v); }, get textContent() { return status.text; }, set className(v) { status.cls = v; }, get className() { return status.cls; } };
     const ctx = {
       filesState: { path: 'reports/q1', agent: 'helper', root: { label: 'Files' } }, filesOwnerParam: () => '', setTimeout: () => 0,
+      window: sheet ? { hubDownloadSheet: sheet } : {}, ...(sheet ? { hubDownloadSheet: sheet } : {}),   // the installed app's sheet (lib/ui-download-sheet.js) is only there in the app
       document: { getElementById: () => statusEl, createElement: () => { const el = { click() { clicks.push({ href: el.href, download: el.download }); }, remove() {} }; return el; }, body: { appendChild() {} } },
       fetch: async (url, init) => { fetched.push({ url, init }); return { ok: answer.ok, status: answer.status, json: async () => answer.body }; },
     };
@@ -88,6 +89,19 @@ test('Files panel: Download as zip (toolbar and folder rows) checks first and sh
   assert.strictEqual(ok.clicks.length, 1);
   assert.ok(!/check=1/.test(ok.clicks[0].href) && ok.clicks[0].href.includes('/api/files/zip?') && ok.clicks[0].download === 'q1.zip', 'a plain link download of the real URL');
   assert.strictEqual(ok.status.text, 'Downloading q1.zip (3 files, 5.0 MB)');
+
+  // In the installed app on a touch device the sheet takes the zip: no link, the status is cleared, the size comes from the check answer.
+  const opened = [];
+  const app1 = await run({ ok: true, status: 200, body: { ok: true, files: 3, bytes: 5 * 1024 * 1024 } }, { appMode: () => ({ apple: true, device: 'tablet' }), openZip: (o) => opened.push(o) });
+  assert.strictEqual(app1.clicks.length, 0, 'no link is clicked');
+  assert.strictEqual(opened.length, 1);
+  assert.strictEqual(opened[0].folder, 'q1');
+  assert.strictEqual(opened[0].bytes, 5 * 1024 * 1024);
+  assert.ok(opened[0].url.includes('/api/files/zip?') && !/check=1/.test(opened[0].url));
+  assert.strictEqual(app1.status.text, '', 'the status is cleared');
+  const notApp = await run({ ok: true, status: 200, body: { ok: true, files: 3, bytes: 5 } }, { appMode: () => null, openZip: (o) => opened.push(o) });
+  assert.strictEqual(notApp.clicks.length, 1, 'outside app mode the link is clicked as before');
+  assert.strictEqual(opened.length, 1);
 });
 
 // Recent: only the newest 5, then a link-styled "Show all (N)" that expands in place and is remembered for the session.

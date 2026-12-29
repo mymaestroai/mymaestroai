@@ -9,17 +9,23 @@ const path = require('path');
 const vm = require('vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 const js = read('mobile.js'), html = read('mobile.html');
+// The sheet's code lives in lib/ui-download-sheet.js (moved out of mobile.js unchanged, in its own function scope): the functions
+// are cut out of that file, the rest still out of mobile.js.
+const sheetJs = read('lib/ui-download-sheet.js');
 const H = require('../lib/ui-file-card.js');
 
 function grab(name) {
-  const m = new RegExp(`^(?:async )?function ${name}\\(`, 'm').exec(js);
-  if (!m) throw new Error(`mobile.js has no function ${name}`);
-  const end = js.indexOf('\n}\n', m.index);
-  return js.slice(m.index, end + 2);
+  const re = new RegExp(`^(?:async )?function ${name}\\(`, 'm');
+  const src = re.test(sheetJs) ? sheetJs : js;
+  const m = re.exec(src);
+  if (!m) throw new Error(`no function ${name}`);
+  const end = src.indexOf('\n}\n', m.index);
+  return src.slice(m.index, end + 2);
 }
 function grabConst(name) {
-  const m = new RegExp(`^const ${name} = .*;$`, 'm').exec(js);
-  if (!m) throw new Error(`mobile.js has no const ${name}`);
+  const re = new RegExp(`^const ${name} = .*;$`, 'm');
+  const m = re.exec(sheetJs) || re.exec(js);
+  if (!m) throw new Error(`no const ${name}`);
   return m[0];
 }
 function load(parts, names, globals) {
@@ -30,7 +36,7 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 const CONSTS = ['DL_MAX_BYTES', 'DL_TIMEOUT_MS', 'DL_TOO_BIG', 'DL_FAILED'].map(grabConst);
 function readerKit() {
-  return load([...CONSTS, grab('humanSize'), grab('dlStatusMessage'), grab('dlProgressText'), grab('dlNextStep'), grab('dlShareErrorStep'), grab('dlIsApple'), grab('dlPreviewUrl'), grab('dlReadFile'),
+  return load([...CONSTS, grab('humanSize'), grab('dlStatusMessage'), grab('dlProgressText'), grab('dlNextStep'), grab('dlShareErrorStep'), grab('dlIsApple'), grab('dlKindOf'), grab('dlPreviewUrl'), grab('dlReadFile'),
     grab('dlShareFiles'), grab('dlCanShareFile'), grab('dlSaveViaLink')],
   ['DL_MAX_BYTES', 'DL_TOO_BIG', 'DL_FAILED', 'dlStatusMessage', 'dlProgressText', 'dlNextStep', 'dlShareErrorStep', 'dlIsApple', 'dlPreviewUrl', 'dlReadFile', 'dlShareFiles', 'dlCanShareFile', 'dlSaveViaLink'],
   { window: { hubFileCard: H } });
@@ -50,6 +56,9 @@ test('mobile.html loads /ui-file-card.js before mobile.js and has the download d
   const card = html.indexOf('<script src="/ui-file-card.js"></script>');
   const mob = html.indexOf('<script src="mobile.js"></script>');
   assert.ok(card > 0 && mob > card, '/ui-file-card.js comes before mobile.js');
+  assert.ok(html.indexOf('<script src="/ui-download-sheet.js"></script>') === html.indexOf('<script src="/ui-file-card.js"></script>') + '<script src="/ui-file-card.js"></script>\n  '.length, 'the sheet script comes right after the file card script, without data-install');
+  assert.match(js, /window\.hubDownloadSheet\.init\(\{ esc, toast, humanSize, guard: dialogGuard, requestClose: dialogRequestClose, device: 'phone' \}\);/);
+  assert.doesNotMatch(js, /^function dl[A-Z]|^const (DL_|dlState)/m, 'the sheet\'s code is no longer in mobile.js');
   assert.match(html, /<dialog id="dl-sheet" data-no-dirty><\/dialog>/);
   assert.match(html, /\.file-card \.fc-download \{[^}]*min-height: 44px;/, 'a big Download button');
   assert.match(html, /\.file-card \.fc-preview \{[^}]*max-height: 160px;/);
@@ -95,8 +104,8 @@ test('the download sheet is a labelled modal dialog on the existing dialogGuard 
   assert.match(o, /setAttribute\('aria-labelledby', 'dl-title'\)/);
   assert.match(o, /dialogGuard\.open\(sh, \{ close: dlClose \}\)/);
   assert.match(o, /\$\('dl-close'\)\.addEventListener\('click', \(\) => dialogRequestClose\(sh, 'close'\)\)/);
-  assert.match(o, /id="dl-go">Save to this phone<\/button>\s*\$\{canShare \? '<button type="button" id="dl-share">Share<\/button>' : ''\}/, 'Save first, then Share');
-  assert.doesNotMatch(js + html, /Save \/ Share/);
+  assert.match(o, /id="dl-go">Save to this \$\{dlConfig\.device\}<\/button>\s*\$\{canShare \? '<button type="button" id="dl-share">Share<\/button>' : ''\}/, 'Save first, then Share');
+  assert.doesNotMatch(js + html + sheetJs, /Save \/ Share/);
   assert.match(grab('dlClose'), /dialogGuard\.closed\(sh\)/);
   assert.match(o, /\$\{preview \? '<button type="button" id="dl-preview">Preview<\/button>' : ''\}/, 'Preview only when there is an inline form');
 });
@@ -234,9 +243,9 @@ function sheetKit(phone, { canShare = () => true, share = () => Promise.resolve(
       for (const k of Object.keys(els)) delete els[k];
       for (const m of h.matchAll(/id="(dl-[a-z]+)"[^>]*>([^<]*)</g)) els[m[1]] = { textContent: m[2], className: '', disabled: false, hidden: false, on: {}, addEventListener(t, f) { this.on[t] = f; }, focus() {} };
     } };
-  const names = ['humanSize', 'dlFileType', 'dlProgressText', 'dlIsApple', 'dlNextStep', 'dlShareErrorStep', 'dlPreviewUrl', 'dlShareFiles', 'dlCanShareFile', 'dlCanShareAny', 'dlSay', 'dlGoPaint', 'dlClose',
-    'openDownloadSheet', 'dlPress', 'dlStart', 'dlDeliver', 'dlSaveHere', 'dlCantShare', 'dlOnShareError'];
-  const kit = vm.runInNewContext(`(function(){ ${[...CONSTS, ...['DL_CANT_SHARE', 'DL_SHARE_FAILED', 'DL_FILES_HINT', 'dlState'].map(grabConst), ...names.map(grab)].join('\n')}
+  const names = ['humanSize', 'dlFileType', 'dlProgressText', 'dlIsApple', 'dlNextStep', 'dlShareErrorStep', 'dlKindOf', 'dlPreviewUrl', 'dlShareFiles', 'dlCanShareFile', 'dlCanShareAny', 'dlSay', 'dlGoPaint', 'dlClose',
+    'dlCantShareText', 'dlIsApiPath', 'dlRefreshDevice', 'dlEnsureDialog', 'dlPreview', 'openDownloadSheet', 'dlPress', 'dlStart', 'dlDeliver', 'dlSaveHere', 'dlCantShare', 'dlOnShareError'];
+  const kit = vm.runInNewContext(`(function(){ ${[...CONSTS, ...['DL_CANT_SHARE', 'DL_SHARE_FAILED', 'DL_FILES_HINT', 'dlState', 'dlConfig'].map(grabConst), ...names.map(grab)].join('\n')}
     return { dlState, openDownloadSheet, dlClose }; })()`, {
     $: (id) => (id === 'dl-sheet' ? sheet : els[id] || null), dialogGuard: { open() {}, closed() {} }, dialogRequestClose() {}, toast() {}, esc: (x) => x,
     window: { hubFileCard: H }, Promise, AbortController, File, Blob, setTimeout, clearTimeout,
@@ -413,7 +422,7 @@ test('Download as zip: header button and each folder row; the check=1 call runs 
     const kit = load([grabConst('DL_MAX_BYTES'), grabConst('DL_ZIP_TOO_BIG'), grab('humanSize'), grab('filesZip')], ['filesZip', 'DL_ZIP_TOO_BIG'], {
       filesState: { path: 'out', root: { label: 'Bob' } }, filesUrl,
       filesApi: async (u, o) => { urls.push([u, o]); return apiImpl(u); }, filesMsg: (t, k) => msgs.push([t, k]),
-      openDownloadSheet: (o) => sheets.push(o),
+      window: { hubDownloadSheet: { openZip: (o) => sheets.push(o) } },
       document: { createElement: () => { const a = { click() { this.clicked = true; }, remove() {} }; anchors.push(a); return a; }, body: { appendChild() {} } },
       ...extra,
     });
@@ -433,9 +442,11 @@ test('phone "Download as zip": up to 100 MiB opens the Save / Share sheet on the
   const ok = (bytes) => async () => ({ ok: true, files: 3, bytes });
   const mk = (bytes) => {
     const sheets = [], anchors = [], opened = [];
+    // the zip rule itself is openZip in lib/ui-download-sheet.js: cut out of it and run with the sheet's opener stubbed
+    const zip = load([grabConst('DL_MAX_BYTES'), grabConst('DL_ZIP_TOO_BIG'), grab('openZip')], ['openZip', 'DL_ZIP_TOO_BIG'], { openDownloadSheet: (o) => sheets.push(o) });
     const kit = load([grabConst('DL_MAX_BYTES'), grabConst('DL_ZIP_TOO_BIG'), grab('humanSize'), grab('filesZip')], ['filesZip', 'DL_ZIP_TOO_BIG'], {
       filesState: { path: 'out', root: { label: 'Bob' } }, filesUrl, filesApi: ok(bytes), filesMsg() {},
-      openDownloadSheet: (o) => sheets.push(o), window: { open: (...a) => opened.push(a) }, location: { assign: (...a) => opened.push(a) },
+      window: { hubDownloadSheet: { openZip: zip.openZip }, open: (...a) => opened.push(a) }, location: { assign: (...a) => opened.push(a) },
       document: { createElement: () => { const a = {}; anchors.push(a); return a; }, body: { appendChild() {} } },
     });
     return { kit, sheets, anchors, opened };

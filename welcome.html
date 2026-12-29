@@ -9,6 +9,7 @@
 <script src="/ui-twofactor.js"></script>
 <script src="/ui-recommend.js"></script>
 <script src="/ui-confirm.js"></script>
+<script src="/ui-download-sheet.js" data-install></script>
 <style>
   :root {
     --bg-dark: #090B0F; --bg-card: #14171F; --bg-input: #040507; --bg-soft: #1B1F29;
@@ -971,6 +972,8 @@
   $('codes-copy').addEventListener('click', () => navigator.clipboard.writeText($('codes').dataset.text || '').then(() => { $('codes-copy').textContent = 'Copied'; }));
   $('codes-save').addEventListener('click', () => {
     const blob = new Blob([`My Maestro AI recovery codes (${location.host})\nEach code signs you in once if you lose your phone.\n\n${$('codes').dataset.text || ''}\n`], { type: 'text/plain' });
+    // An installed app on a touch device: the Save / Share sheet with the file already made.
+    if (window.hubDownloadSheet && hubDownloadSheet.appMode(window)) { hubDownloadSheet.open({ blob, name: 'my-maestro-ai-recovery-codes.txt', mime: 'text/plain' }); return; }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'my-maestro-ai-recovery-codes.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   });
   $('codes-ok').addEventListener('change', () => { $('codes-go').disabled = !$('codes-ok').checked; });
